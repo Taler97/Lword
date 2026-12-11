@@ -5,6 +5,19 @@
 
 ## 0. 开工前先读
 
+**第一件事：确认你在最新版本上。**
+
+```bash
+git fetch origin
+git status -sb                    # 看 ahead / behind
+git log --oneline -1 origin/main  # 远端 main 现在到哪了
+```
+
+- 落后就 `git merge --ff-only origin/main`（在别的分支上就先切回 main 再切回去，或 rebase）
+- **不要**在不知道落后多少个提交的情况下动文件——基于旧版本改，PR 的 diff 会混进别人的改动
+- `git pull` 偶尔会卡在网络上没有输出：拆成 `git fetch` + 本地 `merge --ff-only` 两步，能看出卡在哪
+- 动手前还要确认：当前分支**不是** `main`，且基于最新的 `origin/main`
+
 | 文件 | 管什么 | 什么时候必读 |
 |---|---|---|
 | [docs/00-PRD.md](docs/00-PRD.md) | 产品语义、**已确认决策** | 任何业务改动 |
@@ -105,6 +118,7 @@
 - SQL 改动 → 临时库回放
 - 代码改动 → 单测 + 契约测试（`06` 的黄金用例）
 - 推送后对**已推送到 GitHub 的真实内容**再扫一次敏感信息，不要只扫本地暂存区
+- **批量写操作不要吞输出**：每一条之后都读回验证（`gh issue edit` 之后 `gh issue view` 确认内容真的写进去了），任何一条失败就停下，不要继续往下批量
 
 ## 7. 决策纪律
 
