@@ -3,6 +3,14 @@
 FSRS 参数管理与间隔计算。P0 只是一个**纯计算服务**；训练（P2）是**离线程序 trainer**，跑在 GPU 机，不在本服务进程内。
 架构决策见 [docs/07-fsrs-architecture.md](../../docs/07-fsrs-architecture.md)，公式与黄金用例见 [docs/06-fsrs.md](../../docs/06-fsrs.md)。
 
+## 技术栈
+
+**Python**（已定，2026-12-11）。
+
+- 与离线 `trainer` 同语言——二者共享同一份 FSRS 公式实现，换语言等于公式写两遍（见 [07](../../docs/07-fsrs-architecture.md) §1）
+- `compute` 是纯算术，**不依赖 PyTorch**；torch 只出现在离线 trainer 侧
+- 部署在 B 机，与 srs 同机回环
+
 ## 职责
 
 - 提供 `compute`：给定稳定度、难度、间隔、评分，返回新状态与下次间隔（纯函数，无状态）
