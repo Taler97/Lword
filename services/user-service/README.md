@@ -1,43 +1,75 @@
-# user-service
+# user-service · 用户与鉴权（A 线）
 
-账号体系与全局设置。是全系统唯一颁发 token 的地方。
+> 职责：注册 / 登录 / 用户资料 / 用户设置 / **token 的唯一颁发方**（docs/02 §0.1、§2）。
+> 不存学习数据（那在 `svc_srs`），不存词条（那在 `svc_word`）。
 
-## 技术栈
+## 技术选型（按 AGENTS §3.1 记在本文件）
 
-**待定。** 由本服务负责人选型，定下来写在这里：语言与框架、DB 访问层、迁移工具。
+| 项 | 选择 | 理由 |
+|---|---|---|
+| 语言/框架 | Python 3.12 + FastAPI + asyncpg | 与 A 线 `srs-service`/`train-service` 同栈，联调与共用测试夹具成本最低 |
+| 密码哈希 | **stdlib `hashlib.scrypt`**（n=2¹⁴, r=8, p=1） | 不引第三方依赖；`password_hash` 存 `scrypt$n$r$p$salt_b64$digest_b64` |
+| token | **stdlib HS256 JWT**（hmac + sha256），`app/security.py` | 契约要求「user-service 唯一签发」；与 srs 的 `app/auth.py` 同一格式，**密钥必须同值** |
+| 测试 | pytest + `httpx.ASGITransport`（内存仓库）+ 真库集成用例 | 无库可跑 15 个用例；配 `USER_TEST_DATABASE_URL` 再多 1 个真库用例 |
 
-## 职责
-- 注册 / 登录 / token 签发与验签
-- 用户全局设置（每日新词量、辨析自动弹出、提示开关、当前词书）
-- FSRS 模型状态展示（通用 / 专属、训练进度）
-- 内部接口：其他服务验 token、取用户设置
+## 目录
 
-## 不做
-- 不存任何业务数据（学习记录、阅读记录在对应业务服务）
-- 不实现 FSRS 计算
+```
+app/config.py    环境变量（USER_*）
+app/security.py  scrypt 哈希 + HS256 签发/校验
+app/db.py        asyncpg 连接池（会话时区强制 UTC，D-10）
+app/repo.py      SQL 全在这里（users / user_settings）
+app/schemas.py   请求体 + 响应字段（settings_payload / iso）
+app/service.py   业务编排（不写 SQL）
+app/api.py       路由 + 鉴权依赖 + 内部接口校验
+app/main.py      lifespan / 异常处理器
+tests/           15 个接口+安全用例、1 个真库用例
+```
 
-## 目录索引（当前状态）
+## 接口（前缀 `/users`）
 
-本服务尚未进入功能开发，仓库里目前只有本 README。落地时按下面的结构建目录，并**在这里逐项写清每个文件的职责**（模板可参考 `services/srs-service/README.md` 的「目录索引」）：
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/auth/register` | 注册；返回 token + 公开用户信息（`user_id` = `u_000001`） |
+| POST | `/auth/login` | 登录；不区分「用户不存在/密码错」，统一 401 |
+| GET | `/me` | 当前用户资料 |
+| GET/PUT | `/me/settings` | 用户设置（`daily_new_words` 5–50、`fsrs_model_kind` 等） |
+| GET | `/me/fsrs-model-status` | 当前模型档位 + 训练进度（训练 P2 前固定 `not_started`） |
+| POST | `/internal/auth/verify` | 服务间：校验 token → `user_id`/`user_uid` |
+| GET | `/internal/settings/{user_id}` | 服务间：srs 读设置用（字段：`daily_new_words`/`hint_enabled`/`fsrs_model_kind`） |
 
-| 路径 | 职责（规划） |
-|---|---|
-| `app/main.py` | 应用入口：lifespan、异常→统一信封、`/healthz`·`/readyz` |
-| `app/api.py` | 路由：注册/登录/`/me`、settings 读写、`internal/auth/verify` |
-| `app/service.py` | 账号编排：密码哈希、token 签发/验签、设置合并（缺省值） |
-| `app/repo.py` | 参数化 SQL（`users`、`user_settings`） |
-| `app/domain/` | 纯函数：token 编解码、设置校验（每日新词 5–50 等） |
-| `tests/` | 登录/验签回环、设置边界、重复注册的单测 + 真库集成 |
+响应统一信封 `{code, message, data}`；错误码按 docs/02 §0.2：`10001` 参数、`20001/20002` 鉴权、`30001` 无权限、`40002` 不存在、`50001` 冲突、`90001` 内部。
 
-**约束**：全系统只有这里签发 token；其他服务不得各自实现验签逻辑（只调 `internal/auth/verify`）。
+## 关键实现细节
 
-## 接口
-见 [docs/02-api-contract.md](../../docs/02-api-contract.md) 第 2 节。前缀 `/users`。
+- **token 的 `sub` 是数字 id**（`str(users.id)`）：srs 的 `_to_user_id` 是 `int(str(raw))`，传 `u_000001` 会 401。对外暴露的 `user_id` 仍是 `u_000001`。
+- **`user_uid` 回填**：`users.user_uid` 是 NOT NULL+UNIQUE，而 uid 依赖自增 id → 同一事务内先插哨兵 `t<uuid4>`，再 `UPDATE user_uid='u_%06d'`。
+- **内部接口**：必须带 `X-Service`；配置 `USER_INTERNAL_TOKEN` 后还要带 `X-Internal-Token`。
+- **时区**：连接池 `server_settings={"timezone":"UTC"}`，`datetime` 按 naive-UTC 序列化成 `...Z`（与 srs/train 一致，D-10）。
 
-## 自有库
-`svc_user`：`users`、`user_settings`。详见 [docs/03-db-schema.md](../../docs/03-db-schema.md) 第 1 节。
+## 本机启动 / 联调
 
-## P0 交付
-- 注册、登录、`/me`
-- settings 读写
-- `internal/auth/verify` 内部验签
+```powershell
+# 1) 建库（首次）：db/README.md 的角色与 baseline 流程
+# 2) 起服务
+$env:USER_DATABASE_URL="postgresql://svc_user:***@127.0.0.1:5432/svc_user"
+$env:USER_JWT_SECRET="dev-only-change-me"   # 必须与 SRS_JWT_SECRET 相同
+python -m uvicorn app.main:app --port 8002
+# 3) 让 srs 用它（并关掉 X-User-Id 直通）
+$env:SRS_USER_SERVICE_URL="http://127.0.0.1:8002"; $env:SRS_INSECURE_DEV_AUTH="false"
+```
+
+## 测试
+
+```powershell
+$env:PYTHONPATH="<repo>/services/user-service;<python>/Lib/site-packages"
+$env:USER_TEST_DATABASE_URL="postgresql://svc_user:***@127.0.0.1:5432/svc_user"  # 可选，加上才跑真库用例
+python -m pytest -q        # 16 passed（15 + 1 真库）
+```
+
+## 已知限制 / 待办
+
+- `fsrs-model-status` 的训练进度是占位（`not_started`）：训练管线在 P2（docs/07），届时接 `train-service` 的 `training_tasks`。
+- 没有 refresh token / 邮箱验证 / 找回密码（契约未定义，属于后续迭代）。
+- 没有限流；注册接口公开，部署到公网前要在网关加。
+- `/internal/auth/verify` 目前是「校验 token + 确认用户存在」，其他服务也可以自行验签（srs 就是自行验签）。
