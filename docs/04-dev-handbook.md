@@ -34,16 +34,12 @@
 
 ## 3. 每个服务的交付物
 
-### A 线
-**user-service**：注册、登录、token 签发与验签、settings 读写、internal verify 接口。
-**train-service（P0）**：参数从 `fsrs_params_universal` 读（由 [seeds/01](../seeds/01_fsrs_params_universal.sql) 灌入，**不要写进代码**）；`compute` 按 [06-fsrs.md](06-fsrs.md) 实现真实 FSRS-6 公式（不是简化逻辑），并用其中的黄金用例做单测；`fsrs/params` 返回参数集。
-训练（P2）是**离线程序 trainer**，跑在 GPU 机，不在本服务进程内——见 [07-fsrs-architecture.md](07-fsrs-architecture.md)。
-**srs-service**：词书管理、分层随机抽词（5:3:2、跨天去重、层抽空顺延）、学习会话、复习会话、三态→评分映射、调 train 算间隔、断点续学、生词本、连续天数、今日任务编排（昨日未通过→今日到期→今日新词）。
-**stats-service**：今日概览、长期曲线、负荷预测（可实时查 srs，不一定存快照）。
+**不在这里写。** 各服务的 P0 交付清单见各自 README 的「P0 交付」一节：`services/<service>/README.md`。
 
-### B 线
-**word-service**：词条详情、词形变化表、词关系（先灌预构建数据）、例句、`normalize` 词元归一（核心，read 依赖）、`batch` 批量取词、internal 接口。
-**read-service**：文章库、阅读前报告（调 word 归一 + 调 srs 查状态算生词率）、画布 GET/PUT（整包覆盖 + 乐观锁）、划词查询、小屏降级。
+本手册只保留**分工（§1）**、**联调顺序（§2）**、**验收标准（§4）**、**工程规范（§5）**——这些是跨服务的，与服务无关。
+
+> 为什么挪走：同一份交付清单在公共文档和服务文档各写一遍，必然漂移。这次 `train-service` 的
+> 「参数是数据还是硬编码」就在两处说法不同，靠人肉比对才发现。分层规则见 [AGENTS.md](../AGENTS.md) §3.1。
 
 ## 4. P0 完成的判定标准
 

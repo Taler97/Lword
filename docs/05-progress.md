@@ -1,7 +1,7 @@
 # 05 · 进度看板
 
 > **唯一事实来源。** 每次 PR 顺手改自己那一行，review 时进度自动同步，不用开会问"你做到哪了"。
-> 最后更新：2026-12-11 21:50 CST（srs / train 骨架落地，单测 175 + 38 通过）｜维护：两人共同
+> 最后更新：2026-12-13 11:00 CST（srs / train 合入 main 后对齐；srs 187 单测、train 41 单测）｜维护：两人共同
 
 ## 0. 图例与"完成"的判定标准
 
@@ -22,24 +22,25 @@
 |---|---|---|---|---|---|---|---|---|
 | user-service | A | ✅ | ✅ 2 表 | — | ⬜ | ⬜ | ⬜ | A |
 | word-service | B | ✅ | ✅ 4 表 | 🚧 词 6000 / 变形 19098 已入库；关系、例句为 0 | ⬜ | ⬜ | ⬜ | B |
-| srs-service | A | ✅ | ✅ 10 表 | — | 🚧 接口已冻结（docs/09）+ 187 单测通过（含 7 例真库集成）（[README](../services/srs-service/README.md)） | ⬜ | ⬜ | A |
-| train-service | A | ✅ | ✅ 3 表 | ✅ `fsrs_params_universal` v1（FSRS-6 / 21 权重） | 🚧 FSRS-6 公式 + compute API + 参数入库（`TRAIN_DATABASE_URL`），41 单测通过（[README](../services/train-service/README.md)） | ⬜ | ⬜ | A |
+| srs-service | A | ✅ | ✅ 10 表 | — | 🚧 187 单测（含 7 例真库）；接口已冻结 [docs/09](09-前端接口冻结清单.md) | 🚧 全量 P0 已实现，缺 word 联调 | ⬜ | A |
+| train-service | A | ✅ | ✅ 3 表 | ✅ `fsrs_params_universal` v1（FSRS-6 / 21 权重） | 🚧 FSRS-6 + compute/params 接口，41 单测（含 3 例真库） | 🚧 同上 | ⬜ | A |
 | read-service | B | ✅ | ✅ 4 表 | ⛔ `articles` 0 条 | ⬜ | ⬜ | ⬜ | B |
 | stats-service | A | ✅ | ✅ 1 表 | — | ⬜ | ⬜ | ⬜ | A |
 
 > 负责人按 [04-dev-handbook.md](04-dev-handbook.md) 第 1 节填的 A/B 代号，**请两位确认后替换成名字**。
 
-### 1.1 本轮已落盘（2026-12-11，srs 线）
+### 1.1 本轮已落盘（srs 线，PR #19）
 
 | 交付物 | 位置 | 证据 |
 |---|---|---|
-| FSRS-6 公式（唯一实现点） | `services/train-service/app/fsrs.py` | 25 个黄金用例，逐条对 [06](06-fsrs.md) §12 |
-| train-service HTTP | `services/train-service/app/main.py` | `POST /train/fsrs/compute`、`GET /train/fsrs/params`、`POST /train/internal/models/import`；13 接口用例 |
-| srs-service 编排 | `services/srs-service/app/` | 抽词 5:3:2、次日到期、提示降档、降级不写脏、断点续学、生词本、内部导出；17 HTTP 用例 + 8 下游用例；复习/新词多写走单事务 |
-| 决策冻结 | [08-srs-决策与接口增补.md](08-srs-决策与接口增补.md) | D-1 分层 50/35/15、D-2 本地次日、D-3 降级不兜底、D-4 幂等、D-5 去重 |
-| 测试 | 两个服务的 `tests/` | srs **187 passed**（含 7 例真实 PG 集成）；train **41 passed**（含 3 例真库） |
+| FSRS-6 公式（唯一实现点） | [train/app/fsrs.py](../services/train-service/app/fsrs.py) | 25 个黄金用例，逐条对 [06](06-fsrs.md) §12 |
+| train HTTP（compute / curve / params / import） | [train/app/main.py](../services/train-service/app/main.py) | 13 接口用例 + 3 真库用例 |
+| srs 编排（抽词 / 会话 / 提交 / 生词本 / 打卡 / 内部导出） | [srs/app/](../services/srs-service/app/) | 17 HTTP + 8 下游 + 5 真库 + 4 联调开关用例 |
+| 接口冻结 | [09-前端接口冻结清单.md](09-前端接口冻结清单.md) | 路径/字段/示例/错误码/鉴权，逐条标注 |
+| 决策冻结 | [08-srs-决策与接口增补.md](08-srs-决策与接口增补.md) | D-1..D-11（含时区、降级、事务、进度口径） |
+| 本地拉起 | [scripts/dev-up.ps1](../scripts/dev-up.ps1) | 一条命令起 PG + 两服务 + 冒烟 |
 
-**未做**：真实 PostgreSQL 集成测试（缺可连口令）、docker 部署、word-service 联调、离线 trainer。
+**未做**：docker 部署、word-service 联调（B 线词面未出）、前端、离线 trainer。
 
 ## 2. 交汇接口（改动必须双方确认）
 
@@ -53,7 +54,7 @@
 
 | 编号 | 阻塞项 | 卡住谁 | 需要谁拍板 | 状态 |
 |---|---|---|---|---|
-| B-1 | **分层口径冲突**：库里 `freq_band` 是 2000/2000/2000 三等分，PRD 定义是前 50% / 50–85% / 85–100%（即 50/35/15） | srs 抽词、word 灌数 | B 线 | ⛔ 未决 |
+| B-1 | **分层口径冲突**：库里 `freq_band` 是 2000/2000/2000 三等分，PRD 定义是前 50% / 50–85% / 85–100%（即 50/35/15） | srs 抽词、word 灌数 | B 线 | ✅ 已按真实词频重切 **3000 / 2100 / 900**（[seeds/02](../seeds/02_word_freq_band.sql)，生成器 [build_word_bands.py](../seeds/build_word_bands.py)）。2026-12-11 在 B 机执行：1952 行改档，重复执行为 0 行变更 |
 | B-2 | 新词首评要不要调 `train.compute`（首评时还没有 stability/interval） | srs submit、train 入参 | A 线 | 🟡 方案已给（[06-fsrs.md](06-fsrs.md) §7）：compute 只算 S0/D0，"次日起"由 srs 入队规则保证 |
 | B-3 | 生词率推荐区间：PRD 4.1 说 2–5% 优先，4.3 分级又说 ≤3% 是"轻松" | read 排序 | 产品 | ⛔ 未决 |
 | B-4 | `word_relations`、`word_examples` 全空，单词详情页 P0 不完整 | word 详情 | B 线 | ⛔ 未决 |
@@ -70,7 +71,8 @@
 | 6 个库 + 6 个服务角色 | ✅ | 一服务一角色一库；跨库连接被 `permission denied for database` 拒绝；口令在 `.local/db-credentials.tsv`（gitignore） |
 | 表结构版本化 | ✅ | [db/baseline/](../db/baseline/) 6 份快照 + 角色创建脚本 |
 | FSRS 冷参数 | ✅ | `svc_train` 以自己角色执行 [seeds/01](../seeds/01_fsrs_params_universal.sql)，重复执行仍为 1 行 |
-| 技术栈（**按服务定**） | 🟡 | 仅 FSRS 两端已定 Python，见 §4.1；其余服务逐个选型，不要求全栈统一 |
+| 词表分档 | ✅ | 6000 词按 BNC 真实词频重切 50/35/15（3000/2100/900），[seeds/02](../seeds/02_word_freq_band.sql) 幂等，重复执行为 0 行变更；口径与 [PRD 3.2](00-PRD.md) 一致 |
+| 技术栈（**按服务定**） | 🟡 | 7 个里已定 2 个，见 §4.1 |
 | 训练部署形态 | ⬜ | 计划：离线 trainer 跑 GPU 机，P2 落地；B 机不跑训练（内存不够） |
 | B 机容器 | ⬜ | `docker ps` 为空 |
 | 代码部署 | ⬜ | 服务器上无仓库、无构建产物、无 SQL 文件 |
@@ -78,20 +80,20 @@
 
 ### 4.1 各服务技术栈
 
-**不要求全栈统一。** 跨服务只走 HTTP，语言不一致不影响协作，但字段格式必须严格按 [02-api-contract.md](02-api-contract.md)。
+看板只记**状态**；选型理由与实现细节在各服务 README（分层规则见 [AGENTS.md](../AGENTS.md) §3.1 的例外条）。
 
 | 服务 | 技术栈 | 状态 |
 |---|---|---|
-| train-service（compute） | Python | ✅ 已定 |
-| trainer（离线，GPU 机） | Python | ✅ 已定 |
-| user-service | — | ⬜ 待定 |
-| word-service | — | ⬜ 待定 |
-| srs-service | Python（FastAPI + asyncpg） | ✅ 已定（按 08 的 D-2/D-3 落地） |
-| read-service | — | ⬜ 待定 |
-| stats-service | — | ⬜ 待定 |
+| train-service（compute） | Python | ✅ |
+| trainer（离线，GPU 机） | Python | ✅ |
+| user-service | 待定 | ⬜ |
+| word-service | 待定 | ⬜ |
+| srs-service | Python | ✅ 已定 |
+| read-service | 待定 | ⬜ |
+| stats-service | 待定 | ⬜ |
 
-已定的两个是绑在一起的：compute 与 trainer 共享同一份 FSRS 公式（[07](07-fsrs-architecture.md) §1），换语言就意味着公式要写两遍。
-其余服务各自选型，定了一个就在这里填一行。
+**不要求全栈统一**：跨服务只走 HTTP，语言不一致不影响协作，但字段格式必须严格按 [02-api-contract.md](02-api-contract.md)。
+已定的两个是绑在一起的——compute 与 trainer 共享同一份 FSRS 公式（[07](07-fsrs-architecture.md) §1），换语言等于公式写两遍。
 
 ## 5. 更新规则
 

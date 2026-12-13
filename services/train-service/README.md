@@ -2,6 +2,14 @@
 
 FSRS-6 计算与个性化参数。**全系统只有这里实现 FSRS 公式**，其他服务只调用不重算。
 
+## 技术栈
+
+**Python**（已定，2026-12-11）。
+
+- 与离线 `trainer` 同语言——二者共享同一份 FSRS 公式实现，换语言等于公式写两遍（见 [07](../../docs/07-fsrs-architecture.md) §1）
+- `compute` 是纯算术，**不依赖 PyTorch**；torch 只出现在离线 trainer 侧
+- 部署在 B 机，与 srs 同机回环
+
 ## 职责
 - `POST /train/fsrs/compute`：给定当前 `(S, D)`、距上次复习天数、评分（again/hard/good/easy），返回 `(S', D', 下次间隔)`
 - `POST /train/fsrs/curve`：一次返回四档评分各自的去向后（前端预演）
