@@ -122,6 +122,9 @@
 | GET | `/internal/states/{user_id}` | 内部：批量取用户对一批词的学习状态（阅读判定生词） |
 | GET | `/internal/reviews/export` | 内部：导出全量复习记录（训练中心训练用） |
 
+> `POST /session/review/submit` 响应的 `reviews[]` 额外带 `rating_input`（原始评分；发生提示降档时与 `rating` 不同），
+> 便于训练侧区分「用户真实选择」与「实际生效档位」。
+
 #### 4.1 `GET /srs/internal/reviews/export` 参数与字段
 
 训练数据入口，见 [07-fsrs-architecture.md](07-fsrs-architecture.md) §5。
@@ -153,6 +156,10 @@
 |---|---|---|---|---|
 | GET | `/fsrs/params` | 取当前通用冷参数 | 服务间 | P0 |
 | POST | `/fsrs/compute` | 算下次间隔（入参：稳定度、间隔、评分、hint） | 服务间 | P0 |
+| POST | `/fsrs/curve` | 12 档到期曲线（入参同 `compute`，响应 `by_rating`） | 服务间 | P1 |
+| GET | `/fsrs/params/{user_id}` | 取用户个性化参数（无则通用 `v1`） | 服务间 | P2 |
+| PUT | `/fsrs/params/{user_id}` | 保存用户个性化参数（`weights` 必须 21 个，版本 +1） | 服务间 | P2 |
+| DELETE | `/fsrs/params/{user_id}` | 删除个性化参数，回退通用 | 服务间 | P2 |
 | GET | `/fsrs/readiness/{user_id}` | 数据准备度 0–100% + 预计天数 | 服务间 | P1 |
 | POST | `/fsrs/train` | 触发训练，立即返回 `202 + task_id`（异步） | 服务间 | P2 |
 | GET | `/fsrs/train/status/{user_id}` | 训练进度 / 结果 | 服务间 | P2 |
