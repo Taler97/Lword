@@ -37,6 +37,10 @@
 | [docs/05-progress.md](docs/05-progress.md) | **进度看板**：谁做到哪了、交汇接口状态、阻塞项 |
 | [docs/06-fsrs.md](docs/06-fsrs.md) | FSRS 调度规格：参数集、公式、评分映射、黄金用例 |
 | [docs/07-fsrs-architecture.md](docs/07-fsrs-architecture.md) | **FSRS 架构决策**：训练/ compute 分离、单一写者、降级策略 |
+| [docs/08-srs-决策与接口增补.md](docs/08-srs-决策与接口增补.md) | srs 侧决策记录（D-1 ~ D-11：分层、次日、降级、批量状态…） |
+| [docs/09-前端接口冻结清单.md](docs/09-前端接口冻结清单.md) | 前端可直接照抄的字段文档（示例取自真实调用） |
+| [docs/10-记单词代码导读.md](docs/10-记单词代码导读.md) | srs / train 的文件地图与调用链 |
+| [docs/12-数据资产与增量导入.md](docs/12-数据资产与增量导入.md) | **数据资产**：池/书/学三层、分层富化、增量管线、待决项 |
 | [db/README.md](db/README.md) | 数据库基线、角色与迁移流程 |
 
 ## 快速开始
