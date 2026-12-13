@@ -18,6 +18,21 @@
 - 不触发任何业务动作
 - 不冗余存储原始记录（通过内部接口实时拉，只存聚合快照）
 
+## 目录索引（当前状态）
+
+本服务尚未进入功能开发，仓库里目前只有本 README。落地时按下面的结构建目录，并**在这里逐项写清每个文件的职责**（模板可参考 `services/srs-service/README.md` 的「目录索引」）：
+
+| 路径 | 职责（规划） |
+|---|---|
+| `app/main.py` | 应用入口：lifespan、异常→统一信封、`/healthz`·`/readyz` |
+| `app/api.py` | 路由：今日概览、长期曲线、掌握度分布、复习负荷、阅读统计 |
+| `app/service.py` | 聚合编排：实时拉各服务内部接口，必要时落 `daily_snapshots` 快照 |
+| `app/clients.py` | 下游：srs（`internal/reviews/export`、状态分页）、read（阅读记录） |
+| `app/repo.py` | 参数化 SQL（只读聚合快照；不碰任何服务的业务表） |
+| `tests/` | 聚合口径（跨时区日界、去重）的单测 + 真库集成 |
+
+**约束**：只读，不产生可写业务数据、不触发业务动作。
+
 ## 接口
 见 [docs/02-api-contract.md](../../docs/02-api-contract.md) 第 7 节。前缀 `/stats`。
 

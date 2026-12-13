@@ -19,6 +19,22 @@
 - 不影响复习调度、不存 FSRS 数据
 - **绝对不能**直接写 srs 的表——加生词本走 `srs-service` 公开接口
 
+## 目录索引（当前状态）
+
+本服务尚未进入功能开发，仓库里目前只有本 README。落地时按下面的结构建目录，并**在这里逐项写清每个文件的职责**（模板可参考 `services/srs-service/README.md` 的「目录索引」）：
+
+| 路径 | 职责（规划） |
+|---|---|
+| `app/main.py` | 应用入口：lifespan、异常→统一信封、`/healthz`·`/readyz` |
+| `app/api.py` | 路由：文章列表/详情、阅读前报告、画布 GET/PUT、划词查询 |
+| `app/service.py` | 生词率编排（调 word 归一 + 调 srs 批量状态）、画布乐观锁与自动保存 |
+| `app/repo.py` | 参数化 SQL（`articles`、`user_article_canvases`） |
+| `app/clients.py` | 下游：word-service（归一/批量取词）、srs-service（`internal/states/batch` 判生词） |
+| `app/domain/` | 纯函数：生词率计算（词元去重口径）、标注 range 校验 |
+| `tests/` | 生词率口径、画布乐观锁、隐藏标注的单测 + 真库集成 |
+
+**约束**：加生词本只能调 srs 公开接口，绝不能直写 `learning_states`。接口见 [docs/02-api-contract.md](../../docs/02-api-contract.md) 第 6 节。
+
 ## 接口
 见 [docs/02-api-contract.md](../../docs/02-api-contract.md) 第 6 节。前缀 `/read`。
 

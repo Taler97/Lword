@@ -1,7 +1,7 @@
 # 05 · 进度看板
 
 > **唯一事实来源。** 每次 PR 顺手改自己那一行，review 时进度自动同步，不用开会问"你做到哪了"。
-> 最后更新：2026-12-11 17:05 CST（确定训练 / compute 分离架构）｜维护：两人共同
+> 最后更新：2026-12-13 11:00 CST（srs / train 合入 main 后对齐；srs 187 单测、train 41 单测）｜维护：两人共同
 
 ## 0. 图例与"完成"的判定标准
 
@@ -22,12 +22,37 @@
 |---|---|---|---|---|---|---|---|---|
 | user-service | A | ✅ | ✅ 2 表 | — | ⬜ | ⬜ | ⬜ | A |
 | word-service | B | ✅ | ✅ 4 表 | 🚧 词 6000 / 变形 19098 已入库；关系、例句为 0 | ⬜ | ⬜ | ⬜ | B |
-| srs-service | A | ✅ | ✅ 10 表 | — | ⬜ | ⬜ | ⬜ | A |
-| train-service | A | ✅ | ✅ 3 表 | ✅ `fsrs_params_universal` v1（FSRS-6 / 21 权重） | ⬜ | ⬜ | ⬜ | A |
+| srs-service | A | ✅ | ✅ 10 表 | — | 🚧 187 单测（含 7 例真库）；接口已冻结 [docs/09](09-前端接口冻结清单.md) | 🚧 全量 P0 已实现，缺 word 联调 | ⬜ | A |
+| train-service | A | ✅ | ✅ 3 表 | ✅ `fsrs_params_universal` v1（FSRS-6 / 21 权重） | 🚧 FSRS-6 + compute/params 接口，41 单测（含 3 例真库） | 🚧 同上 | ⬜ | A |
 | read-service | B | ✅ | ✅ 4 表 | ⛔ `articles` 0 条 | ⬜ | ⬜ | ⬜ | B |
 | stats-service | A | ✅ | ✅ 1 表 | — | ⬜ | ⬜ | ⬜ | A |
 
 > 负责人按 [04-dev-handbook.md](04-dev-handbook.md) 第 1 节填的 A/B 代号，**请两位确认后替换成名字**。
+
+### 1.1 本轮已落盘（srs 线，PR #19）
+
+| 交付物 | 位置 | 证据 |
+|---|---|---|
+| FSRS-6 公式（唯一实现点） | [train/app/fsrs.py](../services/train-service/app/fsrs.py) | 25 个黄金用例，逐条对 [06](06-fsrs.md) §12 |
+| train HTTP（compute / curve / params / import） | [train/app/main.py](../services/train-service/app/main.py) | 13 接口用例 + 3 真库用例 |
+| srs 编排（抽词 / 会话 / 提交 / 生词本 / 打卡 / 内部导出） | [srs/app/](../services/srs-service/app/) | 17 HTTP + 8 下游 + 5 真库 + 4 联调开关用例 |
+| 接口冻结 | [09-前端接口冻结清单.md](09-前端接口冻结清单.md) | 路径/字段/示例/错误码/鉴权，逐条标注 |
+| 决策冻结 | [08-srs-决策与接口增补.md](08-srs-决策与接口增补.md) | D-1..D-13（含时区、降级、事务、进度口径、word_id 契约化） |
+| 本地拉起 | [scripts/dev-up.ps1](../scripts/dev-up.ps1) | 一条命令起 PG + 两服务 + 冒烟 |
+
+### 1.2 PR #19 评审整改（进行中）
+
+| 评审项 | 状态 | 落点 |
+|---|---|---|
+| 2.4 契约补 curve/params 增补 | ✅ | [08](08-srs-决策与接口增补.md) D-9 |
+| 2.5 降级语义不一致（increment==0 却记 success） | ✅ | 08 D-9 + 05 |
+| 2.6 口头结论未进 ADR | ✅ | 08 D-7/D-8/D-9 |
+| **#1 对外 `word_id` 契约化（`w_xxxxxxxx`）** | ✅ | 08 D-12、`srs/app/schemas.py:word_ref`、docs/09 示例 |
+| **#2 降级 `model_kind` 记用户生效模型** | ✅ | 08 D-13、`service.submit_review` 降级分支 |
+| #3 `PUT /train/params` 缺 `is_active` 状态机 | ⬜ 待做 | 影响管理员启用/回滚；不影响前端 |
+| #4 缺「模型/切换」独立入口（确认制 P2） | ⬜ 待做 | 评审定为 P2，先补状态机再谈入口 |
+
+**未做**：docker 部署、word-service 联调（B 线词面未出）、前端、离线 trainer。
 
 ## 2. 交汇接口（改动必须双方确认）
 
@@ -75,7 +100,7 @@
 | trainer（离线，GPU 机） | Python | ✅ |
 | user-service | 待定 | ⬜ |
 | word-service | 待定 | ⬜ |
-| srs-service | 待定 | ⬜ |
+| srs-service | Python | ✅ 已定 |
 | read-service | 待定 | ⬜ |
 | stats-service | 待定 | ⬜ |
 

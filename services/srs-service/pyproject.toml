@@ -1,0 +1,26 @@
+[project]
+name = "retain-srs-service"
+version = "0.1.0"
+description = "单词学习与复习主流程（抽词 / 新词 / 复习 / 编排 / 内部接口）"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.110",
+    # 不要写 uvicorn[standard]：它会拉 httptools/uvloop，交叉编译环境里常常装不上；
+    # 纯 Python 的 uvicorn 足够跑这个服务的 QPS。
+    "uvicorn>=0.27",
+    "pydantic>=2.6",
+    "asyncpg>=0.29",
+    "httpx>=0.27",
+    # Windows 上没有系统 IANA 时区库，ZoneInfo("Asia/Shanghai") 会抛异常
+    "tzdata>=2024.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pytest-asyncio>=1.0"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = ["ignore::DeprecationWarning"]

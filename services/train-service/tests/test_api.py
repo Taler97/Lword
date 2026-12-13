@@ -1,0 +1,172 @@
+"""train-service 接口层：契约、校验、个性化参数生命周期、候选模型导入。
+
+这里不重算 FSRS —— 数值正确性在 test_fsrs_golden.py 里由黄金用例钉死；
+本文件只验证"接口行为"，字段名一律按 docs/02 §5.1 的 FSRSInterval。
+"""
+
+from __future__ import annotations
+
+import httpx
+import pytest
+
+from app import main
+from app.store import STORE
+
+
+@pytest.fixture(autouse=True)
+def _clean_store():
+    STORE.reset()
+    yield
+    STORE.reset()
+
+
+@pytest.fixture
+async def client():
+    transport = httpx.ASGITransport(app=main.app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://train") as c:
+        yield c
+
+
+async def _compute(client, **body) -> dict:
+    r = await client.post("/train/fsrs/compute", json={"user_id": "u_7", **body})
+    return {"status": r.status_code, "json": r.json()}
+
+
+async def test_healthz(client):
+    r = await client.get("/healthz")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["code"] == 0
+    assert body["data"]["service"] == "train-service"
+    assert body["data"]["personalized_users"] == 0
+
+
+async def test_compute_new_word_uses_w2(client):
+    out = await _compute(client, rating="good")
+    assert out["status"] == 200
+    data = out["json"]["data"]
+    # S0(good) = w[2] = 2.3065；I = round(S0) = 2
+    assert data["new_stability"] == pytest.approx(2.3065, abs=1e-4)
+    assert data["next_interval_days"] == 2
+    # 新词首评没有"回忆概率"，必须显式是 null，不能硬编 1.0
+    assert data["retrievability"] is None
+    assert data["model_kind"] == "universal"
+
+
+async def test_compute_review_returns_next_interval(client):
+    out = await _compute(client, rating="good", elapsed_days=5, stability=5.0, difficulty=5.0)
+    data = out["json"]["data"]
+    # t == S 时 R 必须恰好是 0.9 —— 这是稳定度的定义，不是巧合
+    assert data["retrievability"] == pytest.approx(0.9, abs=1e-6)
+    assert data["new_stability"] == pytest.approx(17.3615, abs=1e-3)
+    assert data["new_difficulty"] == pytest.approx(4.9902, abs=1e-3)
+    assert data["next_interval_days"] == 17
+
+
+async def test_compute_accepts_integer_rating_too(client):
+    by_str = (await _compute(client, rating="easy", elapsed_days=5, stability=5.0, difficulty=5.0))["json"]
+    by_int = (await _compute(client, rating=4, elapsed_days=5, stability=5.0, difficulty=5.0))["json"]
+    assert by_str["data"]["new_stability"] == by_int["data"]["new_stability"]
+    # easy 一定比 good 推得远
+    assert by_str["data"]["next_interval_days"] > 17
+
+
+async def test_compute_rejects_rating_out_of_range(client):
+    out = await _compute(client, rating=5)
+    assert out["status"] == 400
+    assert out["json"]["code"] == 10001
+
+
+async def test_compute_requires_elapsed_when_stability_given(client):
+    out = await _compute(client, rating="good", stability=5.0)
+    assert out["status"] == 400
+    assert "elapsed_days" in out["json"]["message"]
+
+
+async def test_curve_returns_four_ratings(client):
+    r = await client.post(
+        "/train/fsrs/curve",
+        json={"user_id": "u_7", "rating": "good", "stability": 5.0, "difficulty": 5.0, "elapsed_days": 5},
+    )
+    assert r.status_code == 200
+    by_rating = r.json()["data"]["by_rating"]
+    assert set(by_rating) == {"1", "2", "3", "4"}
+    # again 一定比 easy 推得近
+    assert by_rating["1"]["next_interval_days"] < by_rating["4"]["next_interval_days"]
+
+
+async def test_universal_params_endpoint(client):
+    data = (await client.get("/train/fsrs/params")).json()["data"]
+    assert data["algorithm"] == "FSRS-6"
+    assert len(data["weights"]) == 21
+    assert data["weights"][2] == pytest.approx(2.3065, abs=1e-6)
+
+
+async def test_params_put_makes_user_personalized(client):
+    weights = [0.5] * 21
+    r = await client.put("/train/params/u_7", json={"weights": weights})
+    assert r.status_code == 200
+    assert r.json()["data"]["model_kind"] == "personalized"
+
+    got = (await client.get("/train/params/u_7")).json()["data"]
+    assert got["model_kind"] == "personalized"
+    assert got["weights"][0] == pytest.approx(0.5)
+
+    out = await _compute(client, rating="again")
+    assert out["json"]["data"]["model_kind"] == "personalized"
+    # 权重全 0.5 时首评 S = w[rating-1] = 0.5，间隔取整为 1
+    assert out["json"]["data"]["new_stability"] == pytest.approx(0.5)
+    assert out["json"]["data"]["next_interval_days"] == 1
+
+
+async def test_params_put_requires_21_weights(client):
+    r = await client.put("/train/params/u_7", json={"weights": [0.5] * 20})
+    assert r.status_code == 400
+    assert r.json()["code"] == 10001
+
+
+async def test_params_delete_twice_second_is_404(client):
+    await client.put("/train/params/u_7", json={"weights": [0.5] * 21})
+    assert (await client.delete("/train/params/u_7")).status_code == 200
+    r = await client.delete("/train/params/u_7")
+    assert r.status_code == 404
+    assert r.json()["code"] == 40001
+    # 删掉后回到通用模型
+    assert (await client.get("/train/params/u_7")).json()["data"]["model_kind"] == "universal"
+
+
+async def test_model_import_stores_candidate_but_does_not_activate(client):
+    model = {
+        "user_id": "u_7",
+        "algorithm": "FSRS-6",
+        "weights": [0.2] * 21,
+        "holdout_rmse": 0.21,
+        "baseline_rmse": 0.25,
+        "review_count": 431,
+        "word_count": 96,
+        "span_days": 15,
+        "git_sha": "9a0f81f",
+    }
+    r = await client.post("/train/internal/models/import", json=model)
+    assert r.status_code == 200
+    data = r.json()["data"]
+    assert data["is_active"] is False
+    assert data["switchable"] is True
+    # 入库不等于启用：用户仍然是通用模型
+    assert STORE.kind_of(7) == "universal"
+    assert len(STORE.candidates) == 1
+
+
+async def test_model_import_worse_than_baseline_is_not_switchable(client):
+    model = {
+        "user_id": "u_7",
+        "weights": [0.2] * 21,
+        "holdout_rmse": 0.30,
+        "baseline_rmse": 0.25,
+        "review_count": 100,
+        "word_count": 40,
+        "span_days": 10,
+    }
+    r = await client.post("/train/internal/models/import", json=model)
+    assert r.status_code == 200
+    assert r.json()["data"]["switchable"] is False

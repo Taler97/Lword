@@ -49,6 +49,16 @@ cd retain-the-word
 # 各服务独立实现，见 services/<service>/README.md
 ```
 
+**本机一键起 srs + train（连真库，Windows）**：
+
+```powershell
+# 前置：PostgreSQL 已建 svc_srs / svc_train，灌过 db/baseline 与 seeds（步骤见 docs/08 本机落地实录）
+powershell -ExecutionPolicy Bypass -File scripts/dev-up.ps1
+
+# 跑一遍完整流程（抽词→学新词→次日到期→复习→记录），会自动建一个干净用户
+python scripts/smoke_srs.py --base http://127.0.0.1:8003
+```
+
 ## 协作
 
 - 团队 2 人，按服务主线分工：见 [docs/04-dev-handbook.md](docs/04-dev-handbook.md) 第 4 节

@@ -1,0 +1,23 @@
+[project]
+name = "retain-train-service"
+version = "0.1.0"
+description = "FSRS 计算与个性化训练服务"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.110",
+    # 不装 [standard]：会拉 httptools/uvloop 等需要编译的包，离线/受限网络下装不动
+    "uvicorn>=0.27",
+    "pydantic>=2.6",
+    "asyncpg>=0.29",
+    "httpx>=0.27",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pytest-asyncio>=1.0"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = ["ignore::DeprecationWarning"]
