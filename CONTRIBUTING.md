@@ -39,3 +39,5 @@ type 可选：`feat` / `fix` / `docs` / `refactor` / `test` / `chore`。
 - 禁止对外暴露 bigint 自增 ID（用 string_id）
 - 禁止用字符串传数值 / 布尔
 - DDL 变更走 migration，禁止手改库
+- **服务级的技术细节（选型、内部设计、实现方案）写在该服务的 `services/<service>/README.md`**，
+  公共文档（本文件、根 `README.md`、`AGENTS.md`）只放流程与指针，不复制服务细节
