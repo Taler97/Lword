@@ -102,11 +102,35 @@ async def test_universal_params_endpoint(client):
     assert data["weights"][2] == pytest.approx(2.3065, abs=1e-6)
 
 
-async def test_params_put_makes_user_personalized(client):
+async def test_params_put_stores_candidate_without_activating(client):
+    """评审 #3：入库 ≠ 启用。PUT 后是候选（is_active=false），compute 仍用通用权重。"""
     weights = [0.5] * 21
-    r = await client.put("/train/params/u_7", json={"weights": weights})
+    r = await client.put(
+        "/train/params/u_7",
+        json={"weights": weights, "review_count": 10, "word_count": 5, "span_days": 3},
+    )
     assert r.status_code == 200
-    assert r.json()["data"]["model_kind"] == "personalized"
+    data = r.json()["data"]
+    assert data["model_kind"] == "universal"
+    assert data["is_active"] is False
+
+    got = (await client.get("/train/params/u_7")).json()["data"]
+    assert got["model_kind"] == "universal"
+    assert got["weights"][2] == pytest.approx(2.3065, abs=1e-6), "候选权重不生效"
+
+    # 入库了 training_tasks（内存实现里也留痕，真库那版见 test_store_db）
+    assert STORE._pending_tasks[7]["status"] == "pending"
+    assert STORE._pending_tasks[7]["review_count"] == 10
+    assert STORE.candidates == {}  # 候选模型表 ≠ 参数候选
+
+
+async def test_switch_personalized_activates_then_universal_rolls_back(client):
+    weights = [0.5] * 21
+    await client.put("/train/params/u_7", json={"weights": weights})
+
+    r = await client.post("/train/fsrs/model/switch", json={"user_id": "u_7", "kind": "personalized"})
+    assert r.status_code == 200
+    assert r.json()["data"] == {"user_id": 7, "model_kind": "personalized", "is_active": True}
 
     got = (await client.get("/train/params/u_7")).json()["data"]
     assert got["model_kind"] == "personalized"
@@ -117,6 +141,30 @@ async def test_params_put_makes_user_personalized(client):
     # 权重全 0.5 时首评 S = w[rating-1] = 0.5，间隔取整为 1
     assert out["json"]["data"]["new_stability"] == pytest.approx(0.5)
     assert out["json"]["data"]["next_interval_days"] == 1
+
+    r = await client.post("/train/fsrs/model/switch", json={"user_id": "u_7", "kind": "universal"})
+    assert r.status_code == 200
+    assert r.json()["data"]["is_active"] is False
+    assert (await _compute(client, rating="again"))["json"]["data"]["model_kind"] == "universal"
+
+
+async def test_switch_personalized_without_model_is_404(client):
+    r = await client.post("/train/fsrs/model/switch", json={"user_id": "u_7", "kind": "personalized"})
+    assert r.status_code == 404
+    assert r.json()["code"] == 40001
+
+
+async def test_param_write_can_be_disabled_by_env(client, monkeypatch):
+    """评审 #3c：生产用环境变量锁死写入。"""
+    monkeypatch.setenv("TRAIN_PARAM_WRITE_ENABLED", "false")
+    for call in (
+        client.put("/train/params/u_7", json={"weights": [0.5] * 21}),
+        client.post("/train/fsrs/model/switch", json={"user_id": "u_7", "kind": "personalized"}),
+        client.delete("/train/params/u_7"),
+    ):
+        r = await call
+        assert r.status_code == 403
+        assert r.json()["code"] == 40005
 
 
 async def test_params_put_requires_21_weights(client):

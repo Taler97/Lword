@@ -118,9 +118,17 @@ sequenceDiagram
 | 模式 | 触发条件 | 行为 |
 |---|---|---|
 | 进程内 | 未设 `TRAIN_DATABASE_URL`（默认） | 权重在内存，重启回默认；测试与本地调试够用 |
-| PostgreSQL | 设了 `TRAIN_DATABASE_URL` | 读 `fsrs_params_universal`（取 `enabled_at DESC` 最新版），个性化读写 `user_fsrs_models`，`is_active=false` 即停用 |
+| PostgreSQL | 设了 `TRAIN_DATABASE_URL` | 读 `fsrs_params_universal`（取 `enabled_at DESC` 最新版），个性化读写 `user_fsrs_models` |
 
-- 接口不变：`GET /train/fsrs/params`、`GET/PUT/DELETE /train/params/{user_id}`、`POST /train/fsrs/compute`。
+**参数状态机（评审 #3，入库 ≠ 启用）**：
+
+- `PUT /train/params/{user_id}` → 写候选权重（`is_active=false`），并在**同一事务**写 `training_tasks(status='pending')`；
+- `POST /train/fsrs/model/switch` → `{"kind":"personalized"}` 才把候选置为启用，`{"kind":"universal"}` 回退通用；没有候选时切换 personal 返回 404；
+- `DELETE /train/params/{user_id}` → 删掉该用户的模型行（回退通用请用 switch）。
+
+**写入总开关（生产锁）**：`TRAIN_PARAM_WRITE_ENABLED`（默认 `true`）。设为 `false` 后 PUT / switch / DELETE / import 一律返回 403 `40005`——生产部署时显式关掉，避免误写库。
+
+- 接口：`GET /train/fsrs/params`、`GET /train/fsrs/compute`… 同前，新增 `POST /train/fsrs/model/switch`。
 - `compute` 仍是纯函数：参数由 store 取好再传进去（docs/07 §1），同输入必同输出。
 - 版本号：通用参数为 `v<version>`；个性化用户为 `u<user_id>`（写库后 `params_version` 会变，srs 侧可直接展示）。
 - 连不上库不阻断启动：`compute` 回退默认权重，日志报错。
@@ -145,6 +153,6 @@ uvicorn app.main:app --port 8005
 
 ## 测试现状
 - `tests/test_fsrs_golden.py`：25 例，逐条对 docs/06 §12 的黄金数值（S0/D0/R/成功/遗忘/夹取/护栏）
-- `tests/test_api.py`：13 例，接口契约与个性化参数生命周期
-- `tests/test_store_db.py`：3 例真实 svc_train（读通用参数 / 写读停用个性化 / 非法权重拒绝），无 `TRAIN_TEST_DATABASE_URL` 则 skip
+- `tests/test_api.py`：16 例，接口契约、候选不启用、switch 启停、写入开关 403
+- `tests/test_store_db.py`：4 例真实 svc_train（读通用参数 / 候选+training_tasks 同事务 / switch 启停 / 非法权重），无 `TRAIN_TEST_DATABASE_URL` 则 skip
 - 合计 **41 passed**（有库 41；无库 38 passed / 3 skipped）

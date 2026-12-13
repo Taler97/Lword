@@ -240,6 +240,20 @@ python -m pytest -q          # 177 passed（含 2 条真库用例）
 
 语义要写清楚，免得训练侧误用：降级行表示「用户当时跑的是这套模型，但这次没算成」，**不是**该模型的训练样本。训练侧做样本时按 `interval_after > interval_before`（或至少排除相等）过滤降级行。
 
+### D-14 参数状态机：入库 ≠ 启用（评审 #3/#4）
+
+**问题**：`PUT /train/params/{user_id}` 直接 `is_active=true`，等于「写库即上线」；`training_tasks` 没有任何写入方，`model/switch` 只在契约表里存在。
+
+**决策**（实现见 `train/app/store.py`、`train/app/main.py`）：
+
+1. `put()` 写候选：`user_fsrs_models.is_active = false`，并在**同一事务**写 `training_tasks(status='pending')`（可选 `review_count/word_count/span_days`）。
+2. 新增 `POST /train/fsrs/model/switch`：`kind=personalized` 才置 `is_active=true`（无候选行 → 404/40001）；`kind=universal` 回退。
+3. `DELETE /train/params/{user_id}` 改为**删行**（回退通用用 switch）。
+4. 生产锁：`TRAIN_PARAM_WRITE_ENABLED`（默认 `true`），设 `false` 时 PUT/DELETE/switch/import 一律 403/40005。
+5. `compute` 仍只读已启用参数（`kind_of` 只看 `is_active`），候选权重不参与调度。
+
+**契约**：见 `docs/02` §5.3（增补口径）；`PUT` 响应 `model_kind=universal, is_active=false` 是新语义，前端联调需注意。
+
 ### 接口冻结（v1，2026-12-12）
 
 - 前端可直接照抄的字段文档：**`docs/09-前端接口冻结清单.md`**（全部示例来自真实调用）。
