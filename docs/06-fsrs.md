@@ -39,10 +39,14 @@
 
 ```
 DECAY  = -w[20]                    = -0.1542
-FACTOR = desired_retention^(1/DECAY) - 1 = 0.9803464944
+FACTOR = 0.9^(1/DECAY) - 1         = 0.9803464944
 ```
 
-实现自检：算出来的 `FACTOR` 必须等于 `0.9803464944`（误差 < 1e-9），否则说明 `desired_retention` 或权重读错了。
+这里的 `0.9` 是**曲线标定值**（curve retention），**不是** `desired_retention`。它表达的是稳定度的定义：
+经过天数 `t` 恰好等于 `S` 时，召回率为 `0.9`。**调整目标记忆率不该扭曲记忆曲线本身**——
+`desired_retention` 只参与 5.6 的「稳定度 → 间隔天数」换算。
+
+实现自检：算出来的 `FACTOR` 必须等于 `0.9803464944`（误差 < 1e-9），否则说明权重或标定值读错了。
 
 ## 4. 状态量
 
@@ -104,9 +108,12 @@ I = round( (S' / FACTOR) · (desired_retention^(1/DECAY) - 1) )
 I = clamp(I, 1, maximum_interval)
 ```
 
-**恒等式**：当前 `desired_retention = 0.9`，而 `FACTOR` 本身就是按 `0.9` 定义的，所以式子里的两个括号项互相抵消，**`I = round(S')`**。
+**恒等式**：`FACTOR` 按固定的标定值 `0.9` 定义（见 §3），所以仅当 `desired_retention = 0.9` 时，
+式中的 `desired_retention^(1/DECAY) - 1` 与 `FACTOR` 相等、互相抵消，**`I = round(S')`**。
 
-实现可以照此简化，但必须留注释写明「前提是 desired_retention = 0.9」，且单测要保留通用形式的用例——一旦将来把 retention 调成 0.85，简化写法就错了。
+实现可以照此简化，但必须留注释写明「前提是 desired_retention = 0.9」。
+**单测要保留一条「改变 desired_retention 会改变间隔」的用例**——把 retention 提到 0.95 要求记得更牢，
+间隔必须变短；如果简化写法写死了，这条测试会红。
 
 ## 6. 评分映射（已确认决策）
 
@@ -125,8 +132,12 @@ I = clamp(I, 1, maximum_interval)
 
 产品决策是**首评当天不进复习队列**，FSRS 原版同一卡片当天可多次复习。适配方式：
 
-1. **首评**：srs 调 `compute`，但只用返回的 `S0` / `D0`；`next_review_at` 由 srs 直接置为**次日**，忽略 `next_interval_days`。
-2. **复习**：`next_review_at = reviewed_at + I 天`。
+1. **首评**：srs 调 `compute`，但只用返回的 `S0` / `D0`；`next_review_at` 置为**用户本地时区的次日 00:00**，
+   忽略 `next_interval_days`。
+2. **复习**：`next_review_at = 用户本地「今日 00:00」+ I 天`。
+
+   不按 `reviewed_at + I 天` 算，是为了让到期时间落在固定的本地清晨：
+   否则晚上复习会把后续所有到期时刻越推越晚，队列扫描出来的时间会逐渐漂到深夜。
 3. 因为此后 `t ≥ 1`，5.4 里的 `S_short` 分支正常不会生效；实现仍保留 `min()`，防止补录或时钟异常导致 `t < 1` 时算出负数。
 
 ## 8. `compute` 契约
@@ -163,6 +174,7 @@ I = clamp(I, 1, maximum_interval)
 ```
 
 - 首次学习时 `next_interval_days` 也照算返回，但 srs 按第 7 节忽略它。
+- 首次学习时 `retrievability` 返回 `null`——还没有"上次复习"，保留率无从谈起，不要伪造成 `1.0`。
 - 参数不存在（表空）→ `500 / 90001`，**不要**用硬编码兜底悄悄算。
 - `compute` 整体不可用 → **srs 降级，不在本地算**：不推进间隔、`next_review_at` 顺延到次日、
   `review_records` 照写但 `interval_after = interval_before` 且 `model_kind = universal`。

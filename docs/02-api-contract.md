@@ -200,6 +200,9 @@
 { "next_interval_days": 7, "new_stability": 7.3155, "new_difficulty": 2.1109, "retrievability": 0.9468 }
 ```
 
+`retrievability` 在**首次学习**（`stability` 传 `null`）时为 `null`：此时还没有"上次复习"，
+保留率无意义，不伪造成 `1.0`。
+
 ### 5.2 `POST /train/internal/models/import` 字段定义
 
 离线 trainer（GPU 机）唯一能碰 `svc_train` 的入口，见 [07-fsrs-architecture.md](07-fsrs-architecture.md) §4、§6。
