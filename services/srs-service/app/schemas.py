@@ -48,6 +48,11 @@ def parse_id(value: IdInput, *, field: str = "id") -> int:
     return number
 
 
+def word_ref(word_id: int) -> str:
+    """对外只吐 `w_00000042`（docs/02 §0：bigint 不外露，前端不依赖具体宽度）。"""
+    return f"w_{int(word_id):08d}"
+
+
 def rating_of(value: RatingInput, *, field: str = "rating") -> str:
     """四档评分：字符串按契约原样收，整数 1..4 映射成字符串。"""
     if isinstance(value, str) and value in RATING_TO_GRADE:

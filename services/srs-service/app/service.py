@@ -24,6 +24,7 @@ from app.errors import (
     ERR_STATE_NOT_FOUND,
     ApiError,
 )
+from app.schemas import parse_id, word_ref
 
 log = logging.getLogger("srs.service")
 
@@ -181,7 +182,7 @@ async def draw_today(
         return {
             "draw_date": draw_date.isoformat(),
             "book_id": book_id,
-            "words": [{"word_id": w, "freq_band": b} for w, b in words],
+            "words": [{"word_id": word_ref(w), "freq_band": b} for w, b in words],
             "per_band": {b: sum(1 for _, band in words if band == b) for b in draw_mod.BANDS},
             "backlog": backlog,
             "new_words_effective": n,
@@ -194,7 +195,7 @@ async def draw_today(
     return {
         "draw_date": draw_date.isoformat(),
         "book_id": book_id,
-        "words": [{"word_id": w, "freq_band": b} for w, b in zip(result.word_ids, bands)],
+        "words": [{"word_id": word_ref(w), "freq_band": b} for w, b in zip(result.word_ids, bands)],
         "per_band": result.per_band,
         "backlog": backlog,
         "new_words_effective": n,
@@ -211,6 +212,16 @@ def _bands_for(result: draw_mod.DrawResult, pools: dict[int, list[int]]) -> list
 # ---------------------------------------------------------------------------
 # 今日任务
 # ---------------------------------------------------------------------------
+
+
+def _today_items(items: Sequence[ordering.TodayItem]) -> list[dict]:
+    """TodayItem 里的 word_id 是内部 bigint，对外一律换成 `w_xxxxxxxx`。"""
+    out: list[dict] = []
+    for item in items:
+        row = asdict(item)
+        row["word_id"] = word_ref(item.word_id)
+        out.append(row)
+    return out
 
 
 async def today(user_id: int, *, now: datetime | None = None) -> dict:
@@ -265,9 +276,9 @@ async def today(user_id: int, *, now: datetime | None = None) -> dict:
         "deferred_due": plan.deferred_due,
         "new_words_effective": plan.new_words_effective,
         "sections": {
-            "again": [asdict(x) for x in plan.again],
-            "due": [asdict(x) for x in plan.due],
-            "new": [asdict(x) for x in plan.new],
+            "again": _today_items(plan.again),
+            "due": _today_items(plan.due),
+            "new": _today_items(plan.new),
         },
     }
 
@@ -280,7 +291,9 @@ async def today(user_id: int, *, now: datetime | None = None) -> dict:
 async def open_new_session(user_id: int, *, size: int | None = None, now: datetime | None = None) -> dict:
     now = now or utcnow()
     draw = await draw_today(user_id, now=now)
-    word_ids = [w["word_id"] for w in draw["words"]][: size or MAX_SESSION_SIZE]
+    word_ids = [parse_id(w["word_id"], field="word_id") for w in draw["words"]][
+        : size or MAX_SESSION_SIZE
+    ]
     if not word_ids:
         return {"session_id": None, "kind": "new", "total": 0, "words": [], "expires_at": None}
 
@@ -290,7 +303,7 @@ async def open_new_session(user_id: int, *, size: int | None = None, now: dateti
         "kind": "new",
         "total": len(word_ids),
         "cursor": 0,
-        "words": [{"word_id": w, "index": i} for i, w in enumerate(word_ids)],
+        "words": [{"word_id": word_ref(w), "index": i} for i, w in enumerate(word_ids)],
         "expires_at": _iso(session["expires_at"]),
     }
 
@@ -308,7 +321,7 @@ async def get_session_view(user_id: int, session_uid: str) -> dict:
         "kind": session["kind"],
         "total": len(word_ids),
         "cursor": cursor,
-        "words": [{"word_id": w, "index": i} for i, w in enumerate(word_ids)],
+        "words": [{"word_id": word_ref(w), "index": i} for i, w in enumerate(word_ids)],
     }
 
 
@@ -336,6 +349,7 @@ async def submit_new_word(
     *,
     now: datetime | None = None,
 ) -> dict:
+    word_id = parse_id(word_id, field="word_id")
     s = get_settings()
     now = now or utcnow()
     tz = _request_tz()
@@ -393,7 +407,7 @@ async def submit_new_word(
         await repo.set_session_cursor(session_uid, cursor)
 
     return {
-        "word_id": word_id,
+        "word_id": word_ref(word_id),
         "rating": rating,
         "next_review_at": _iso(next_review_at),
         "next_index": cursor,
@@ -406,6 +420,7 @@ async def submit_new_word(
 
 
 async def skip_word(user_id: int, word_id: int, *, now: datetime | None = None) -> dict:
+    word_id = parse_id(word_id, field="word_id")
     s = get_settings()
     now = now or utcnow()
     tz = _request_tz()
@@ -414,7 +429,7 @@ async def skip_word(user_id: int, word_id: int, *, now: datetime | None = None) 
     if draw_row is None:
         raise ApiError(ERR_BAD_STATE, "今天还没有抽词")
     await repo.mark_draw_word(int(draw_row["id"]), word_id, "skipped")
-    return {"word_id": word_id, "status": "skipped"}
+    return {"word_id": word_ref(word_id), "status": "skipped"}
 
 
 # ---------------------------------------------------------------------------
@@ -434,7 +449,7 @@ async def open_review_session(user_id: int, *, now: datetime | None = None) -> d
         "kind": "review",
         "total": len(word_ids),
         "cursor": 0,
-        "words": [{"word_id": w, "index": i} for i, w in enumerate(word_ids)],
+        "words": [{"word_id": word_ref(w), "index": i} for i, w in enumerate(word_ids)],
         "expires_at": _iso(session["expires_at"]),
     }
 
@@ -448,6 +463,7 @@ async def submit_review(
     *,
     now: datetime | None = None,
 ) -> dict:
+    word_id = parse_id(word_id, field="word_id")
     s = get_settings()
     now = now or utcnow()
     tz = _request_tz()
@@ -487,7 +503,10 @@ async def submit_review(
         next_review_at = schedule.degraded_next_review(now, tz)
         stability_after = stability_before
         difficulty_after = state["difficulty"]
-        model_kind = "universal"
+        # 降级时并没有模型真正参与调度；但 review_records 要能回答"当时这个用户
+        # 跑的是哪套模型"，否则个性化上线后训练侧分不清两桶（评审 #2）。取用户配置，
+        # 拿不到就退回服务端默认（clients.get_user_settings 自带兜底）。
+        model_kind = (await clients.get_user_settings(user_id)).model_kind
         degraded = True
         log.warning("复习降级 user=%s word=%s reason=%s", user_id, word_id, outcome.reason)
     else:
@@ -540,7 +559,7 @@ async def submit_review(
         await repo.set_session_cursor(session_uid, cursor)
 
     return {
-        "word_id": word_id,
+        "word_id": word_ref(word_id),
         "rating": effective,
         "rating_input": rating,
         "hint_level": hint_level,
@@ -565,11 +584,12 @@ async def submit_review(
 
 
 async def state_view(user_id: int, word_id: int) -> dict:
+    word_id = parse_id(word_id, field="word_id")
     state = await repo.get_state(user_id, word_id)
     if state is None:
         raise ApiError(ERR_STATE_NOT_FOUND, f"没有该词的学习状态：{word_id}")
     return {
-        "word_id": int(state["word_id"]),
+        "word_id": word_ref(int(state["word_id"])),
         "mastery": state["mastery"],
         "stability": state["stability"],
         "difficulty": state["difficulty"],
@@ -605,7 +625,7 @@ async def notebook_list(user_id: int, page: int, page_size: int, source: str | N
     total = await repo.notebook_count(user_id, source)
     return {
         "items": [
-            {"word_id": r["word_id"], "source": r["source"], "added_at": _iso(r["added_at"])}
+            {"word_id": word_ref(r["word_id"]), "source": r["source"], "added_at": _iso(r["added_at"])}
             for r in rows
         ],
         "page": page,
@@ -615,17 +635,19 @@ async def notebook_list(user_id: int, page: int, page_size: int, source: str | N
 
 
 async def notebook_add(user_id: int, word_id: int, source: str = "srs") -> dict:
+    word_id = parse_id(word_id, field="word_id")
     if source not in ("srs", "reading", "manual"):
         raise ApiError(ERR_BAD_REQUEST, f"source 非法：{source}")
     row = await repo.notebook_add(user_id, word_id, source)
-    return {"word_id": word_id, "source": row["source"], "added_at": _iso(row["added_at"])}
+    return {"word_id": word_ref(word_id), "source": row["source"], "added_at": _iso(row["added_at"])}
 
 
 async def notebook_remove(user_id: int, word_id: int) -> dict:
+    word_id = parse_id(word_id, field="word_id")
     removed = await repo.notebook_remove(user_id, word_id)
     if not removed:
         raise ApiError(ERR_STATE_NOT_FOUND, f"生词本里没有该词：{word_id}")
-    return {"word_id": word_id, "removed": True}
+    return {"word_id": word_ref(word_id), "removed": True}
 
 
 # ---------------------------------------------------------------------------

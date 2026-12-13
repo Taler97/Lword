@@ -16,6 +16,7 @@ import httpx
 import pytest
 
 from app import clients, main, repo
+from app.schemas import parse_id, word_ref
 from tests.fakes import REPO_FUNCTIONS, FakeClients, FakeRepo, utcnow
 
 USER = {"X-User-Id": "7", "X-User-TZ": "Asia/Shanghai"}
@@ -120,7 +121,7 @@ async def test_invalid_self_eval_is_400_envelope(api):
 async def test_invalid_rating_is_400(api, env):
     fake, _ = env
     data = await _join_and_draw(api)
-    word_id = data["words"][0]["word_id"]
+    word_id = parse_id(data["words"][0]["word_id"])
     # 直接造一个到期状态，不依赖"新词次日到期"的时序
     fake.states[(7, word_id)] = {
         "user_id": 7,
@@ -195,7 +196,7 @@ async def test_backlog_reduces_new_words(api, env):
 async def test_new_word_creates_state_due_tomorrow(api, env):
     fake, _ = env
     data = await _join_and_draw(api)
-    word_id = data["words"][0]["word_id"]
+    word_id = parse_id(data["words"][0]["word_id"])
     session = await _open_new_session(api)
     assert session["kind"] == "new" and session["total"] == 20
 
@@ -220,7 +221,7 @@ async def test_new_word_creates_state_due_tomorrow(api, env):
 
     # 状态接口能读到它
     st = (await api.get(f"/srs/state/{word_id}")).json()["data"]
-    assert st["word_id"] == word_id and st["mastery"] == "learning"
+    assert st["word_id"] == word_ref(word_id) and st["mastery"] == "learning"
 
     # 当天不该出现在"待复习"里
     today = (await api.get("/srs/today")).json()["data"]
@@ -243,7 +244,7 @@ async def test_session_can_resume_with_session_uid(api):
 async def test_review_hint_l2_downgrades_good_to_hard(api, env):
     fake, fc = env
     data = await _join_and_draw(api)
-    word_id = data["words"][0]["word_id"]
+    word_id = parse_id(data["words"][0]["word_id"])
     session = await _open_new_session(api)
     await _submit_new(api, session["session_id"], word_id)
 
@@ -256,7 +257,7 @@ async def test_review_hint_l2_downgrades_good_to_hard(api, env):
     )
 
     rs = await _open_review_session(api)
-    assert word_id in [w["word_id"] for w in rs["words"]]
+    assert word_ref(word_id) in [w["word_id"] for w in rs["words"]]
 
     res = await _submit_review(api, rs["session_id"], word_id, rating="good", hint_level="l2")
     assert res["rating_input"] == "good"
@@ -272,7 +273,7 @@ async def test_review_hint_l2_downgrades_good_to_hard(api, env):
 async def test_again_resets_streak_and_counts_lapse(api, env):
     fake, _ = env
     data = await _join_and_draw(api)
-    word_id = data["words"][0]["word_id"]
+    word_id = parse_id(data["words"][0]["word_id"])
     session = await _open_new_session(api)
     await _submit_new(api, session["session_id"], word_id)
     fake.states[(7, word_id)].update(
@@ -292,7 +293,7 @@ async def test_again_resets_streak_and_counts_lapse(api, env):
 async def test_train_service_down_degrades_without_corrupting_state(api, env):
     fake, fc = env
     data = await _join_and_draw(api)
-    word_id = data["words"][0]["word_id"]
+    word_id = parse_id(data["words"][0]["word_id"])
     session = await _open_new_session(api)
     await _submit_new(api, session["session_id"], word_id)
     st = fake.states[(7, word_id)]
@@ -306,16 +307,17 @@ async def test_train_service_down_degrades_without_corrupting_state(api, env):
     before = dict(st)
 
     fc.degrade = True
+    fc._settings.model_kind = "personalized"  # 评审 #2：降级也要能按用户模型分桶
     rs = await _open_review_session(api)
     res = await _submit_review(api, rs["session_id"], word_id, rating="good")
 
     assert res["degraded"] is True
     assert res["interval_after"] == res["interval_before"]  # 间隔不变
-    assert res["model_kind"] == "universal"
+    assert res["model_kind"] == "personalized"
     after = fake.states[(7, word_id)]
     assert after["stability"] == before["stability"]  # FSRS 状态没被写脏
     assert after["next_review_at"] > utcnow()  # 但顺延到明天，不会卡死在这
-    assert fake.reviews[-1]["model_kind"] == "universal"  # 记录照写
+    assert fake.reviews[-1]["model_kind"] == "personalized"  # 记录照写
 
 
 async def test_word_outside_session_is_rejected(api):
@@ -336,7 +338,7 @@ async def test_word_outside_session_is_rejected(api):
 async def test_skip_marks_draw_word(api, env):
     fake, _ = env
     data = await _join_and_draw(api)
-    word_id = data["words"][0]["word_id"]
+    word_id = parse_id(data["words"][0]["word_id"])
     r = await api.post(f"/srs/skip/{word_id}")
     assert r.json()["data"]["status"] == "skipped"
     draw_id = next(iter(fake.draw_word_rows))
@@ -360,7 +362,7 @@ async def test_streak_counts_today_after_learning(api):
 async def test_notebook_add_list_filter_delete(api):
     assert (await api.post("/srs/notebook/add", json={"word_id": 42, "source": "srs"})).json()["code"] == 0
     listed = (await api.get("/srs/notebook")).json()["data"]
-    assert listed["total"] == 1 and listed["items"][0]["word_id"] == 42
+    assert listed["total"] == 1 and listed["items"][0]["word_id"] == word_ref(42)
     # 按来源筛选
     assert (await api.get("/srs/notebook", params={"source": "reading"})).json()["data"]["total"] == 0
     assert (await api.delete("/srs/notebook/42")).json()["data"]["removed"] is True
@@ -375,7 +377,7 @@ async def test_notebook_add_list_filter_delete(api):
 
 async def test_internal_batch_states(api):
     data = await _join_and_draw(api)
-    word_id = data["words"][0]["word_id"]
+    word_id = parse_id(data["words"][0]["word_id"])
     session = await _open_new_session(api)
     await _submit_new(api, session["session_id"], word_id)
     body = (
@@ -399,7 +401,7 @@ async def test_internal_batch_rejects_oversized(api):
 async def test_internal_export_paginates(api, env):
     fake, _ = env
     data = await _join_and_draw(api)
-    word_id = data["words"][0]["word_id"]
+    word_id = parse_id(data["words"][0]["word_id"])
     session = await _open_new_session(api)
     await _submit_new(api, session["session_id"], word_id)
     fake.states[(7, word_id)].update(

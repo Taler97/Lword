@@ -37,8 +37,20 @@
 | train HTTP（compute / curve / params / import） | [train/app/main.py](../services/train-service/app/main.py) | 13 接口用例 + 3 真库用例 |
 | srs 编排（抽词 / 会话 / 提交 / 生词本 / 打卡 / 内部导出） | [srs/app/](../services/srs-service/app/) | 17 HTTP + 8 下游 + 5 真库 + 4 联调开关用例 |
 | 接口冻结 | [09-前端接口冻结清单.md](09-前端接口冻结清单.md) | 路径/字段/示例/错误码/鉴权，逐条标注 |
-| 决策冻结 | [08-srs-决策与接口增补.md](08-srs-决策与接口增补.md) | D-1..D-11（含时区、降级、事务、进度口径） |
+| 决策冻结 | [08-srs-决策与接口增补.md](08-srs-决策与接口增补.md) | D-1..D-13（含时区、降级、事务、进度口径、word_id 契约化） |
 | 本地拉起 | [scripts/dev-up.ps1](../scripts/dev-up.ps1) | 一条命令起 PG + 两服务 + 冒烟 |
+
+### 1.2 PR #19 评审整改（进行中）
+
+| 评审项 | 状态 | 落点 |
+|---|---|---|
+| 2.4 契约补 curve/params 增补 | ✅ | [08](08-srs-决策与接口增补.md) D-9 |
+| 2.5 降级语义不一致（increment==0 却记 success） | ✅ | 08 D-9 + 05 |
+| 2.6 口头结论未进 ADR | ✅ | 08 D-7/D-8/D-9 |
+| **#1 对外 `word_id` 契约化（`w_xxxxxxxx`）** | ✅ | 08 D-12、`srs/app/schemas.py:word_ref`、docs/09 示例 |
+| **#2 降级 `model_kind` 记用户生效模型** | ✅ | 08 D-13、`service.submit_review` 降级分支 |
+| #3 `PUT /train/params` 缺 `is_active` 状态机 | ⬜ 待做 | 影响管理员启用/回滚；不影响前端 |
+| #4 缺「模型/切换」独立入口（确认制 P2） | ⬜ 待做 | 评审定为 P2，先补状态机再谈入口 |
 
 **未做**：docker 部署、word-service 联调（B 线词面未出）、前端、离线 trainer。
 

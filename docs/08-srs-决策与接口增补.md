@@ -226,6 +226,20 @@ python -m pytest -q          # 177 passed（含 2 条真库用例）
 | `db._init_connection` | 时区只 SET 一次，连接回池被 RESET ALL 抹掉 | 改用 `server_settings={"timezone": "UTC"}` |
 | `repo.activity_dates` | 同款 `($2 \|\| ' days')::interval`，且 `now()` 是 timestamptz 与 naive 列比较差 8 小时 → `/srs/streak` 500 | 直接用 Python 算 UTC 截止时间传 `$2`（naive datetime） |
 
+### D-12 对外 `word_id` 一律 `w_xxxxxxxx`
+
+评审 #1 指出的「bigint 自增 ID 外露」在 srs 响应里确实存在（`docs/02` §0 的 `w_00000042` 只是文档口径，代码没落地）。已统一：
+
+- 输出：`app/schemas.py:word_ref()` 生成 8 位零填充的 `w_` 前缀；`service.py` 里所有外露点（today / draw / session 视图 / 提交 / 状态 / 生词本）都过它。
+- 输入：`parse_id()` 同时接受 `w_00000042`、纯数字、数字字符串；service 层入口也做一次归一，直接调 service 的测试同样安全。
+- 内部接口（`/internal/states/batch`、`/internal/reviews/export`）**保留 bigint**：消费方是后端服务与离线导出白名单（`docs/02` §4.1），跨服务约定的是数值 id。
+
+### D-13 降级记录的 `model_kind` = 用户当时生效的模型
+
+评审 #2：降级分支曾硬编码 `model_kind="universal"`，个性化上线后训练侧分不清两桶。现在取 `clients.get_user_settings()` 里的 `model_kind`（拿不到就回退服务端默认）。
+
+语义要写清楚，免得训练侧误用：降级行表示「用户当时跑的是这套模型，但这次没算成」，**不是**该模型的训练样本。训练侧做样本时按 `interval_after > interval_before`（或至少排除相等）过滤降级行。
+
 ### 接口冻结（v1，2026-12-12）
 
 - 前端可直接照抄的字段文档：**`docs/09-前端接口冻结清单.md`**（全部示例来自真实调用）。
