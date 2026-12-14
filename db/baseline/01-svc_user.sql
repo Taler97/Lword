@@ -1,6 +1,7 @@
 -- ============================================================
 -- svc_user 基线表结构（baseline）
--- 来源：B 机 PostgreSQL 16.16 / pg_dump --schema-only / 2026-12-11 15:36 CST
+-- 来源：B 机 PostgreSQL 16.16 / pg_dump --schema-only / 2026-12-14 16:27 CST
+-- 说明：2 张表；user_settings 已加 current_book_uid，旧 current_book_id 暂时保留
 -- 用法：psql -d svc_user -f 01-svc_user.sql
 -- 规则：本文件是基线快照。任何 DDL 变更都要同时新增 db/migrations/ 脚本，
 --       不允许只改库不同步本文件。
@@ -59,12 +60,55 @@ CREATE TABLE public.user_settings (
     fsrs_model_kind character varying(16) DEFAULT 'universal'::character varying NOT NULL,
     created_at timestamp without time zone DEFAULT now() NOT NULL,
     updated_at timestamp without time zone DEFAULT now() NOT NULL,
+    current_book_uid character varying(32),
     CONSTRAINT user_settings_daily_new_words_check CHECK (((daily_new_words >= 5) AND (daily_new_words <= 50))),
     CONSTRAINT user_settings_fsrs_model_kind_check CHECK (((fsrs_model_kind)::text = ANY ((ARRAY['universal'::character varying, 'personalized'::character varying])::text[])))
 );
 
 
 ALTER TABLE public.user_settings OWNER TO svc_user;
+
+--
+-- Name: TABLE user_settings; Type: COMMENT; Schema: public; Owner: svc_user
+--
+
+COMMENT ON TABLE public.user_settings IS '用户设置，一人一行';
+
+
+--
+-- Name: COLUMN user_settings.daily_new_words; Type: COMMENT; Schema: public; Owner: svc_user
+--
+
+COMMENT ON COLUMN public.user_settings.daily_new_words IS '每日新词量，范围 5-50';
+
+
+--
+-- Name: COLUMN user_settings.current_book_id; Type: COMMENT; Schema: public; Owner: svc_user
+--
+
+COMMENT ON COLUMN public.user_settings.current_book_id IS '当前词书 ID（跨库业务 ID，不建外键）';
+
+
+--
+-- Name: COLUMN user_settings.auto_popup_discern; Type: COMMENT; Schema: public; Owner: svc_user
+--
+
+COMMENT ON COLUMN public.user_settings.auto_popup_discern IS '是否自动弹出易混词辨析';
+
+
+--
+-- Name: COLUMN user_settings.fsrs_model_kind; Type: COMMENT; Schema: public; Owner: svc_user
+--
+
+COMMENT ON COLUMN public.user_settings.fsrs_model_kind IS 'universal=通用参数 / personalized=个性化参数';
+
+
+--
+-- Name: COLUMN user_settings.current_book_uid; Type: COMMENT; Schema: public; Owner: svc_user
+--
+
+COMMENT ON COLUMN public.user_settings.current_book_uid IS 'v2 词书对外 ID；对应 svc_srs.books.book_uid；切换稳定后再删 current_book_id';
+
 
 --
 -- Name: user_settings_id_seq; Type: SEQUENCE; Schema: public; Owner: svc_user
@@ -96,6 +140,27 @@ CREATE TABLE public.users (
 
 
 ALTER TABLE public.users OWNER TO svc_user;
+
+--
+-- Name: TABLE users; Type: COMMENT; Schema: public; Owner: svc_user
+--
+
+COMMENT ON TABLE public.users IS '用户主表';
+
+
+--
+-- Name: COLUMN users.user_uid; Type: COMMENT; Schema: public; Owner: svc_user
+--
+
+COMMENT ON COLUMN public.users.user_uid IS '对外 ID，如 u_000001，防枚举';
+
+
+--
+-- Name: COLUMN users.password_hash; Type: COMMENT; Schema: public; Owner: svc_user
+--
+
+COMMENT ON COLUMN public.users.password_hash IS '密码哈希，不存明文';
+
 
 --
 -- Name: users_id_seq; Type: SEQUENCE; Schema: public; Owner: svc_user
@@ -173,5 +238,4 @@ ALTER TABLE ONLY public.user_settings
 --
 -- PostgreSQL database dump complete
 --
-
 
