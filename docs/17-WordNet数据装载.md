@@ -47,6 +47,8 @@
 | 反义关系 | 918 |
 | `svc_word.morphemes` | 0 |
 
+> 上表只统计 WordNet。后续 Tatoeba 又补了 15,129 条例句，当前 `word_examples` 总数为 **71,434**，覆盖 16,417 词；见 [18-Tatoeba例句补充.md](18-Tatoeba例句补充.md)。`word_relations` 未动。
+
 验收：
 
 - `word_relations.word_id < related_word_id`：0 条违规；
