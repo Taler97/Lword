@@ -1,7 +1,7 @@
 # 05 · 进度看板
 
 > **唯一事实来源。** 每次 PR 顺手改自己那一行，review 时进度自动同步，不用开会问"你做到哪了"。
-> 最后更新：2026-12-13 11:00 CST（srs / train 合入 main 后对齐；srs 187 单测、train 41 单测）｜维护：两人共同
+> 最后更新：2026-12-15 06:45 CST（同步 v2 数据库/词库装载，PR #29–#35；train 本机实测 41 passed / 4 skipped）｜维护：两人共同
 
 ## 0. 图例与"完成"的判定标准
 
@@ -20,10 +20,10 @@
 
 | 服务 | 线 | 设计 | 库/DDL | 种子数据 | 代码 | P0 接口 | 部署 | 负责人 |
 |---|---|---|---|---|---|---|---|---|
-| user-service | A | ✅ | ✅ 2 表 | — | 🚧 16 单测（含 1 例真库），8 个接口全实现 | 🚧 注册/登录/设置/内部接口可联调 | ⬜ | A |
-| word-service | B | ✅ | ✅ 4 表 | 🚧 词 6000 / 变形 19098 已入库；关系、例句为 0 | ⬜ | ⬜ | ⬜ | B |
-| srs-service | A | ✅ | ✅ 10 表 | — | 🚧 187 单测（含 7 例真库）；接口已冻结 [docs/09](09-前端接口冻结清单.md) | 🚧 全量 P0 已实现，缺 word 联调 | ⬜ | A |
-| train-service | A | ✅ | ✅ 3 表 | ✅ `fsrs_params_universal` v1（FSRS-6 / 21 权重） | 🚧 FSRS-6 + compute/params 接口，41 单测（含 3 例真库） | 🚧 同上 | ⬜ | A |
+| user-service | A | ✅ | ✅ 2 表（v2 加 `current_book_uid`） | ✅ 本地用户 1（v2 装载） | 🚧 16 单测（含 1 例真库），8 个接口全实现；设置仍读写 `current_book_id` | 🚧 注册/登录/设置/内部接口可联调 | ⬜ | A |
+| word-service | B | ✅ | ✅ 4 表（v2 重建） | ✅ 17,178 词 / 8 词书 / 71,434 例句 / 21,723 关系 / 3,713 词素 | ⬜ | ⬜ | ⬜ | B |
+| srs-service | A | ✅ | ✅ 4 表（v2：books/user_words/review_records/daily_draws） | ✅ 8 本书（v2 装载） | 🚧 187 单测（含 7 例真库）；代码仍按 v1 表（user_books/learning_states/sessions 等） | 🚧 P0 已按 v1 实现，需适配 v2 并缺 word 联调 | ⬜ | A |
+| train-service | A | ✅ | ✅ 3 表 | ✅ `fsrs_params_universal` v1（FSRS-6 / 21 权重） | 🚧 FSRS-6 + compute/params、switch/import，45 用例（无库 41 passed / 4 skipped） | 🚧 同上 | ⬜ | A |
 | read-service | B | ✅ | ✅ 4 表 | ⛔ `articles` 0 条 | ⬜ | ⬜ | ⬜ | B |
 | stats-service | A | ✅ | ✅ 1 表 | — | ⬜ | ⬜ | ⬜ | A |
 
@@ -64,6 +64,22 @@
 | 真库用例 | [user/tests/test_integration_pg.py](../services/user-service/tests/test_integration_pg.py) | `svc_user` 真库，注册→登录→改设置→事务清理 |
 | 联调实测 | 8002 起服务；srs 8003 关掉直通后，用 user-service 的 token 访问 `/srs/books` 从 401 变 200；改 `daily_new_words=30` 后 `/srs/today` 的 `new_words_effective` 由 20 变 30 | 本机实测（2026-12-13） |
 
+### 1.4 v2 词库与数据装载（2026-12-14，PR #29–#35）
+
+| 交付物 | 位置 | 证据 |
+|---|---|---|
+| 数据库设计 v2 + 跨库改造 | [14](14-数据库设计v2.md)、[15](15-v2-跨库改造.md) | PR #29/#30；`svc_word` 4 表 + `svc_srs` 4 表同名重建，`svc_user` 加 `current_book_uid`，`svc_train`/`svc_read`/`svc_stats` 不动表 |
+| baseline + 重建脚本 | [db/baseline](../db/baseline/)、[db/rebuild](../db/rebuild/) | PR #31 |
+| ECDICT 词库装载 | [16](16-数据装载决策.md)、[build_v2_from_ecdict.py](../seeds/build_v2_from_ecdict.py) | PR #32；B 机 2026-12-14 执行：17,178 词、30,327 义项、8 本书、本地用户 1 |
+| WordNet / Tatoeba 例句与关系 | [17](17-WordNet数据装载.md)、[18](18-Tatoeba例句补充.md) | PR #33/#34；71,434 例句（覆盖 16,417 词）、21,723 关系 |
+| BAWF 词根 | [19](19-词根数据装载.md) | PR #35；3,713 词素、9,323 词有主词根 |
+
+> 服务代码尚未跟上 v2：`srs-service` 仍按旧库表查询，`user-service` 设置仍用 `current_book_id`（见第 3 节 B-10/B-11）。
+
+### 1.5 进行中
+
+- PR #36（独立鉴权服务设计稿）：审核中，未合并；落地后将调整 user-service / srs-service 及 train-service 内部接口鉴权。
+
 ## 2. 交汇接口（改动必须双方确认）
 
 | 编号 | 方向 | 接口 | 现状 | 待定 |
@@ -76,24 +92,26 @@
 
 | 编号 | 阻塞项 | 卡住谁 | 需要谁拍板 | 状态 |
 |---|---|---|---|---|
-| B-1 | **分层口径冲突**：库里 `freq_band` 是 2000/2000/2000 三等分，PRD 定义是前 50% / 50–85% / 85–100%（即 50/35/15） | srs 抽词、word 灌数 | B 线 | ✅ 已按真实词频重切 **3000 / 2100 / 900**（[seeds/02](../seeds/02_word_freq_band.sql)，生成器 [build_word_bands.py](../seeds/build_word_bands.py)）。2026-12-11 在 B 机执行：1952 行改档，重复执行为 0 行变更 |
+| B-1 | **分层口径冲突**：库里 `freq_band` 是 2000/2000/2000 三等分，PRD 定义是前 50% / 50–85% / 85–100%（即 50/35/15） | srs 抽词、word 灌数 | B 线 | ✅ 已按真实词频重切 **3000 / 2100 / 900**（[seeds/02](../seeds/02_word_freq_band.sql)，生成器 [build_word_bands.py](../seeds/build_word_bands.py)）。2026-12-11 在 B 机执行：1952 行改档，重复执行为 0 行变更；v2 重建后在装载时按 `freq_rank` 重新分档（[16](16-数据装载决策.md) §1.5） |
 | B-2 | 新词首评要不要调 `train.compute`（首评时还没有 stability/interval） | srs submit、train 入参 | A 线 | 🟡 方案已给（[06-fsrs.md](06-fsrs.md) §7）：compute 只算 S0/D0，"次日起"由 srs 入队规则保证 |
 | B-3 | 生词率推荐区间：PRD 4.1 说 2–5% 优先，4.3 分级又说 ≤3% 是"轻松" | read 排序 | 产品 | ⛔ 未决 |
-| B-4 | `word_relations`、`word_examples` 全空，单词详情页 P0 不完整 | word 详情 | B 线 | ⛔ 未决 |
+| B-4 | `word_relations`、`word_examples` 全空，单词详情页 P0 不完整 | word 详情 | B 线 | ✅ 已补：关系 21,723（同义 20,805 + 反义 918）、例句 71,434（覆盖 16,417/17,178 词）；仍 761 词无例句、6,073 词无关系（[16](16-数据装载决策.md) / [18](18-Tatoeba例句补充.md)） |
 | B-5 | `fsrs_params_universal` 空，`compute` 无参数可用 | srs 主流程 | A 线 | ✅ 已灌 v1（[seeds/01](../seeds/01_fsrs_params_universal.sql)，FSRS-6 / 21 权重），公式与黄金用例见 [06-fsrs.md](06-fsrs.md) |
-| B-6 | `idx_form` 非唯一，`saw`/`left`/`wound` 会命中多个词元，契约只返回一个 | read 生词率 | B 线 | ⛔ 未决 |
+| B-6 | 一个词形可命中多个词（`saw`/`left`/`wound`）；v2 `words.form_index` 用 GIN 索引，设计上「由上层消歧」，但契约 `/words/internal/normalize` 只返回一个 | read 生词率 / word 归一 | B 线 | ⛔ 未决 |
 | B-7 | DDL 无版本管理 | 联调互等 | 双方 | ✅ 已建 [db/baseline/](../db/baseline/)，流程见 [db/README.md](../db/README.md) |
 | B-8 | compute 不可用时 srs 怎么办（原文档要求"本地兜底"，等于公式两份） | srs 主流程 | A 线 | ✅ 定为**降级不兜底**（[07](07-fsrs-architecture.md) §7），04 手册 §4 已同步 |
 | B-9 | `user_fsrs_models` 缺 `training_task_id` / `algorithm_version`，模型与训练任务只能靠时间猜 | P2 模型追溯 | A 线 | ⛔ 需一次 migration |
+| B-10 | `srs-service` 代码仍按 v1 表（`user_books`/`learning_states`/`sessions`/`daily_draw_words`/`notebook_entries` 等）查询，v2 库已重建为 4 张表（books/user_words/review_records/daily_draws） | srs 联调/运行 | A 线 | ⛔ 需按 [14](14-数据库设计v2.md) 改造 |
+| B-11 | `user-service` 设置接口仍读写 `current_book_id`；v2 已加 `current_book_uid`，[15](15-v2-跨库改造.md) 要求双读并优先新列 | user 设置 / srs 选书 | A 线 | ⛔ 待改代码 |
 
 ## 4. 基础设施
 
 | 项 | 状态 | 证据 |
 |---|---|---|
 | 6 个库 + 6 个服务角色 | ✅ | 一服务一角色一库；跨库连接被 `permission denied for database` 拒绝；口令在 `.local/db-credentials.tsv`（gitignore） |
-| 表结构版本化 | ✅ | [db/baseline/](../db/baseline/) 6 份快照 + 角色创建脚本 |
+| 表结构版本化 | ✅ | [db/baseline/](../db/baseline/) 6 份快照 + 角色创建脚本；v2 重建后 `svc_word` 4 表 / `svc_srs` 4 表 / `svc_user` 加 `current_book_uid` 已同步（PR #31） |
 | FSRS 冷参数 | ✅ | `svc_train` 以自己角色执行 [seeds/01](../seeds/01_fsrs_params_universal.sql)，重复执行仍为 1 行 |
-| 词表分档 | ✅ | 6000 词按 BNC 真实词频重切 50/35/15（3000/2100/900），[seeds/02](../seeds/02_word_freq_band.sql) 幂等，重复执行为 0 行变更；口径与 [PRD 3.2](00-PRD.md) 一致 |
+| 词表分档 | ✅ | v2 装载 17,178 词，`freq_band` 按 `freq_rank` 分档（rank≤3000 / ≤5000 / 其余），见 [16](16-数据装载决策.md) §1.5；旧 6000 词重切 SQL（[seeds/02](../seeds/02_word_freq_band.sql)）保留为历史 |
 | 技术栈（**按服务定**） | 🟡 | 7 个里已定 2 个，见 §4.1 |
 | 训练部署形态 | ⬜ | 计划：离线 trainer 跑 GPU 机，P2 落地；B 机不跑训练（内存不够） |
 | B 机容器 | ⬜ | `docker ps` 为空 |
