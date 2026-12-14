@@ -20,7 +20,7 @@
 
 | 服务 | 线 | 设计 | 库/DDL | 种子数据 | 代码 | P0 接口 | 部署 | 负责人 |
 |---|---|---|---|---|---|---|---|---|
-| user-service | A | ✅ | ✅ 2 表 | — | ⬜ | ⬜ | ⬜ | A |
+| user-service | A | ✅ | ✅ 2 表 | — | 🚧 16 单测（含 1 例真库），8 个接口全实现 | 🚧 注册/登录/设置/内部接口可联调 | ⬜ | A |
 | word-service | B | ✅ | ✅ 4 表 | 🚧 词 6000 / 变形 19098 已入库；关系、例句为 0 | ⬜ | ⬜ | ⬜ | B |
 | srs-service | A | ✅ | ✅ 10 表 | — | 🚧 187 单测（含 7 例真库）；接口已冻结 [docs/09](09-前端接口冻结清单.md) | 🚧 全量 P0 已实现，缺 word 联调 | ⬜ | A |
 | train-service | A | ✅ | ✅ 3 表 | ✅ `fsrs_params_universal` v1（FSRS-6 / 21 权重） | 🚧 FSRS-6 + compute/params 接口，41 单测（含 3 例真库） | 🚧 同上 | ⬜ | A |
@@ -53,6 +53,16 @@
 | #4 缺「模型/切换」独立入口（确认制 P2） | ✅ | 08 D-14、`POST /train/fsrs/model/switch`（02 §5.3 增补） |
 
 **未做**：docker 部署、word-service 联调（B 线词面未出）、前端、离线 trainer。
+
+### 1.3 用户服务（A 线，本轮新增，PR #22）
+
+| 交付物 | 位置 | 证据 |
+|---|---|---|
+| 8 个接口（注册/登录/资料/设置/模型状态/内部验签/内部设置） | [user/app/api.py](../services/user-service/app/api.py) | 15 个接口用例（内存仓库）+ 1 个真库用例 |
+| token 签发/校验（stdlib HS256） | [user/app/security.py](../services/user-service/app/security.py) | 5 个安全用例；`sub` 用数字 id，与 srs 对齐（[08](08-srs-决策与接口增补.md) D-15） |
+| 口令哈希（stdlib scrypt） | 同上 | 哈希/校验/盐随机用例 |
+| 真库用例 | [user/tests/test_integration_pg.py](../services/user-service/tests/test_integration_pg.py) | `svc_user` 真库，注册→登录→改设置→事务清理 |
+| 联调实测 | 8002 起服务；srs 8003 关掉直通后，用 user-service 的 token 访问 `/srs/books` 从 401 变 200；改 `daily_new_words=30` 后 `/srs/today` 的 `new_words_effective` 由 20 变 30 | 本机实测（2026-12-13） |
 
 ## 2. 交汇接口（改动必须双方确认）
 
@@ -98,7 +108,7 @@
 |---|---|---|
 | train-service（compute） | Python | ✅ |
 | trainer（离线，GPU 机） | Python | ✅ |
-| user-service | 待定 | ⬜ |
+| user-service | Python（FastAPI + asyncpg，stdlib 口令/JWT） | ✅ 已定 |
 | word-service | 待定 | ⬜ |
 | srs-service | Python | ✅ 已定 |
 | read-service | 待定 | ⬜ |

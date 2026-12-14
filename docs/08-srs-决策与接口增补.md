@@ -254,6 +254,19 @@ python -m pytest -q          # 177 passed（含 2 条真库用例）
 
 **契约**：见 `docs/02` §5.3（增补口径）；`PUT` 响应 `model_kind=universal, is_active=false` 是新语义，前端联调需注意。
 
+### D-15 user-service 落地口径（token / 内部接口 / 设置字段）
+
+**背景**：A 线缺 user-service，srs 之前只能靠 `SRS_INSECURE_DEV_AUTH` 的 `X-User-Id` 直通；`clients.py` 里的设置读取路径是 `/user/internal/settings/{id}`（单数），契约 §2 写的是 `/users/...`，且没有实现方。
+
+**决策**（实现见 `services/user-service/`）：
+
+1. 技术栈：Python 3.12 + FastAPI + asyncpg；口令 `hashlib.scrypt`、token `hmac-sha256`(HS256) **全部 stdlib**，不新增依赖。
+2. token 的 `sub` 必须是**数字 `users.id`**：srs 的 `_to_user_id` 是 `int(str(raw))`，传 `u_000001` 会 401；对外 API 仍返回 `u_000001`。
+3. `user_uid` 回填：列是 NOT NULL + UNIQUE，而 uid 依赖自增 id → 同一事务「先插哨兵 `t<uuid4>`，再 `UPDATE user_uid='u_%06d'`」（未改 baseline/DDL）。
+4. 内部接口以契约为准：`GET /users/internal/settings/{user_id}`、`POST /users/internal/auth/verify`；srs `clients.py` 的旧 `/user/...` 已改。
+5. srs 读设置的三个字段固定为 `daily_new_words` / `hint_enabled` / `fsrs_model_kind`，失败回默认（20 / true / universal）。
+6. 未做（有明确归属）：refresh token、邮箱验证、找回密码（契约未定义）；`fsrs-model-status` 的训练进度占位 `not_started`（P2 接 `training_tasks`）。
+
 ### 接口冻结（v1，2026-12-12）
 
 - 前端可直接照抄的字段文档：**`docs/09-前端接口冻结清单.md`**（全部示例来自真实调用）。

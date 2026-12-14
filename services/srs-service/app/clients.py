@@ -149,7 +149,7 @@ async def get_user_settings(user_id: int) -> UserSettings:
     if not s.user_service_url:
         return fallback
 
-    url = s.user_service_url.rstrip("/") + f"/user/internal/settings/{user_id}"
+    url = s.user_service_url.rstrip("/") + f"/users/internal/settings/{user_id}"
     try:
         async with httpx.AsyncClient(timeout=0.5) as client:
             resp = await client.get(url, headers={"X-Service": "srs"})
