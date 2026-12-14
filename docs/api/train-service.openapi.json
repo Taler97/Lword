@@ -170,7 +170,7 @@
       },
       "put": {
         "summary": "Put Params",
-        "description": "个性化参数覆盖（契约外扩展）：P2 应由 model/switch 触发，这里先给联调留入口。",
+        "description": "写个性化候选（契约外扩展）：入库不启用，同事务入队 training_tasks（评审 #3）。",
         "operationId": "put_params_train_params__user_id__put",
         "parameters": [
           {
@@ -241,6 +241,47 @@
                   "type": "object",
                   "additionalProperties": true,
                   "title": "Response Delete Params Train Params  User Id  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/train/fsrs/model/switch": {
+      "post": {
+        "summary": "Switch Model",
+        "description": "启用/回退用户模型（评审 #4）。入库 ≠ 启用，必须显式走这里。",
+        "operationId": "switch_model_train_fsrs_model_switch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwitchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Switch Model Train Fsrs Model Switch Post"
                 }
               }
             }
@@ -640,6 +681,40 @@
             "type": "string",
             "title": "Version",
             "default": "v1"
+          },
+          "review_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Count",
+            "description": "入队 training_tasks 用，可空"
+          },
+          "word_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Word Count"
+          },
+          "span_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Span Days"
           }
         },
         "type": "object",
@@ -647,6 +722,36 @@
           "weights"
         ],
         "title": "ParamsRequest"
+      },
+      "SwitchRequest": {
+        "properties": {
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "User Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "universal",
+              "personalized"
+            ],
+            "title": "Kind"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "kind"
+        ],
+        "title": "SwitchRequest",
+        "description": "模型切换入口（契约 §5，评审 #4）：personalized 启用候选，universal 回退。"
       },
       "ValidationError": {
         "properties": {

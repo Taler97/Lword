@@ -43,7 +43,7 @@ async def test_universal_from_db(dbstore):
     assert (await dbstore.version_of(1)).startswith("v")
 
 
-async def test_put_persists_and_delete_deactivates(dbstore, uid):
+async def test_put_persists_candidate_and_switch_activates(dbstore, uid):
     from app import db as dbm
     from app.fsrs import FSRS6_DEFAULT_WEIGHTS
     from app.store import DbParamStore
@@ -51,19 +51,37 @@ async def test_put_persists_and_delete_deactivates(dbstore, uid):
     custom = list(FSRS6_DEFAULT_WEIGHTS)
     custom[0] = 0.3
     try:
-        await dbstore.put(uid, tuple(custom))
+        await dbstore.put(uid, tuple(custom), review_count=12, word_count=6, span_days=4)
+        # 入库 ≠ 启用：候选不生效，compute 仍走通用参数
+        assert await dbstore.kind_of(uid) == "universal"
+        assert (await DbParamStore().get(uid)).weights[0] == pytest.approx(0.212)
+
+        # 同一事务里写了 training_tasks pending
+        task = await dbm.fetch_one(
+            "SELECT status, review_count, word_count, span_days FROM training_tasks WHERE user_id = $1",
+            uid,
+        )
+        assert task["status"] == "pending"
+        assert (task["review_count"], task["word_count"], task["span_days"]) == (12, 6, 4)
+
+        # 切换启用后才个性化
+        assert await dbstore.switch(uid, "personalized") is True
         assert await dbstore.kind_of(uid) == "personalized"
+        assert (await DbParamStore().get(uid)).weights[0] == pytest.approx(0.3)
         assert await dbstore.version_of(uid) == f"u{uid}"
 
-        # 新实例也读得到 —— 证明真的落库，不是进程内缓存
-        fresh = await DbParamStore().get(uid)
-        assert fresh.weights[0] == pytest.approx(0.3)
-
+        # 回退通用，再删也不会两次成功
+        assert await dbstore.switch(uid, "universal") is False
+        assert await dbstore.kind_of(uid) == "universal"
         assert await dbstore.delete(uid) is True
-        assert await dbstore.kind_of(uid) == "universal", "delete 是停用，不是删行"
         assert await dbstore.delete(uid) is False
     finally:
+        await dbm.execute("DELETE FROM training_tasks WHERE user_id = $1", uid)
         await dbm.execute("DELETE FROM user_fsrs_models WHERE user_id = $1", uid)
+
+
+async def test_switch_personalized_without_row_returns_none(dbstore, uid):
+    assert await dbstore.switch(uid, "personalized") is None
 
 
 async def test_put_rejects_wrong_weight_count(dbstore, uid):

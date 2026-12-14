@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import logging
+from contextlib import asynccontextmanager
 from typing import Any
 
 try:  # asyncpg 是可选依赖
@@ -73,3 +74,11 @@ async def fetch_val(sql: str, *args: Any) -> Any:
 async def execute(sql: str, *args: Any) -> str:
     async with pool().acquire() as conn:
         return await conn.execute(sql, *args)
+
+
+@asynccontextmanager
+async def transaction():
+    """一个连接上的事务：`user_fsrs_models` + `training_tasks` 必须同生同死。"""
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            yield conn

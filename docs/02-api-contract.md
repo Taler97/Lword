@@ -234,6 +234,38 @@
 - **不启用**。启用只能走 `POST /fsrs/model/switch`
 - `holdout_rmse > baseline_rmse` 时仍允许入库，但 `model/switch` 应拒绝启用
 
+### 5.3 参数候选与模型切换（增补，评审 #3/#4）
+
+> 本节为**增补**：`PUT/DELETE /train/params/{user_id}` 与 `POST /train/fsrs/model/switch` 的实现口径。
+
+**参数状态机**：写入 = 入库候选（`user_fsrs_models.is_active = false`）+ 同事务入队 `training_tasks(status='pending')`；
+**入库不等于启用**，启用必须显式 `model/switch`。
+
+`PUT /train/params/{user_id}` 请求（`weights` 必填 21 个；其余可选，仅用于入队训练任务）：
+
+```json
+{ "weights": [0.212, 1.2931, 2.3065], "version": "v1", "review_count": 431, "word_count": 96, "span_days": 15 }
+```
+
+> `weights` 实际 21 个浮点数，此处截断展示。
+
+响应：`{"user_id": "u_000001", "model_kind": "universal", "is_active": false, "version": "v1"}`——写入后仍是通用模型。
+
+`POST /train/fsrs/model/switch` 请求：
+
+```json
+{ "user_id": "u_000001", "kind": "personalized" }
+```
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `kind` | string | `personalized` 启用已入库的候选；`universal` 回退通用参数 |
+
+响应：`{"user_id": "u_000001", "model_kind": "personalized", "is_active": true}`。
+
+- 切 `personalized` 但该用户没有候选模型行 → `404 / 40001`
+- 写入总开关 `TRAIN_PARAM_WRITE_ENABLED=false`（生产锁）时，PUT / DELETE / switch / import 一律 `403 / 40005`
+
 ## 6. read-service（前缀 `/read`）
 
 | 方法 | 路径 | 说明 | 阶段 |

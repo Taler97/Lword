@@ -2,9 +2,13 @@
 
 两种实现，接口形状一致（async）：
   - `MemoryParamStore`：进程内字典，重启即失（默认，测试与本地调试用）
-  - `DbParamStore`：读写 svc_train 的 `fsrs_params_universal` / `user_fsrs_models`
+  - `DbParamStore`：读写 svc_train 的 `fsrs_params_universal` / `user_fsrs_models` / `training_tasks`
 选哪个只看 `TRAIN_DATABASE_URL` 是否配置；**compute 仍是纯函数，不碰 DB**
 ——参数由这里取好后传进去，保证同输入同输出、可回放、可单测。
+
+参数状态机（评审 #3）：
+  put()     写候选权重（`is_active=false`）+ 同一事务写 `training_tasks(status='pending')`
+  switch()  `personalized` 启用候选 / `universal` 回退；**入库从不等于启用**
 """
 
 from __future__ import annotations
@@ -27,12 +31,14 @@ class UserParam:
     weights: tuple[float, ...]
     version: str = "v1"
     source: str = "personalized"
+    active: bool = False  # 入库 ≠ 启用：由 model/switch 决定
 
 
 class ParamStore:
     def __init__(self) -> None:
         self._by_user: dict[int, UserParam] = {}
         self._candidates: dict[str, dict] = {}
+        self._pending_tasks: dict[int, dict] = {}
         self._default = Params()
 
     @property
@@ -40,9 +46,9 @@ class ParamStore:
         return self._default
 
     def get(self, user_id: int) -> Params:
-        """没有个性化参数就用默认权重 —— 这是常态，不是错误。"""
+        """没有「已启用」的个性化参数就用默认权重 —— 入库未启用也是常态。"""
         row = self._by_user.get(user_id)
-        if row is None:
+        if row is None or not row.active:
             return self._default
         try:
             return Params(weights=row.weights)
@@ -51,24 +57,60 @@ class ParamStore:
             return self._default
 
     def kind_of(self, user_id: int) -> str:
-        return "personalized" if user_id in self._by_user else "universal"
+        row = self._by_user.get(user_id)
+        return "personalized" if row is not None and row.active else "universal"
 
-    def put(self, user_id: int, weights: tuple[float, ...], version: str = "v1") -> UserParam:
+    def put(
+        self,
+        user_id: int,
+        weights: tuple[float, ...],
+        version: str = "v1",
+        *,
+        review_count: int | None = None,
+        word_count: int | None = None,
+        span_days: int | None = None,
+    ) -> UserParam:
         params = Params(weights=weights)  # 先用 Params 校验，非法直接抛
-        row = UserParam(user_id=user_id, weights=tuple(float(w) for w in params.weights), version=version)
+        # 写候选即覆盖旧候选，但**不自动启用**（§3：入库 → 评估 → switch 才生效）
+        row = UserParam(
+            user_id=user_id,
+            weights=tuple(float(w) for w in params.weights),
+            version=version,
+            active=False,
+        )
         self._by_user[user_id] = row
-        log.info("写入个性化权重 user=%s version=%s", user_id, version)
+        self._pending_tasks[user_id] = {
+            "review_count": review_count,
+            "word_count": word_count,
+            "span_days": span_days,
+            "status": "pending",
+        }
+        log.info("写入个性化候选 user=%s version=%s（未启用）", user_id, version)
         return row
 
+    def switch(self, user_id: int, kind: str) -> bool | None:
+        """启用/回退。返回 None 表示没有可启用的模型（接口层回 404）。"""
+        row = self._by_user.get(user_id)
+        if kind == "personalized":
+            if row is None:
+                return None
+            row.active = True
+            return True
+        if row is not None:
+            row.active = False
+        return False
+
     def delete(self, user_id: int) -> bool:
+        self._pending_tasks.pop(user_id, None)
         return self._by_user.pop(user_id, None) is not None
 
     def count(self) -> int:
-        return len(self._by_user)
+        return sum(1 for row in self._by_user.values() if row.active)
 
     def reset(self) -> None:
         self._by_user.clear()
         self._candidates.clear()
+        self._pending_tasks.clear()
 
     # --- 离线候选模型（P2）：只存不启用，等 model/switch 来启用 ---
 
@@ -122,8 +164,27 @@ class MemoryParamStore:
     async def universal(self) -> tuple[Params, str]:
         return STORE.default_params, "v1"
 
-    async def put(self, user_id: int, weights, version: str = "v1") -> UserParam:
-        return STORE.put(user_id, tuple(weights), version)
+    async def put(
+        self,
+        user_id: int,
+        weights,
+        version: str = "v1",
+        *,
+        review_count: int | None = None,
+        word_count: int | None = None,
+        span_days: int | None = None,
+    ) -> UserParam:
+        return STORE.put(
+            user_id,
+            tuple(weights),
+            version,
+            review_count=review_count,
+            word_count=word_count,
+            span_days=span_days,
+        )
+
+    async def switch(self, user_id: int, kind: str) -> bool | None:
+        return STORE.switch(user_id, kind)
 
     async def delete(self, user_id: int) -> bool:
         return STORE.delete(user_id)
@@ -197,25 +258,55 @@ class DbParamStore:
 
     # --- 写 ---
 
-    async def put(self, user_id: int, weights, version: str = "v1") -> UserParam:
+    async def put(
+        self,
+        user_id: int,
+        weights,
+        version: str = "v1",
+        *,
+        review_count: int | None = None,
+        word_count: int | None = None,
+        span_days: int | None = None,
+    ) -> UserParam:
         params = Params(weights=tuple(weights))  # 非法权重在这里就抛
-        await db.execute(
-            "INSERT INTO user_fsrs_models (user_id, weights, is_active, trained_at)"
-            " VALUES ($1, $2::jsonb, true, now())"
-            " ON CONFLICT (user_id) DO UPDATE"
-            " SET weights = EXCLUDED.weights, is_active = true, trained_at = now()",
-            user_id,
-            json.dumps([float(w) for w in params.weights]),
-        )
-        row = UserParam(user_id=user_id, weights=tuple(float(w) for w in params.weights), version=version)
-        log.info("写入个性化权重 user=%s（库）", user_id)
+        payload = json.dumps([float(w) for w in params.weights])
+        # 两行同生同死：候选权重 + 待训练任务（§3 参数状态机）
+        async with db.transaction() as conn:
+            await conn.execute(
+                "INSERT INTO user_fsrs_models (user_id, weights, is_active, trained_at)"
+                " VALUES ($1, $2::jsonb, false, now())"
+                " ON CONFLICT (user_id) DO UPDATE"
+                " SET weights = EXCLUDED.weights, is_active = false, trained_at = now()",
+                user_id, payload,
+            )
+            await conn.execute(
+                "INSERT INTO training_tasks"
+                " (user_id, review_count, word_count, span_days, status)"
+                " VALUES ($1, $2, $3, $4, 'pending')",
+                user_id, review_count, word_count, span_days,
+            )
+        row = UserParam(user_id=user_id, weights=tuple(float(p) for p in params.weights), version=version)
+        log.info("写入个性化候选 user=%s（库，未启用）+ training_tasks pending", user_id)
         return row
 
-    async def delete(self, user_id: int) -> bool:
-        status = await db.execute(
-            "UPDATE user_fsrs_models SET is_active = false WHERE user_id = $1 AND is_active",
-            user_id,
+    async def switch(self, user_id: int, kind: str) -> bool | None:
+        if kind == "personalized":
+            row = await db.fetch_one("SELECT id FROM user_fsrs_models WHERE user_id = $1", user_id)
+            if row is None:
+                return None
+            await db.execute(
+                "UPDATE user_fsrs_models SET is_active = true, trained_at = now() WHERE user_id = $1",
+                user_id,
+            )
+            return True
+        await db.execute(
+            "UPDATE user_fsrs_models SET is_active = false WHERE user_id = $1 AND is_active", user_id
         )
+        return False
+
+    async def delete(self, user_id: int) -> bool:
+        """删掉该用户的模型行（候选与已启用都删）；回退通用请用 switch(universal)。"""
+        status = await db.execute("DELETE FROM user_fsrs_models WHERE user_id = $1", user_id)
         return status.endswith(" 1")
 
     async def count(self) -> int:
@@ -231,3 +322,12 @@ def get_store() -> MemoryParamStore | DbParamStore:
     if os.environ.get("TRAIN_DATABASE_URL", "").strip():
         return DbParamStore()
     return MemoryParamStore()
+
+
+def param_write_enabled() -> bool:
+    """参数写入总开关（评审 #3c）：生产部署时显式设 `TRAIN_PARAM_WRITE_ENABLED=false` 锁死。
+
+    默认 true，方便本地/CI；关掉后 PUT / switch / import / DELETE 一律 403。
+    """
+    raw = os.environ.get("TRAIN_PARAM_WRITE_ENABLED", "true").strip().lower()
+    return raw not in {"0", "false", "no", "off"}

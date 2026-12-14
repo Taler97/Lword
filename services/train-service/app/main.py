@@ -16,6 +16,8 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
 
+from typing import Literal
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -23,7 +25,7 @@ from pydantic import BaseModel, Field
 
 from app import db as dbm
 from app import fsrs
-from app.store import STORE, get_store
+from app.store import STORE, get_store, param_write_enabled
 
 logging.basicConfig(level=os.environ.get("TRAIN_LOG_LEVEL", "INFO").upper())
 log = logging.getLogger("train.main")
@@ -53,6 +55,7 @@ store = get_store()
 
 ERR_BAD_REQUEST = 10001
 ERR_NOT_FOUND = 40001
+ERR_FORBIDDEN = 40005
 ERR_INTERNAL = 90001
 
 RATING_NAMES = ("again", "hard", "good", "easy")
@@ -76,6 +79,16 @@ class CurveRequest(ComputeRequest):
 class ParamsRequest(BaseModel):
     weights: list[float] = Field(min_length=21, max_length=21, description="FSRS-6 的 21 个权重")
     version: str = "v1"
+    review_count: int | None = Field(default=None, description="入队 training_tasks 用，可空")
+    word_count: int | None = None
+    span_days: int | None = None
+
+
+class SwitchRequest(BaseModel):
+    """模型切换入口（契约 §5，评审 #4）：personalized 启用候选，universal 回退。"""
+
+    user_id: int | str
+    kind: Literal["universal", "personalized"]
 
 
 class ModelImportRequest(BaseModel):
@@ -100,6 +113,10 @@ def ok(data) -> dict:
 
 def bad(message: str, code: int = ERR_BAD_REQUEST) -> JSONResponse:
     return JSONResponse(status_code=400, content={"code": code, "message": message, "data": None})
+
+
+def forbidden(message: str) -> JSONResponse:
+    return JSONResponse(status_code=403, content={"code": ERR_FORBIDDEN, "message": message, "data": None})
 
 
 def _grade_of(rating: str | int) -> int:
@@ -268,19 +285,38 @@ async def get_params(user_id: str) -> dict:
 
 @app.put("/train/params/{user_id}")
 async def put_params(user_id: str, body: ParamsRequest) -> dict:
-    """个性化参数覆盖（契约外扩展）：P2 应由 model/switch 触发，这里先给联调留入口。"""
+    """写个性化候选（契约外扩展）：入库不启用，同事务入队 training_tasks（评审 #3）。"""
+    if not param_write_enabled():
+        return forbidden("参数写入已被环境变量 TRAIN_PARAM_WRITE_ENABLED 关闭")
     uid = _user_id(user_id)
     try:
-        row = await store.put(uid, tuple(body.weights), body.version)
+        row = await store.put(
+            uid,
+            tuple(body.weights),
+            body.version,
+            review_count=body.review_count,
+            word_count=body.word_count,
+            span_days=body.span_days,
+        )
     except fsrs.FSRSInputError as exc:
         return bad(str(exc))
     except (TypeError, ValueError) as exc:
         return bad(f"权重非法：{exc}")
-    return ok({"user_id": uid, "model_kind": "personalized", "version": row.version})
+    return ok(
+        {
+            "user_id": uid,
+            "model_kind": "universal",
+            "is_active": False,
+            "version": row.version,
+            "note": "已入库为候选参数并入队训练，未启用；启用走 POST /train/fsrs/model/switch",
+        }
+    )
 
 
 @app.delete("/train/params/{user_id}")
 async def delete_params(user_id: str) -> dict:
+    if not param_write_enabled():
+        return forbidden("参数写入已被环境变量 TRAIN_PARAM_WRITE_ENABLED 关闭")
     uid = _user_id(user_id)
     if not await store.delete(uid):
         return JSONResponse(
@@ -290,13 +326,37 @@ async def delete_params(user_id: str) -> dict:
     return ok({"user_id": uid, "model_kind": "universal"})
 
 
+@app.post("/train/fsrs/model/switch")
+async def switch_model(body: SwitchRequest) -> dict:
+    """启用/回退用户模型（评审 #4）。入库 ≠ 启用，必须显式走这里。"""
+    if not param_write_enabled():
+        return forbidden("模型切换已被环境变量 TRAIN_PARAM_WRITE_ENABLED 关闭")
+    try:
+        uid = _user_id(body.user_id)
+    except fsrs.FSRSInputError as exc:
+        return bad(str(exc))
+    active = await store.switch(uid, body.kind)
+    if active is None:
+        return JSONResponse(
+            status_code=404,
+            content={
+                "code": ERR_NOT_FOUND,
+                "message": f"该用户没有可启用的个性化模型：{uid}",
+                "data": None,
+            },
+        )
+    return ok({"user_id": uid, "model_kind": body.kind, "is_active": active})
+
+
 # ---------------------------------------------------------------------------
 # 离线训练导入（P2）：只存候选，绝不启用
 # ---------------------------------------------------------------------------
 
 
 @app.post("/train/internal/models/import")
-def import_model(body: ModelImportRequest) -> dict:
+async def import_model(body: ModelImportRequest) -> dict:
+    if not param_write_enabled():
+        return forbidden("模型导入已被环境变量 TRAIN_PARAM_WRITE_ENABLED 关闭")
     uid = _user_id(body.user_id)
     params = fsrs.Params(weights=tuple(body.weights))
     model_id = uuid.uuid4().hex[:16]
