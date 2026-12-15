@@ -6,7 +6,7 @@
 
 | 工程师 | 服务主线 | 说明 |
 |---|---|---|
-| A | user-service、srs-service、train-service、stats-service（含离线 trainer） | 主流程：先让每天学习复习跑起来，后期接训练和统计 |
+| A | auth-service、user-service、srs-service、train-service、stats-service（含离线 trainer） | 主流程：先让每天学习复习跑起来，后期接训练和统计 |
 | B | word-service、read-service | 内容与阅读：先灌词条和文章，再做画布标注和生词率 |
 
 两条线交汇在 3 个接口，**开工前先定好入参出参**：
@@ -17,17 +17,19 @@
 ## 2. 联调顺序（严格按依赖，避免互相等待）
 
 ```
-第 1 步：word-service 先起（灌 2000 高频词 + 词形归一）
+第 1 步：auth-service 起（注册登录 + token 签发/JWKS）
+   ↓  A 完成
+第 2 步：word-service 先起（灌 2000 高频词 + 词形归一）
    ↓  B 完成，对外接口可 mock 返回
-第 2 步：user-service 起（注册登录 + 鉴权）
+第 3 步：user-service 起（用户设置；设置行按 token 里的 user_id 懒建）
    ↓  A 完成
-第 3 步：train-service 起（P0：参数从 seeds 灌入 + compute 按 06 实现真实公式）
+第 4 步：train-service 起（P0：参数从 seeds 灌入 + compute 按 06 实现真实公式）
    ↓  A 完成
-第 4 步：srs-service 起（调 word 取词、调 train 算间隔）—— 主流程打通
+第 5 步：srs-service 起（调 word 取词、调 train 算间隔）—— 主流程打通
    ↓  A 完成
-第 5 步：read-service 起（调 word 归一、调 srs 查状态、算生词率）
+第 6 步：read-service 起（调 word 归一、调 srs 查状态、算生词率）
    ↓  B 完成
-第 6 步：stats-service 起（聚合，最后做）
+第 7 步：stats-service 起（聚合，最后做）
 ```
 
 **交汇接口先 mock 后替换**：B 的 word 接口先用假数据返回，A 的 srs 不阻塞；反之亦然。
@@ -51,10 +53,10 @@
 
 ### 5.1 配置
 - 各服务独立配置文件，服务间地址走环境变量 / 服务发现
-- 共享配置（服务白名单、token 密钥）放统一配置中心或网关
+- 签名私钥只在 `auth-service`；资源服务只配置 JWKS 公钥/`iss`/`aud`；service client 凭证按服务下发，不进仓库
 
 ### 5.2 数据库
-- 6 个库，绝不跨库
+- 7 个库，绝不跨库
 - DDL 变更走 migration，禁止手改
 - 详见 [03-db-schema.md](03-db-schema.md)，实际基线见 [../db/README.md](../db/README.md)
 
@@ -69,6 +71,7 @@
 - 禁止服务间直连对方数据库
 - 禁止用字符串传数值、传布尔
 - 禁止对外暴露 bigint 自增 ID
+- 禁止资源服务自行签发 token 或复制另一份解码规则；统一按 auth-service 的验签规范执行
 
 ## 6. 分支与提交流程
 
@@ -86,3 +89,4 @@
 5. 个性化门槛：300/80/14（Beta）、1000/200/30（正式），验证优于通用才启用
 6. FSRS 唯一调度权威；掌握度只做展示
 7. 三态映射：独立答对→Good/Easy，提示通过→Hard 清计数，未通过/L3→Again
+8. 账号与鉴权归 `auth-service`；`user-service` 只管设置；资源服务只验签，不再有 `X-User-Id` / `X-Service` 直通

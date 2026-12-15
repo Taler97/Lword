@@ -1,6 +1,8 @@
 # 03 · 数据表设计
 
-> 6 个服务 = 6 个独立库。无跨库外键、无跨库 JOIN。服务间数据关联靠 `user_id` / `word_id` 等业务 ID，通过接口传递。
+> 7 个服务 = 7 个独立库。无跨库外键、无跨库 JOIN。服务间数据关联靠 `user_id` / `word_id` 等业务 ID，通过接口传递。
+>
+> 身份域以本文 §1 为准（`svc_auth` + `svc_user`）；词/学习/阅读/统计域的 v2 变更以 [14-数据库设计v2.md](14-数据库设计v2.md)、[15-v2-跨库改造.md](15-v2-跨库改造.md) 与各服务 baseline 为准。
 
 ## 0. 全局约定
 
@@ -11,31 +13,64 @@
 
 ---
 
-## 1. svc_user（用户服务库）
+## 1. 身份域：svc_auth（账号与鉴权库） / svc_user（用户设置库）
 
-### 1.1 users
+> 目标结构（2026-12-15 设计定稿）：账号从 `svc_user.users` 迁入 `svc_auth.accounts`，迁移稳定后删除旧 `users` 表。`svc_auth` 尚未建库/落地 DDL，实现时以 `auth-service` 实现 PR 的 migration 与 `db/baseline/07-svc_auth.sql` 为准。
+
+### 1.1 svc_auth.accounts
 | 列 | 类型 | 说明 |
 |---|---|---|
-| id | bigint PK | |
+| id | bigint PK identity | 全局 `user_id`，永不复用；对外只暴露 `user_uid` |
 | user_uid | varchar(32) UNIQUE | 对外 ID，如 `u_000001` |
-| email | varchar(128) UNIQUE | |
-| password_hash | varchar(255) | |
-| nickname | varchar(64) | |
-| created_at / updated_at | timestamp | |
+| email | varchar(128) UNIQUE | 小写归一后存储 |
+| password_hash | varchar(255) | `scrypt$n$r$p$salt_b64$digest_b64`（与现有格式兼容） |
+| nickname | varchar(64) | 可空 |
+| status | varchar(16) | `active` / `disabled` |
+| email_verified_at | timestamp | 可空，P0 恒空，P1 邮箱验证用 |
+| password_changed_at | timestamp | 改密时间 |
+| failed_attempts | int | 连续登录失败次数 |
+| locked_until | timestamp | 可空，登录暂时锁定截止时间 |
+| created_at / updated_at | timestamp | UTC |
 
-索引：`uk_email`、`uk_user_uid`。
+索引：`uk_accounts_email`、`uk_accounts_user_uid`。
 
-### 1.2 user_settings（一对一）
+### 1.2 svc_auth.auth_sessions（refresh 会话链）
+| 列 | 类型 | 说明 |
+|---|---|---|
+| session_id | varchar(32) PK | 本条 refresh 记录 ID |
+| user_id | bigint | 指向 `accounts.id` |
+| family_id | varchar(32) | 一次登录产生的轮换链 |
+| refresh_token_hash | char(64) UNIQUE | refresh token 的 SHA-256，不存原文 |
+| created_at | timestamp | 签发时间 |
+| expires_at | timestamp | refresh 过期时间（默认 30 天） |
+| last_used_at | timestamp | 最近使用/轮换时间 |
+| revoked_at | timestamp | 可空；非空即失效 |
+
+### 1.3 svc_auth.service_clients（服务间凭证）
+| 列 | 类型 | 说明 |
+|---|---|---|
+| client_id | varchar(32) PK | 如 `srs` / `read` / `stats` / `train` / `trainer` |
+| secret_hash | char(64) | client secret 的 SHA-256 |
+| scopes | jsonb | 允许申请的 scope 数组 |
+| enabled | boolean | 可单独停用 |
+| created_at / updated_at / last_used_at | timestamp | |
+
+### 1.4 svc_auth.auth_events（P1 可选）
+`id`、`user_id`、`event`、`outcome`、`ip_hash`、`user_agent_hash`、`detail`、`created_at`；只记事件，不记口令/token 原文/完整邮箱。
+
+### 1.5 svc_user.user_settings（一对一）
 | 列 | 类型 | 说明 |
 |---|---|---|
 | id | bigint PK | |
-| user_id | bigint UNIQUE | |
+| user_id | bigint UNIQUE | 对应 `svc_auth.accounts.id`（跨库引用，不建外键） |
 | daily_new_words | int | 默认 20，范围 5–50 |
-| current_book_id | bigint | 当前词书 |
+| current_book_uid | varchar(32) | 当前词书（对应 `svc_srs.books.book_uid`）；旧 `current_book_id` 切换稳定后删 |
 | auto_popup_discern | bool | 默认 true |
 | hint_enabled | bool | 默认 true |
 | fsrs_model_kind | varchar(16) | universal / personalized |
 | created_at / updated_at | timestamp | |
+
+> `svc_user.users` 旧表迁移期只读保留；数据迁入 `svc_auth.accounts` 并稳定后删除。
 
 ---
 
@@ -268,14 +303,10 @@ user_id, snapshot_date, new_learned, reviewed_count, correct_rate, study_minutes
 
 ---
 
-## 7. P0 必须建的 19 张表
+## 7. P0 表清单
 
-svc_user: users, user_settings
-svc_word: words, word_inflections, word_examples, word_relations
-svc_srs: books, book_words, user_books, daily_draws, daily_draw_words, learning_states, review_records, new_word_records, sessions, notebook_entries
-svc_train: fsrs_params_universal
-svc_read: articles, user_article_canvases, reading_logs, sentence_parse_cache
-svc_stats: daily_snapshots
+- 身份域：`svc_auth`：`accounts`、`auth_sessions`、`service_clients`；`svc_user`：`user_settings`
+- 其余服务：以 v2 设计（[14-数据库设计v2.md](14-数据库设计v2.md)、[15-v2-跨库改造.md](15-v2-跨库改造.md)）与各服务 baseline 为准
 
 ## 8. 索引性能注意事项
 
