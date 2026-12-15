@@ -1,17 +1,18 @@
 -- ============================================================
 -- svc_auth 基线表结构（baseline）
--- 来源：svc_auth 初始 schema（2026-12-15，migration 202612151400__auth__init_schema.sql）
--- 验证：2026-12-15 临时 PostgreSQL 18.3 回放通过（3 表 / 9 索引 / 2 触发器）
--- 说明：B 机建库后按流程用 pg_dump --schema-only 重新导出并覆盖本文件
+-- 来源：B 机 PostgreSQL 16.16 / pg_dump --schema-only / 2026-12-15
+-- 说明：svc_auth 已按 migration 202612151400__auth__init_schema.sql 建立
 -- 用法：psql -d svc_auth -f 07-svc_auth.sql
 -- 规则：本文件是基线快照。任何 DDL 变更都要同时新增 db/migrations/ 脚本，
 --       不允许只改库不同步本文件。
 -- ============================================================
-
 --
 -- PostgreSQL database dump
 --
 
+
+-- Dumped from database version 16.16
+-- Dumped by pg_dump version 16.16
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
@@ -61,8 +62,8 @@ CREATE TABLE public.accounts (
     locked_until timestamp without time zone,
     created_at timestamp without time zone DEFAULT now() NOT NULL,
     updated_at timestamp without time zone DEFAULT now() NOT NULL,
-    CONSTRAINT accounts_status_check CHECK (((status)::text = ANY ((ARRAY['active'::character varying, 'disabled'::character varying])::text[]))),
-    CONSTRAINT accounts_failed_attempts_check CHECK ((failed_attempts >= 0))
+    CONSTRAINT accounts_failed_attempts_check CHECK ((failed_attempts >= 0)),
+    CONSTRAINT accounts_status_check CHECK (((status)::text = ANY (ARRAY[('active'::character varying)::text, ('disabled'::character varying)::text])))
 );
 
 
@@ -134,14 +135,6 @@ ALTER TABLE ONLY public.auth_sessions
 
 
 --
--- Name: auth_sessions uk_auth_sessions_refresh; Type: CONSTRAINT; Schema: public; Owner: svc_auth
---
-
-ALTER TABLE ONLY public.auth_sessions
-    ADD CONSTRAINT uk_auth_sessions_refresh UNIQUE (refresh_token_hash);
-
-
---
 -- Name: service_clients service_clients_pkey; Type: CONSTRAINT; Schema: public; Owner: svc_auth
 --
 
@@ -150,11 +143,11 @@ ALTER TABLE ONLY public.service_clients
 
 
 --
--- Name: auth_sessions auth_sessions_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: svc_auth
+-- Name: auth_sessions uk_auth_sessions_refresh; Type: CONSTRAINT; Schema: public; Owner: svc_auth
 --
 
 ALTER TABLE ONLY public.auth_sessions
-    ADD CONSTRAINT auth_sessions_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.accounts(id);
+    ADD CONSTRAINT uk_auth_sessions_refresh UNIQUE (refresh_token_hash);
 
 
 --
@@ -207,5 +200,15 @@ CREATE TRIGGER trg_service_clients_updated BEFORE UPDATE ON public.service_clien
 
 
 --
+-- Name: auth_sessions auth_sessions_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: svc_auth
+--
+
+ALTER TABLE ONLY public.auth_sessions
+    ADD CONSTRAINT auth_sessions_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.accounts(id);
+
+
+--
 -- PostgreSQL database dump complete
 --
+
+

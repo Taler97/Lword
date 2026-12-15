@@ -62,7 +62,12 @@ func TestTokenRejectsTamperingAndWrongKey(t *testing.T) {
 	m := testManager(t, 30*time.Second)
 	raw, _ := m.SignUser(1, "u_000001", "f", time.Hour)
 	parts := strings.Split(raw, ".")
-	if _, err := m.Verify(parts[0] + "." + parts[1] + "." + parts[2][:len(parts[2])-1] + "x"); err == nil {
+	sig := parts[2]
+	first := "A"
+	if sig[0] == 'A' {
+		first = "B"
+	}
+	if _, err := m.Verify(parts[0] + "." + parts[1] + "." + first + sig[1:]); err == nil {
 		t.Fatal("tampered signature accepted")
 	}
 	otherSeed := make([]byte, ed25519.SeedSize)

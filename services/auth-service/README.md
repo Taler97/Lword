@@ -1,6 +1,6 @@
 # auth-service
 
-独立账号与鉴权服务（A 线）。**状态：Go 核心与数据层文件已实现，svc_auth 待上真库；资源服务切换未开始。**
+独立账号与鉴权服务（A 线）。**状态：Go 核心与数据层已实现并已上 B 机真库；资源服务切换未开始。**
 
 ## 设计文档
 
@@ -80,7 +80,7 @@ $env:AUTH_TEST_DATABASE_URL="postgresql://svc_auth:***@127.0.0.1:5432/svc_auth"
 go test ./...
 ```
 
-实现进度：Go 单测 + HTTP 测试通过；已用临时 PostgreSQL 回放 baseline/migration（3 表/9 索引/2 触发器，列签名一致）并跑过 store 真库用例；**尚未在 B 机实际创建 `svc_auth` 库**。
+实现进度：Go 单测 + HTTP 测试通过；2026-12-15 已在 B 机创建 `svc_auth` 库/角色并应用 migration（3 表/9 索引/2 触发器，owner 均为 `svc_auth`，跨库连接被拒），`07-svc_auth.sql` 由 `pg_dump --schema-only` 导出；通过 SSH 隧道对真库跑通 store 真库用例。资源服务切换、`svc_user.users` 迁移、sqlc/goose 接入尚未完成。
 
 ## 对现有服务的影响
 
