@@ -20,7 +20,7 @@
 
 | 服务 | 线 | 设计 | 库/DDL | 种子数据 | 代码 | P0 接口 | 部署 | 负责人 |
 |---|---|---|---|---|---|---|---|---|
-| auth-service | A | ✅ | ✅ 3 表（`svc_auth` 于 2026-12-15 建库/建表，baseline 07 已导出） | — | 🚧 Go 核心（register/login/refresh/logout/改密/me/service-token/JWKS/authctl）+ 单测/HTTP/真库 store 用例通过；sqlc/goose 待接 | 🚧 核心接口已实现，资源服务未切 | ✅ B 机 systemd（127.0.0.1:8001） | A |
+| auth-service | A | ✅ | ✅ 3 表（`svc_auth` 于 2026-12-15 建库/建表，baseline 07 已导出） | — | 🚧 Go 核心（register/login/refresh/logout/改密/me/service-token/JWKS/authctl）+ 单测/HTTP/真库 store 用例通过；sqlc/goose 待接 | 🚧 核心接口已实现，资源服务未切 | ✅ B 机 systemd（127.0.0.1:8001）+ 开发期网关 `:80` `/auth/*` | A |
 | user-service | A | ✅ | ✅ 2 表（v2 加 `current_book_uid`） | ✅ 本地用户 1（v2 装载） | 🚧 16 单测（Python 过渡实现，含 1 例真库），8 个接口全实现（含待迁往 auth 的账号/登录）；技术栈定为 Go 待重写；设置仍读写 `current_book_id` | 🚧 注册/登录/设置/内部接口可联调（迁移前） | ⬜ | A |
 | word-service | B | ✅ | ✅ 4 表（v2 重建） | ✅ 17,178 词 / 8 词书 / 71,434 例句 / 21,723 关系 / 3,713 词素 | ⬜ | ⬜ | ⬜ | B |
 | srs-service | A | ✅ | ✅ 4 表（v2：books/user_words/review_records/daily_draws） | ✅ 8 本书（v2 装载） | 🚧 187 单测（Python 过渡实现，含 7 例真库）；技术栈定为 Go 待重写；代码仍按 v1 表（user_books/learning_states/sessions 等） | 🚧 P0 已按 v1 实现，需适配 v2 并缺 word 联调 | ⬜ | A |
@@ -127,7 +127,7 @@
 | 技术栈（**按服务定**） | ✅ | 全部定稿：Python（train / trainer / stats）、Go（auth / user / srs）、TypeScript（word / read）；见 [技术栈选定.md](../技术栈选定.md) 与 §4.1 |
 | 训练部署形态 | ⬜ | 计划：离线 trainer 跑 GPU 机，P2 落地；B 机不跑训练（内存不够） |
 | B 机容器 | ⬜ | `docker ps` 为空 |
-| 代码部署 | 🚧 | auth-service 已部署 B 机（`/opt/auth-service/authd` + systemd，`127.0.0.1:8001`）；其余服务未部署 |
+| 代码部署 | 🚧 | auth-service 已部署 B 机（`/opt/auth-service/authd` + systemd，`127.0.0.1:8001`）；开发期网关 `retain-gateway` 已上线（`:80`，`/auth/*` → auth-service，`/` → gift-web 回环 8090）；其余服务未部署 |
 | 迁移工具 | 🟡 | 已随技术栈定：Python→Alembic、Go→goose、TypeScript→node-pg-migrate；当前仍手写 SQL + 定期 squash，流程见 [db/README.md](../db/README.md) |
 
 ### 4.1 各服务技术栈

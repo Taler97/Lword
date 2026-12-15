@@ -1,0 +1,16 @@
+[Unit]
+Description=Retain the Word API Gateway (Nginx on port 80)
+After=network-online.target auth-service.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/nginx -t -c /etc/retain-gateway/nginx.conf
+ExecStart=/usr/bin/nginx -c /etc/retain-gateway/nginx.conf -g "daemon off;"
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=2
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

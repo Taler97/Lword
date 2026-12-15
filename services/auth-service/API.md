@@ -1,7 +1,8 @@
 # auth-service API 文档
 
 > 实现依据：[独立鉴权服务详细设计](design/独立鉴权服务详细设计.md)；跨服务字段契约以 [docs/02-api-contract.md](../../docs/02-api-contract.md) §0.1、§2 为准，本文与实现（2026-12-15）同步。
-> 服务地址（B 机当前部署）：`http://127.0.0.1:8001`（仅回环；对外需经网关/反向代理提供 HTTPS）。
+> 本机/内网地址（B 机）：`http://127.0.0.1:8001`（只回环）。
+> 开发期对外地址（经网关，无域名/证书）：`http://<服务器地址>/auth`；`/auth/login`、`/auth/register` 有网关 IP 限流；`service-token`、`introspect`、`healthz` 不对公网开放。正式环境必须改走 HTTPS。
 > 所有时间字段为 ISO 8601 UTC 毫秒字符串；所有响应（除 JWKS）使用统一信封 `{"code":0,"message":"ok","data":...}`。
 
 ## 1. 鉴权方式
