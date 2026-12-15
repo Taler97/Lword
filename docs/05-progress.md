@@ -25,7 +25,7 @@
 | word-service | B | ✅ | ✅ 4 表（v2 重建） | ✅ 17,178 词 / 8 词书 / 71,434 例句 / 21,723 关系 / 3,713 词素 | ⬜ | ⬜ | ⬜ | B |
 | srs-service | A | ✅ | ✅ 4 表（v2：books/user_words/review_records/daily_draws） | ✅ 8 本书（v2 装载） | 🚧 187 单测（Python 过渡实现，含 7 例真库）；技术栈定为 Go 待重写；代码仍按 v1 表（user_books/learning_states/sessions 等） | 🚧 P0 已按 v1 实现，需适配 v2 并缺 word 联调 | ⬜ | A |
 | train-service | A | ✅ | ✅ 3 表 | ✅ `fsrs_params_universal` v1（FSRS-6 / 21 权重） | 🚧 FSRS-6 + compute/params、switch/import，45 用例（无库 41 passed / 4 skipped） | 🚧 同上 | ⬜ | A |
-| read-service | B | ✅ | ✅ 4 表（`articles` 加 `author`/`source_url`/`license`） | ✅ 55 篇公版文章（4 级） | ⬜ | ⬜ | ⬜ | B |
+| read-service | A | ✅ | ✅ 4 表（`articles` 加 `author`/`source_url`/`license`） | ✅ 55 篇公版文章（4 级） | ⬜ | ⬜ | ⬜ | A |
 | stats-service | A | ✅ | ✅ 1 表 | — | ⬜ | ⬜ | ⬜ | A |
 
 > 负责人按 [04-dev-handbook.md](04-dev-handbook.md) 第 1 节填的 A/B 代号，**请两位确认后替换成名字**。
