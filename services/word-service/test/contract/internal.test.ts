@@ -178,6 +178,8 @@ describe('POST /words/internal/batch', () => {
     const data = response.json().data;
     expect(data.items.map((item: { word_id: string }) => item.word_id)).toEqual(['w_00001234', 'w_00000042']);
     expect(data.items[0]).toMatchObject({ lemma: 'see', pos: 'v.', gloss_zh: '看见' });
+    expect(data.items[0]).toMatchObject({ freq_band: 1, freq_rank: 120 });
+    expect(data.items[1]).toMatchObject({ freq_band: 1, freq_rank: 812 });
     expect(data.missing).toEqual(['w_99999999']);
   });
 

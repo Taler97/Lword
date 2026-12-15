@@ -1,0 +1,321 @@
+package httpapi
+
+import (
+	"context"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/Taler97/retain-the-word/services/srs-service/internal/errs"
+)
+
+func (a *API) healthz(w http.ResponseWriter, r *http.Request) {
+	writeOK(w, map[string]any{"status": "ok", "service": "srs-service"})
+}
+
+func (a *API) readyz(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := a.Svc.Repo.Ping(ctx); err != nil {
+		a.Log.Warn("readyz database ping failed", "err", err)
+		writeEnvelope(w, http.StatusServiceUnavailable, errs.Internal, "数据库未就绪", nil)
+		return
+	}
+	writeOK(w, map[string]any{"status": "ready"})
+}
+
+func (a *API) listBooks(w http.ResponseWriter, r *http.Request) {
+	out, err := a.Svc.ListBooks(r.Context(), currentUserID(r), strings.TrimSpace(r.URL.Query().Get("category")))
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeOK(w, out)
+}
+
+func (a *API) bookDetail(w http.ResponseWriter, r *http.Request) {
+	out, err := a.Svc.BookDetail(r.Context(), currentUserID(r), chi.URLParam(r, "book_id"))
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeOK(w, out)
+}
+
+func (a *API) joinBook(w http.ResponseWriter, r *http.Request) {
+	out, err := a.Svc.JoinBook(r.Context(), currentUserID(r), chi.URLParam(r, "book_id"), bearerToken(r))
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeOK(w, out)
+}
+
+func queryInt(r *http.Request, key string, def int) (int, error) {
+	s := strings.TrimSpace(r.URL.Query().Get(key))
+	if s == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return 0, errs.Paramf("%s 必须是整数", key)
+	}
+	return n, nil
+}
+
+func (a *API) draw(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		BookID *string `json:"book_id"`
+	}
+	if err := decodeJSON(w, r, &req, true); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	bookID := ""
+	if req.BookID != nil {
+		bookID = strings.TrimSpace(*req.BookID)
+		if bookID == "" {
+			a.fail(w, r, errs.Paramf("book_id 不能为空"))
+			return
+		}
+	}
+	out, err := a.Svc.Draw(r.Context(), currentUserID(r), bookID)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeOK(w, out)
+}
+
+func (a *API) today(w http.ResponseWriter, r *http.Request) {
+	out, err := a.Svc.Today(r.Context(), currentUserID(r))
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeOK(w, out)
+}
+
+func (a *API) sessionNew(w http.ResponseWriter, r *http.Request) {
+	var cursor *int
+	if vals, ok := r.URL.Query()["cursor"]; ok {
+		raw := ""
+		if len(vals) > 0 {
+			raw = strings.TrimSpace(vals[0])
+		}
+		n, err := strconv.Atoi(raw)
+		if err != nil {
+			a.fail(w, r, errs.Paramf("cursor 必须是非负整数"))
+			return
+		}
+		cursor = &n
+	}
+	out, err := a.Svc.SessionNew(r.Context(), currentUserID(r), cursor)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeOK(w, out)
+}
+
+func (a *API) sessionReview(w http.ResponseWriter, r *http.Request) {
+	out, err := a.Svc.SessionReview(r.Context(), currentUserID(r))
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeOK(w, out)
+}
+
+func (a *API) submitNew(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		WordID   string `json:"word_id"`
+		SelfEval string `json:"self_eval"`
+	}
+	if err := decodeJSON(w, r, &req, false); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	out, err := a.Svc.SubmitNew(r.Context(), currentUserID(r), req.WordID, req.SelfEval)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeOK(w, out)
+}
+
+func (a *API) submitReview(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		WordID    string `json:"word_id"`
+		Rating    string `json:"rating"`
+		HintLevel string `json:"hint_level"`
+	}
+	if err := decodeJSON(w, r, &req, false); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	if req.HintLevel == "" {
+		req.HintLevel = "none"
+	}
+	out, err := a.Svc.SubmitReview(r.Context(), currentUserID(r), req.WordID, req.Rating, req.HintLevel)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeOK(w, out)
+}
+
+func (a *API) skip(w http.ResponseWriter, r *http.Request) {
+	out, err := a.Svc.Skip(r.Context(), currentUserID(r), chi.URLParam(r, "word_id"))
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeOK(w, out)
+}
+
+func (a *API) state(w http.ResponseWriter, r *http.Request) {
+	out, err := a.Svc.State(r.Context(), currentUserID(r), chi.URLParam(r, "word_id"))
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeOK(w, out)
+}
+
+func (a *API) streak(w http.ResponseWriter, r *http.Request) {
+	out, err := a.Svc.Streak(r.Context(), currentUserID(r))
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeOK(w, out)
+}
+
+func (a *API) notebookList(w http.ResponseWriter, r *http.Request) {
+	a.fail(w, r, a.Svc.NotebookUnavailable())
+}
+func (a *API) notebookAdd(w http.ResponseWriter, r *http.Request) {
+	a.fail(w, r, a.Svc.NotebookUnavailable())
+}
+func (a *API) notebookRemove(w http.ResponseWriter, r *http.Request) {
+	a.fail(w, r, a.Svc.NotebookUnavailable())
+}
+
+func parsePathUserID(r *http.Request) (int64, error) {
+	v, err := strconv.ParseInt(chi.URLParam(r, "user_id"), 10, 64)
+	if err != nil || v <= 0 {
+		return 0, errs.Paramf("user_id 非法")
+	}
+	return v, nil
+}
+
+func (a *API) internalStatesBatch(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		UserID  int64    `json:"user_id"`
+		WordIDs []string `json:"word_ids"`
+	}
+	if err := decodeJSON(w, r, &req, false); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	out, err := a.Svc.InternalStatesBatch(r.Context(), req.UserID, req.WordIDs)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeOK(w, out)
+}
+
+func (a *API) internalStates(w http.ResponseWriter, r *http.Request) {
+	userID, err := parsePathUserID(r)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	page, err := queryInt(r, "page", 1)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	pageSize, err := queryInt(r, "page_size", 500)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	out, err := a.Svc.InternalStatesPage(r.Context(), userID, page, pageSize)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeOK(w, out)
+}
+
+func parseRFC3339Param(raw, name string) (time.Time, error) {
+	t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(raw))
+	if err != nil {
+		return time.Time{}, errs.Paramf("%s 必须是带时区的 ISO8601 时间", name)
+	}
+	return t, nil
+}
+
+func (a *API) internalExport(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	rawUID := strings.TrimSpace(q.Get("user_id"))
+	uid, err := strconv.ParseInt(rawUID, 10, 64)
+	if err != nil || uid <= 0 {
+		a.fail(w, r, errs.Paramf("user_id 非法"))
+		return
+	}
+	rawSince := strings.TrimSpace(q.Get("since"))
+	if rawSince == "" {
+		a.fail(w, r, errs.Paramf("since 必填"))
+		return
+	}
+	since, err := parseRFC3339Param(rawSince, "since")
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	var until *time.Time
+	if raw := strings.TrimSpace(q.Get("until")); raw != "" {
+		t, err := parseRFC3339Param(raw, "until")
+		if err != nil {
+			a.fail(w, r, err)
+			return
+		}
+		until = &t
+	}
+	page, err := queryInt(r, "page", 1)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	pageSize, err := queryInt(r, "page_size", 1000)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	out, err := a.Svc.InternalExport(r.Context(), uid, since, until, page, pageSize)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeOK(w, out)
+}
+
+func (a *API) internalNotebookAdd(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		UserID int64  `json:"user_id"`
+		WordID string `json:"word_id"`
+		Source string `json:"source"`
+	}
+	if err := decodeJSON(w, r, &req, false); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	a.fail(w, r, a.Svc.NotebookUnavailable())
+}
