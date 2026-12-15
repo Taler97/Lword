@@ -60,6 +60,9 @@ CREATE TABLE public.articles (
     source character varying(64),
     created_at timestamp without time zone DEFAULT now() NOT NULL,
     updated_at timestamp without time zone DEFAULT now() NOT NULL,
+    author character varying(255),
+    source_url text,
+    license character varying(64),
     CONSTRAINT articles_level_check CHECK (((level)::text = ANY ((ARRAY['easy'::character varying, 'moderate'::character varying, 'challenging'::character varying, 'hard'::character varying])::text[]))),
     CONSTRAINT articles_source_check CHECK (((source)::text = ANY ((ARRAY['builtin'::character varying, 'imported'::character varying])::text[])))
 );
@@ -282,5 +285,4 @@ ALTER TABLE ONLY public.user_article_canvases
 --
 -- PostgreSQL database dump complete
 --
-
 

@@ -28,6 +28,7 @@ db/
 |---|---|---|
 | [`01_fsrs_params_universal.sql`](../seeds/01_fsrs_params_universal.sql) | svc_train | FSRS-6 通用冷参数，21 个权重，`version = 1` |
 | [`02_word_freq_band.sql`](../seeds/02_word_freq_band.sql) | svc_word | 6000 词的 `freq_band` 按真实词频重切 50/35/15（3000/2100/900），幂等；由 [`build_word_bands.py`](../seeds/build_word_bands.py) 生成 |
+| [`load_read_articles.sql`](../seeds/load_read_articles.sql) | svc_read | 55 篇 Project Gutenberg 公版阅读文章（4 个级别），含 `author` / `source_url` / `license`；由 [`build_read_articles.py`](../seeds/build_read_articles.py) 生成，按 `article_uid` upsert |
 
 分档口径见 [PRD 3.2](../docs/00-PRD.md)：高频前 50%、中频 50–85%、低频 85–100%。
 排名取自 ECDICT 的 `bnc` 字段（MIT 协议），生成器可重跑，SQL 只改 `freq_band` 一列，

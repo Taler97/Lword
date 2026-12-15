@@ -46,6 +46,13 @@
 
 **关键设计**：`articles.body_json` 预切好段落→句子→词 token，画布标注的 `range` 引用 `para_idx + char_start/end`，不存像素坐标，跨设备缩放仍能定位原文。`user_article_canvases` 整列 JSON 覆盖写，用 `canvas_version` 乐观锁。
 
+## 预置数据（2026-12-15）
+
+- `svc_read.articles` 已灌入 **55 篇** Project Gutenberg 公版文章：Fifty Famous Stories Retold（50 篇，James Baldwin，PG #18442）+ The Happy Prince and Other Tales（5 篇，Oscar Wilde，PG #902）；4 级分布 14/14/14/13。
+- `author` / `source_url` / `license` 三列记录署名、出处与许可（`public-domain-us`）；迁移见 `db/migrations/202612150930__read__add_article_attribution.sql`。
+- `body_json` v1：`{version:1, paragraphs:[{sentences:[{text, tokens:[{text,start,end,lemma,word_uid}]}]}]}`，token 的 `start`/`end` 是句子内字符偏移（左闭右开）；`lemma_index` 以 `word_uid` 为键记录 `positions` 与 `count`（OOV 词不进入索引）。
+- 生成：`seeds/build_read_articles.py` → `seeds/load_read_articles.sql`。
+
 ## P0 交付
 - 文章库 + 详情
 - 阅读前报告（生词率）

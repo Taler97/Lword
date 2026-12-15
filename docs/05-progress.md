@@ -1,7 +1,7 @@
 # 05 · 进度看板
 
 > **唯一事实来源。** 每次 PR 顺手改自己那一行，review 时进度自动同步，不用开会问"你做到哪了"。
-> 最后更新：2026-12-15 09:10 CST（新增 [技术栈选定.md](../技术栈选定.md)；纳入 auth-service；技术栈定稿：Python / Go / TypeScript）｜维护：两人共同
+> 最后更新：2026-12-15 09:35 CST（阅读文章：`articles` 加署名三列并灌入 55 篇公版文章；见 §1.6）｜维护：两人共同
 
 ## 0. 图例与"完成"的判定标准
 
@@ -25,7 +25,7 @@
 | word-service | B | ✅ | ✅ 4 表（v2 重建） | ✅ 17,178 词 / 8 词书 / 71,434 例句 / 21,723 关系 / 3,713 词素 | ⬜ | ⬜ | ⬜ | B |
 | srs-service | A | ✅ | ✅ 4 表（v2：books/user_words/review_records/daily_draws） | ✅ 8 本书（v2 装载） | 🚧 187 单测（Python 过渡实现，含 7 例真库）；技术栈定为 Go 待重写；代码仍按 v1 表（user_books/learning_states/sessions 等） | 🚧 P0 已按 v1 实现，需适配 v2 并缺 word 联调 | ⬜ | A |
 | train-service | A | ✅ | ✅ 3 表 | ✅ `fsrs_params_universal` v1（FSRS-6 / 21 权重） | 🚧 FSRS-6 + compute/params、switch/import，45 用例（无库 41 passed / 4 skipped） | 🚧 同上 | ⬜ | A |
-| read-service | B | ✅ | ✅ 4 表 | ⛔ `articles` 0 条 | ⬜ | ⬜ | ⬜ | B |
+| read-service | B | ✅ | ✅ 4 表（`articles` 加 `author`/`source_url`/`license`） | ✅ 55 篇公版文章（4 级） | ⬜ | ⬜ | ⬜ | B |
 | stats-service | A | ✅ | ✅ 1 表 | — | ⬜ | ⬜ | ⬜ | A |
 
 > 负责人按 [04-dev-handbook.md](04-dev-handbook.md) 第 1 节填的 A/B 代号，**请两位确认后替换成名字**。
@@ -81,6 +81,14 @@
 
 - 独立鉴权设计已定：新增 `auth-service`（Go、独立库 `svc_auth`）；`user-service` 只保留设置/模型状态，各资源服务统一验签，内部接口改用 service token；实现待排期（见 [services/auth-service/README.md](../services/auth-service/README.md)）。
 
+### 1.6 阅读文章种子（2026-12-15）
+
+| 交付物 | 位置 | 证据 |
+|---|---|---|
+| `articles` 署名/出处/许可三列 | [db/migrations/202612150930__read__add_article_attribution.sql](../db/migrations/202612150930__read__add_article_attribution.sql)、[db/baseline/05-svc_read.sql](../db/baseline/05-svc_read.sql) | old baseline + migration、new baseline 均在临时库回放通过；B 机 `svc_read` 已应用，列 `author`/`source_url`/`license` 就位 |
+| 55 篇公版文章 | [seeds/load_read_articles.sql](../seeds/load_read_articles.sql)（生成器 [build_read_articles.py](../seeds/build_read_articles.py)） | Fifty Famous Stories Retold 50 篇（James Baldwin，PG #18442）+ The Happy Prince and Other Tales 5 篇（Oscar Wilde，PG #902）；总词数 47,530；4 级 14/14/14/13；B 机 `svc_read.articles` 55 行，`author`/`source_url`/`license` 无空值 |
+| 词库映射 | 生成脚本 | 47,530 个词 token 中 46,237 个（97.3%）匹配到 `svc_word.words.word_uid`（OOV 保留 lemma 文本，`word_uid=null`） |
+
 ## 2. 交汇接口（改动必须双方确认）
 
 | 编号 | 方向 | 接口 | 现状 | 待定 |
@@ -105,6 +113,7 @@
 | B-10 | `srs-service` 代码仍按 v1 表（`user_books`/`learning_states`/`sessions`/`daily_draw_words`/`notebook_entries` 等）查询，v2 库已重建为 4 张表（books/user_words/review_records/daily_draws） | srs 联调/运行 | A 线 | ⛔ 需按 [14](14-数据库设计v2.md) 改造 |
 | B-11 | `user-service` 设置接口仍读写 `current_book_id`；v2 已加 `current_book_uid`，[15](15-v2-跨库改造.md) 要求双读并优先新列 | user 设置 / srs 选书 | A 线 | ⛔ 待改代码 |
 | B-12 | `user-service` / `srs-service` 技术栈定稿为 Go，现有 Python 实现（16 / 187 单测）需按 Go 重写；srs 重写时一并适配 v2 的 4 张表（B-10） | 两个服务的交付 | A 线 | ⛔ 待排期 |
+| B-13 | `svc_read.articles` 缺署名/出处/许可字段，外部阅读素材无法合规记录 | 阅读文章导入 | 双方（已同意） | ✅ 2026-12-15 加 `author`/`source_url`/`license` 三列（migration + baseline），并灌入 55 篇公版文章，见 §1.6 |
 
 ## 4. 基础设施
 
