@@ -8,6 +8,7 @@
 
 - 选型理由：核心状态机 + 事务编排 + 多下游调用，强类型、context 超时/取消、显式事务与并发控制更合适。
 - **迁移状态**：仓库现有代码是迁移前的 Python（FastAPI + asyncpg）过渡实现，且基于 v1 的 10 张表；需按 Go 重写并适配 v2 的 4 张表（见 [05-progress](../../docs/05-progress.md)）。
+- **鉴权**：按独立鉴权方案，srs-service 不再自行解码 JWT，统一验证 `auth-service` 签发的 access token；内部接口改用带 scope 的 service token（现有 Python 实现中的自写 JWT 为过渡逻辑）。
 
 ## 职责
 - 词书管理与切换（同一时间一本当前词书）
