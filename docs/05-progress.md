@@ -25,7 +25,7 @@
 | word-service | B | ✅ | ✅ 4 表（v2 重建） | ✅ 17,178 词 / 8 词书 / 71,434 例句 / 21,723 关系 / 3,713 词素 | 🚧 TS/Fastify/Kysely 已落地：详情/搜索/4 个内部接口 + 鉴权 + 统一信封，67 用例（含 8 例真库）；未接迁移与部署 | ⬜ | ⬜ | B |
 | srs-service | A | ✅ | ✅ 4 表（v2：books/user_words/review_records/daily_draws） | ✅ 8 本书（v2 装载） | 🚧 187 单测（Python 过渡实现，含 7 例真库）；技术栈定为 Go 待重写；代码仍按 v1 表（user_books/learning_states/sessions 等） | 🚧 P0 已按 v1 实现，需适配 v2 并缺 word 联调 | ⬜ | A |
 | train-service | A | ✅ | ✅ 3 表 | ✅ `fsrs_params_universal` v1（FSRS-6 / 21 权重） | 🚧 FSRS-6 + compute/params、switch/import，45 用例（无库 41 passed / 4 skipped） | 🚧 同上 | ⬜ | A |
-| read-service | B | ✅ | ✅ 4 表（`articles` 加 `author`/`source_url`/`license`） | ✅ 55 篇公版文章（4 级） | ⬜ | ⬜ | ⬜ | B |
+| read-service | B | ✅ | ✅ 4 表（`articles` 加 `author`/`source_url`/`license`） | ✅ 55 篇公版文章（4 级） | 🚧 TS/Fastify/Kysely 已落地：8 接口 + 鉴权/信封/降级，73 用例（无真库，等本机库属主修复） | 🚧 8 条 P0 已实现，待 word/srs 联调 | ⬜ | B |
 | stats-service | A | ✅ | ✅ 1 表 | — | ⬜ | ⬜ | ⬜ | A |
 
 > 负责人按 [04-dev-handbook.md](04-dev-handbook.md) 第 1 节填的 A/B 代号，**请两位确认后替换成名字**。
@@ -142,7 +142,7 @@
 | user-service | Go（chi + pgx/sqlc） | ✅ 已定（现有 Python 实现待重写） |
 | word-service | TypeScript（Node.js + Fastify + zod + Kysely） | ✅ P0 已落地（未部署） |
 | srs-service | Go（chi + pgx/sqlc） | ✅ 已定（现有 Python 实现待重写） |
-| read-service | TypeScript（Node.js + Fastify + zod + Kysely） | ✅ 已定（未开工） |
+| read-service | TypeScript（Node.js 22 + Fastify + zod + Kysely） | ✅ 已落地（PR 待评审） |
 | stats-service | Python（FastAPI + asyncpg） | ✅ 已定（未开工） |
 | auth-service | Go（chi + pgx/sqlc） | ✅ 已定（Go 核心已实现，sqlc/goose 待接） |
 
