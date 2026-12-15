@@ -82,6 +82,8 @@
 | GET | `/auth/.well-known/jwks.json` | 验签公钥集 | 无 |
 | GET | `/auth/healthz` | 健康检查 | 无 |
 
+> `/auth/.well-known/jwks.json` 返回标准 JWKS 文档本身（`{"keys":[...]}`，不套统一响应信封），便于资源服务直接缓存。
+
 **请求字段**
 
 | 接口 | 字段 |

@@ -20,7 +20,7 @@
 
 | 服务 | 线 | 设计 | 库/DDL | 种子数据 | 代码 | P0 接口 | 部署 | 负责人 |
 |---|---|---|---|---|---|---|---|---|
-| auth-service | A | 🚧 设计已定 | ⬜ `svc_auth` 待建 | — | ⬜ | ⬜ | ⬜ | A |
+| auth-service | A | ✅ | 🚧 baseline 07/migration 已写、临时库回放通过；B 机 `svc_auth` 待建 | — | 🚧 Go 核心（register/login/refresh/logout/改密/me/service-token/JWKS/authctl）+ 单测/HTTP/真库 store 用例；sqlc/goose 待接 | 🚧 核心接口已实现，资源服务未切 | ⬜ | A |
 | user-service | A | ✅ | ✅ 2 表（v2 加 `current_book_uid`） | ✅ 本地用户 1（v2 装载） | 🚧 16 单测（Python 过渡实现，含 1 例真库），8 个接口全实现（含待迁往 auth 的账号/登录）；技术栈定为 Go 待重写；设置仍读写 `current_book_id` | 🚧 注册/登录/设置/内部接口可联调（迁移前） | ⬜ | A |
 | word-service | B | ✅ | ✅ 4 表（v2 重建） | ✅ 17,178 词 / 8 词书 / 71,434 例句 / 21,723 关系 / 3,713 词素 | ⬜ | ⬜ | ⬜ | B |
 | srs-service | A | ✅ | ✅ 4 表（v2：books/user_words/review_records/daily_draws） | ✅ 8 本书（v2 装载） | 🚧 187 单测（Python 过渡实现，含 7 例真库）；技术栈定为 Go 待重写；代码仍按 v1 表（user_books/learning_states/sessions 等） | 🚧 P0 已按 v1 实现，需适配 v2 并缺 word 联调 | ⬜ | A |
@@ -79,7 +79,7 @@
 
 ### 1.5 进行中
 
-- 独立鉴权设计已定：新增 `auth-service`（Go、独立库 `svc_auth`）；`user-service` 只保留设置/模型状态，各资源服务统一验签，内部接口改用 service token；实现待排期（见 [services/auth-service/README.md](../services/auth-service/README.md)）。
+- 独立鉴权设计已定并开始实现：新增 `auth-service`（Go、独立库 `svc_auth`）；`user-service` 只保留设置/模型状态，各资源服务统一验签，内部接口改用 service token；Go 核心与数据层文件已落地，B 机建库与资源服务切换待排期（见 [services/auth-service/README.md](../services/auth-service/README.md)）。
 
 ### 1.6 阅读文章种子（2026-12-15）
 
@@ -114,13 +114,14 @@
 | B-11 | `user-service` 设置接口仍读写 `current_book_id`；v2 已加 `current_book_uid`，[15](15-v2-跨库改造.md) 要求双读并优先新列 | user 设置 / srs 选书 | A 线 | ⛔ 待改代码 |
 | B-12 | `user-service` / `srs-service` 技术栈定稿为 Go，现有 Python 实现（16 / 187 单测）需按 Go 重写；srs 重写时一并适配 v2 的 4 张表（B-10） | 两个服务的交付 | A 线 | ⛔ 待排期 |
 | B-13 | `svc_read.articles` 缺署名/出处/许可字段，外部阅读素材无法合规记录 | 阅读文章导入 | 双方（已同意） | ✅ 2026-12-15 加 `author`/`source_url`/`license` 三列（migration + baseline），并灌入 55 篇公版文章，见 §1.6 |
+| B-14 | 独立鉴权服务 `auth-service` 需要自有库/角色/表（`accounts`/`auth_sessions`/`service_clients`），当前 `svc_auth` 尚未建立，账号仍在 `svc_user.users` | `auth-service` 实现与切换 | A 线（2026-12-15 聊天中已明确同意建库/建表） | 🚧 migration + baseline 07 已写，临时 PostgreSQL 回放通过（3 表/9 索引/2 触发器）；B 机 `svc_auth` 建库/建表待执行 |
 
 ## 4. 基础设施
 
 | 项 | 状态 | 证据 |
 |---|---|---|
 | 库 + 服务角色 | 🚧 | 目标 7 库 7 角色（新增 `svc_auth` 待建）；现有 6 库 6 角色已建并验证跨库连接被拒；口令在 `.local/db-credentials.tsv`（gitignore） |
-| 表结构版本化 | ✅ | [db/baseline/](../db/baseline/) 6 份快照 + 角色创建脚本；v2 重建后 `svc_word` 4 表 / `svc_srs` 4 表 / `svc_user` 加 `current_book_uid` 已同步（PR #31） |
+| 表结构版本化 | ✅ | [db/baseline/](../db/baseline/) 7 份快照 + 角色创建脚本（含 `07-svc_auth.sql`，待 B 机回放/落库）；v2 重建后 `svc_word` 4 表 / `svc_srs` 4 表 / `svc_user` 加 `current_book_uid` 已同步（PR #31） |
 | FSRS 冷参数 | ✅ | `svc_train` 以自己角色执行 [seeds/01](../seeds/01_fsrs_params_universal.sql)，重复执行仍为 1 行 |
 | 词表分档 | ✅ | v2 装载 17,178 词，`freq_band` 按 `freq_rank` 分档（rank≤3000 / ≤5000 / 其余），见 [16](16-数据装载决策.md) §1.5；旧 6000 词重切 SQL（[seeds/02](../seeds/02_word_freq_band.sql)）保留为历史 |
 | 技术栈（**按服务定**） | ✅ | 全部定稿：Python（train / trainer / stats）、Go（auth / user / srs）、TypeScript（word / read）；见 [技术栈选定.md](../技术栈选定.md) 与 §4.1 |

@@ -1,6 +1,6 @@
 # auth-service
 
-独立账号与鉴权服务（A 线）。**状态：设计定稿，DDL / 代码未开始。**
+独立账号与鉴权服务（A 线）。**状态：Go 核心与数据层文件已实现，svc_auth 待上真库；资源服务切换未开始。**
 
 ## 设计文档
 
@@ -8,7 +8,7 @@
 
 ## 技术栈
 
-**Go**（已定，2026-12-15）：chi + pgx/sqlc；数据库迁移 goose。
+**Go**（已定，2026-12-15）：chi + pgx；数据库迁移 goose（当前 migration 先按仓库手写 SQL 落地，goose/sqlc 接入待仓库迁移目录统一）。
 
 - 选型理由：身份与令牌是安全边界，强类型、标准库加密、小依赖面、并发模型适合鉴权、会话与 service client 管理。
 
@@ -26,7 +26,7 @@
 - 不管用户设置（user-service）、学习数据（srs-service）、词条（word-service）、文章（read-service）
 - 不碰其他服务的库；用户设置不迁入本库
 
-## 接口（规划，前缀 `/auth`）
+## 接口（前缀 `/auth`）
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -40,12 +40,47 @@
 | POST | `/auth/service-token` | client 凭证换短时 service token |
 | POST | `/auth/introspect` | service token 查询 token 状态（可选） |
 | GET | `/auth/.well-known/jwks.json` | 验签公钥集 |
+| GET | `/auth/healthz` | 健康检查（db 状态） |
 
 P1 另行补：`/auth/password/forgot`、`/auth/password/reset`、`/auth/email/verify`（依赖邮件通道）。
 
-## 自有库（规划）
+## 自有库
 
 `svc_auth`：`accounts`、`auth_sessions`、`service_clients`；P1 可加 `auth_events`。
+
+迁移/基线：[`db/migrations/202612151400__auth__init_schema.sql`](../../db/migrations/202612151400__auth__init_schema.sql)、[`db/baseline/07-svc_auth.sql`](../../db/baseline/07-svc_auth.sql)。
+
+## 目录索引
+
+| 路径 | 职责 |
+|---|---|
+| `cmd/authd/main.go` | HTTP 服务入口；配置/DB/签名 key 校验、优雅关闭 |
+| `cmd/authctl/main.go` | 运维 CLI：`key generate`、`client create/rotate/disable/enable/list` |
+| `internal/config/config.go` | 环境变量解析与启动校验 |
+| `internal/password/password.go` | scrypt 口令哈希/校验（兼容旧 Python 格式）、口令策略、dummy hash |
+| `internal/token/token.go` | Ed25519 JWT 签发/严格验签、JWKS、密钥解析 |
+| `internal/store/store.go` | `svc_auth` 全部 SQL 与事务边界（账号/会话/refresh 轮换/service client） |
+| `internal/service/service.go` | 注册/登录/刷新/登出/改密/me/service-token/introspect 用例 |
+| `internal/httpapi/httpapi.go` | chi 路由、鉴权中间件、JSON 信封与错误码映射 |
+
+## 本机启动 / 测试
+
+```powershell
+# 1) 生成 Ed25519 签名 key（seed 只放本地/环境变量，不入库）
+$env:AUTH_DATABASE_URL="postgresql://svc_auth:***@127.0.0.1:5432/svc_auth"
+go run ./cmd/authctl key generate --kid k1   # 输出 AUTH_JWT_ACTIVE_KID / AUTH_JWT_PRIVATE_KEY
+
+# 2) 建库后应用 migration/baseline（实际执行方式按 db/README）
+# 3) 启动服务（默认 :8001）
+$env:AUTH_JWT_ACTIVE_KID="k1"; $env:AUTH_JWT_PRIVATE_KEY="<seed>"
+go run ./cmd/authd
+
+# 4) 测试（不配 AUTH_TEST_DATABASE_URL 时跳过真库用例）
+$env:AUTH_TEST_DATABASE_URL="postgresql://svc_auth:***@127.0.0.1:5432/svc_auth"
+go test ./...
+```
+
+实现进度：Go 单测 + HTTP 测试通过；已用临时 PostgreSQL 回放 baseline/migration（3 表/9 索引/2 触发器，列签名一致）并跑过 store 真库用例；**尚未在 B 机实际创建 `svc_auth` 库**。
 
 ## 对现有服务的影响
 
