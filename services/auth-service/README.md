@@ -1,10 +1,11 @@
 # auth-service
 
-独立账号与鉴权服务（A 线）。**状态：Go 核心与数据层已实现并已上 B 机真库；资源服务切换未开始。**
+独立账号与鉴权服务（A 线）。**状态：Go 核心已实现，svc_auth 已上真库，已部署 B 机（systemd, 127.0.0.1:8001）；资源服务切换未开始。**
 
 ## 设计文档
 
 - [独立鉴权服务详细设计](design/独立鉴权服务详细设计.md)（草案，2026-12-15）
+- [API 文档](API.md)（2026-12-15，与实现同步）
 
 ## 技术栈
 
@@ -62,6 +63,9 @@ P1 另行补：`/auth/password/forgot`、`/auth/password/reset`、`/auth/email/v
 | `internal/store/store.go` | `svc_auth` 全部 SQL 与事务边界（账号/会话/refresh 轮换/service client） |
 | `internal/service/service.go` | 注册/登录/刷新/登出/改密/me/service-token/introspect 用例 |
 | `internal/httpapi/httpapi.go` | chi 路由、鉴权中间件、JSON 信封与错误码映射 |
+| `API.md` | 接口/字段/token/错误码/调用示例 |
+| `deploy/auth-service.service` | systemd unit（B 机 `/etc/systemd/system/auth-service.service`） |
+| `deploy/auth-service.env.example` | 环境变量样例（真实值只放 B 机 `/etc/auth-service/auth-service.env`，mode 600） |
 
 ## 本机启动 / 测试
 
@@ -81,6 +85,16 @@ go test ./...
 ```
 
 实现进度：Go 单测 + HTTP 测试通过；2026-12-15 已在 B 机创建 `svc_auth` 库/角色并应用 migration（3 表/9 索引/2 触发器，owner 均为 `svc_auth`，跨库连接被拒），`07-svc_auth.sql` 由 `pg_dump --schema-only` 导出；通过 SSH 隧道对真库跑通 store 真库用例。资源服务切换、`svc_user.users` 迁移、sqlc/goose 接入尚未完成。
+
+## B 机部署（2026-12-15）
+
+- 二进制：`/opt/auth-service/authd`、`/opt/auth-service/authctl`（linux/amd64，`-trimpath` 构建）
+- 系统用户：`auth-service`（nologin）
+- 配置：`/etc/auth-service/auth-service.env`（root:root 600，DSN/Ed25519 seed 不在仓库）
+- systemd：`auth-service.service`（`Restart=on-failure`，`ProtectSystem=strict` 等），随 `multi-user.target` 启动
+- 监听：`127.0.0.1:8001`（只回环；对外由网关/反向代理提供 HTTPS）
+- 已验证：`systemctl is-active auth-service = active`、healthz `db=true`、JWKS 返回 `kid=k1`、注册→登录→me→refresh→旧 refresh 复用 401/20003→错误口令 401/20001；测试账号已清理
+- 部署步骤：`go build`（GOOS=linux GOARCH=amd64 CGO_ENABLED=0）→ 安装二进制/`auth-service.env` → 安装 unit 并 `systemctl enable --now auth-service`；签名 key 可由 `go run ./cmd/authctl key generate --kid <kid>` 生成
 
 ## 对现有服务的影响
 
