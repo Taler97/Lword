@@ -15,7 +15,7 @@
 
 ## 1. 身份域：svc_auth（账号与鉴权库） / svc_user（用户设置库）
 
-> 目标结构（2026-12-15 设计定稿）：账号从 `svc_user.users` 迁入 `svc_auth.accounts`，迁移稳定后删除旧 `users` 表。`svc_auth` 尚未建库/落地 DDL，实现时以 `auth-service` 实现 PR 的 migration 与 `db/baseline/07-svc_auth.sql` 为准。
+> 目标结构（2026-12-15 设计定稿）：账号从 `svc_user.users` 迁入 `svc_auth.accounts`，迁移稳定后删除旧 `users` 表。`svc_auth` 已于 2026-12-15 在 B 机建库/建表，结构以 `db/baseline/07-svc_auth.sql` 与 migration 为准；账号数据迁移另排。
 
 ### 1.1 svc_auth.accounts
 | 列 | 类型 | 说明 |

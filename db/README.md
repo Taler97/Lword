@@ -1,25 +1,25 @@
 # db · 数据库基线
 
-目标 7 个服务 = 7 个独立库，一服务一角色，**无跨库访问**。当前已落地 6 个库；第 7 个 `svc_auth`（账号/会话/service client）由 auth-service 实现 PR 建库并补 `baseline/07-svc_auth.sql`（表设计见 [docs/03-db-schema.md](../docs/03-db-schema.md) §1）。
+7 个服务 = 7 个独立库，一服务一角色，**无跨库访问**。`svc_auth`（账号/会话/service client）已于 2026-12-15 建库/建表并补齐 `baseline/07-svc_auth.sql`（表设计见 [docs/03-db-schema.md](../docs/03-db-schema.md) §1）。
 
 ## 目录
 
 ```
 db/
 ├── baseline/                    # 基线快照 = 当前表结构的权威副本
-│   ├── 00-roles-and-databases.sql   # 当前 6 个角色 + 6 个库 + 连接权限（svc_auth 待补）
+│   ├── 00-roles-and-databases.sql   # 7 个角色 + 7 个库 + 连接权限
 │   ├── 01-svc_user.sql
 │   ├── 02-svc_word.sql
 │   ├── 03-svc_srs.sql
 │   ├── 04-svc_train.sql
 │   ├── 05-svc_read.sql
 │   ├── 06-svc_stats.sql
-│   └── 07-svc_auth.sql          # 待建（auth-service 实现 PR）
+│   └── 07-svc_auth.sql
 └── migrations/                  # 增量 DDL（按需创建）
 ```
 
 `baseline` 是 **当前状态的完整快照**，由 `pg_dump --schema-only` 导出，不是手写的。
-`migrations` 是**基线之后**的增量。新环境重建 = 先跑 `00`，再按编号跑 `01`~`07`（`svc_auth` 基线落地后），最后跑 migrations。
+`migrations` 是**基线之后**的增量。新环境重建 = 先跑 `00`，再按编号跑 `01`~`07`，最后跑 migrations。
 
 ## 种子数据
 
@@ -44,7 +44,7 @@ db/
 - 用对应服务的角色执行（`psql -U svc_train -d svc_train -f ...`），顺便验证权限链路
 - 版本化的配置（如 FSRS 参数）**新增行**而不是覆盖：`version + 1`，靠 `enabled_at` 保留生效历史
 
-## 现状（2026-12-11 在 B 机实施并验证）
+## 现状（2026-12-11 建库；2026-12-15 新增 svc_auth）
 
 | 库 | 表数 | 角色 | 数据 |
 |---|---|---|---|
@@ -54,8 +54,9 @@ db/
 | svc_train | 3 | `svc_train` | 空 |
 | svc_read | 4 | `svc_read` | 空 |
 | svc_stats | 1 | `svc_stats` | 空 |
+| svc_auth | 3 | `svc_auth` | 空（2026-12-15 建库/建表） |
 
-已验证：现有 6 个角色均能登录自己的库并拥有全部 DML 权限；任意角色连别人的库会直接被
+已验证：7 个角色均能登录自己的库并拥有全部 DML 权限；任意角色连别人的库会直接被
 `FATAL: permission denied for database` 拒绝。口令算法 `SCRAM-SHA-256`。
 
 ## 连接
@@ -85,7 +86,7 @@ postgresql://svc_word:<口令>@172.17.0.1:5432/svc_word
 
 ```bash
 # 在 B 机上
-for db in svc_user svc_word svc_srs svc_train svc_read svc_stats; do
+for db in svc_user svc_word svc_srs svc_train svc_read svc_stats svc_auth; do
   sudo -u postgres pg_dump --schema-only --no-comments "$db" > "/tmp/$db.sql"
 done
 ```
