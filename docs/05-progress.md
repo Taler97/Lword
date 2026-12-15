@@ -133,10 +133,11 @@
 | srs-service | Go（chi + pgx/sqlc） | ✅ 已定（现有 Python 实现待重写） |
 | read-service | TypeScript（Node.js + Fastify + zod + Kysely） | ✅ 已定（未开工） |
 | stats-service | Python（FastAPI + asyncpg） | ✅ 已定（未开工） |
+| auth-service | Go（chi + pgx/sqlc） | ✅ 已定（PR #36 设计，未开工） |
 
 **不要求全栈统一**：跨服务只走 HTTP，语言不一致不影响协作，但字段格式必须严格按 [02-api-contract.md](02-api-contract.md)。
 只有模型相关的 `train-service` 与离线 `trainer` 被绑在一起——它们共享同一份 FSRS 公式（[07](07-fsrs-architecture.md) §1），换语言等于公式写两遍；stats-service 用 Python 是数据分析场景的选择。
-PR #36 拟新增的 `auth-service` 若独立落地，定为 Go；该设计稿合并时需同步其技术栈行。
+独立鉴权设计（PR #36）按通过处理：`auth-service` 定为 Go；其设计稿当前写的是 Python，合入时需同步这一行。
 
 ## 5. 更新规则
 
