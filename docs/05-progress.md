@@ -22,7 +22,7 @@
 |---|---|---|---|---|---|---|---|---|
 | auth-service | A | ✅ | ✅ 3 表（`svc_auth` 于 2026-12-15 建库/建表，baseline 07 已导出） | — | 🚧 Go 核心（register/login/refresh/logout/改密/me/service-token/JWKS/authctl）+ 单测/HTTP/真库 store 用例通过；sqlc/goose 待接 | 🚧 核心接口已实现，资源服务未切 | ✅ B 机 systemd（127.0.0.1:8001）+ 开发期网关 `:80` `/auth/*` | A |
 | user-service | A | ✅ | ✅ 2 表（v2 加 `current_book_uid`） | ✅ 本地用户 1（v2 装载） | 🚧 16 单测（Python 过渡实现，含 1 例真库），8 个接口全实现（含待迁往 auth 的账号/登录）；技术栈定为 Go 待重写；设置仍读写 `current_book_id` | 🚧 注册/登录/设置/内部接口可联调（迁移前） | ⬜ | A |
-| word-service | B | ✅ | ✅ 4 表（v2 重建） | ✅ 17,178 词 / 8 词书 / 71,434 例句 / 21,723 关系 / 3,713 词素 | ⬜ | ⬜ | ⬜ | B |
+| word-service | B | ✅ | ✅ 4 表（v2 重建） | ✅ 17,178 词 / 8 词书 / 71,434 例句 / 21,723 关系 / 3,713 词素 | 🚧 TS/Fastify/Kysely 已落地：详情/搜索/4 个内部接口 + 鉴权 + 统一信封，67 用例（含 8 例真库）；未接迁移与部署 | ⬜ | ⬜ | B |
 | srs-service | A | ✅ | ✅ 4 表（v2：books/user_words/review_records/daily_draws） | ✅ 8 本书（v2 装载） | 🚧 187 单测（Python 过渡实现，含 7 例真库）；技术栈定为 Go 待重写；代码仍按 v1 表（user_books/learning_states/sessions 等） | 🚧 P0 已按 v1 实现，需适配 v2 并缺 word 联调 | ⬜ | A |
 | train-service | A | ✅ | ✅ 3 表 | ✅ `fsrs_params_universal` v1（FSRS-6 / 21 权重） | 🚧 FSRS-6 + compute/params、switch/import，45 用例（无库 41 passed / 4 skipped） | 🚧 同上 | ⬜ | A |
 | read-service | B | ✅ | ✅ 4 表（`articles` 加 `author`/`source_url`/`license`） | ✅ 55 篇公版文章（4 级） | ⬜ | ⬜ | ⬜ | B |
@@ -140,7 +140,7 @@
 | train-service（compute） | Python（FastAPI） | ✅ 已定 |
 | trainer（离线，GPU 机） | Python（PyTorch） | ✅ 已定 |
 | user-service | Go（chi + pgx/sqlc） | ✅ 已定（现有 Python 实现待重写） |
-| word-service | TypeScript（Node.js + Fastify + zod + Kysely） | ✅ 已定（未开工） |
+| word-service | TypeScript（Node.js + Fastify + zod + Kysely） | ✅ P0 已落地（未部署） |
 | srs-service | Go（chi + pgx/sqlc） | ✅ 已定（现有 Python 实现待重写） |
 | read-service | TypeScript（Node.js + Fastify + zod + Kysely） | ✅ 已定（未开工） |
 | stats-service | Python（FastAPI + asyncpg） | ✅ 已定（未开工） |

@@ -1,0 +1,137 @@
+import type { FastifyPluginAsync } from 'fastify';
+import { z } from 'zod';
+import { compareCandidates, isAmbiguous, normalizeQuery, type NormalizeCandidate } from '../../domain/forms.js';
+import { parseSenses } from '../../domain/senses.js';
+import { deriveWordRef, type WordRef } from '../../domain/wordref.js';
+import type { WordRepository } from '../../query/repository.js';
+import { groupExamples } from '../../query/examples.js';
+import { groupRelations } from '../../query/relations.js';
+import type { AuthHooks } from '../auth.js';
+import { batchTooLarge, invalidParam, notFound, ok } from '../errors.js';
+
+export type InternalRouteOptions = {
+  repo: WordRepository;
+  auth: AuthHooks;
+};
+
+export const INTERNAL_SCOPE = 'word:internal:read';
+const WORD_ID_PATTERN = /^w_\d{8}$/;
+const MAX_CANDIDATES = 10;
+const CANDIDATE_FETCH_LIMIT = 50;
+const MAX_BATCH = 100;
+
+const BatchBodySchema = z.object({ word_ids: z.array(z.string()) });
+
+const internalRoutes: FastifyPluginAsync<InternalRouteOptions> = async (app, opts) => {
+  const preHandler = opts.auth.service(INTERNAL_SCOPE);
+
+  const requireWordId = (value: string): string => {
+    if (!WORD_ID_PATTERN.test(value)) {
+      throw invalidParam('word_id must look like w_00000042', { field: 'word_id' });
+    }
+    return value;
+  };
+
+  app.get<{ Params: { lemma: string } }>('/by-lemma/:lemma', { preHandler }, async (request) => {
+    const lemma = normalizeQuery(request.params.lemma, 'lemma');
+    const word = await opts.repo.findWordByLemma(lemma);
+    if (!word) {
+      throw notFound('lemma not found');
+    }
+    return ok({ word_id: word.word_uid, lemma: word.lemma, entry_type: word.entry_type });
+  });
+
+  app.get('/normalize', { preHandler }, async (request) => {
+    const raw = (request.query as { form?: unknown }).form;
+    if (typeof raw !== 'string') {
+      throw invalidParam('form is required', { field: 'form' });
+    }
+    const form = normalizeQuery(raw, 'form');
+    const rows = await opts.repo.findCandidates(form, CANDIDATE_FETCH_LIMIT);
+    const candidates: NormalizeCandidate[] = rows.map((row) => ({
+      word_id: row.word_uid,
+      lemma: row.lemma,
+      hit: row.hit === 'lemma' ? 'lemma' : 'form',
+      // 设计稿 §2.5.2：命中词元本身时 form_type 回 'lemma'（库里这行通常没有 type）
+      form_type: row.hit === 'lemma' ? (row.form_type ?? 'lemma') : row.form_type,
+      freq_band: row.freq_band,
+      freq_rank: row.freq_rank,
+    }));
+    candidates.sort(compareCandidates);
+    const truncated = candidates.length > MAX_CANDIDATES;
+    const matched = candidates.slice(0, MAX_CANDIDATES);
+    const best = matched[0];
+    return ok({
+      form,
+      best: best
+        ? { word_id: best.word_id, lemma: best.lemma, hit: best.hit, form_type: best.form_type }
+        : null,
+      ambiguous: isAmbiguous(matched),
+      truncated,
+      matched: matched.map((item) => ({ ...item, is_lemma: item.hit === 'lemma' })),
+    });
+  });
+
+  app.get<{ Params: { word_id: string } }>('/relations/:word_id', { preHandler }, async (request) => {
+    const wordId = requireWordId(request.params.word_id);
+    const word = await opts.repo.findWord(wordId);
+    if (!word) {
+      throw notFound();
+    }
+    return ok(groupRelations(await opts.repo.findRelations(word.id)));
+  });
+
+  app.get<{ Params: { word_id: string } }>('/examples/:word_id', { preHandler }, async (request) => {
+    const wordId = requireWordId(request.params.word_id);
+    const word = await opts.repo.findWord(wordId);
+    if (!word) {
+      throw notFound();
+    }
+    return ok(groupExamples(await opts.repo.findExamples(word.id)));
+  });
+
+  app.post('/batch', { preHandler }, async (request) => {
+    const parsed = BatchBodySchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      throw invalidParam('invalid batch body', parsed.error.issues);
+    }
+    const unique = [...new Set(parsed.data.word_ids)];
+    if (unique.length === 0 || unique.length > MAX_BATCH) {
+      throw batchTooLarge(`word_ids must contain 1..${MAX_BATCH} items`, {
+        field: 'word_ids',
+        count: unique.length,
+      });
+    }
+    const invalid = unique.filter((id) => !WORD_ID_PATTERN.test(id));
+    if (invalid.length > 0) {
+      throw invalidParam('word_id must look like w_00000042', {
+        field: 'word_ids',
+        invalid: invalid.slice(0, 10),
+      });
+    }
+
+    const rows = await opts.repo.findWordsByRefs(unique);
+    const byUid = new Map(rows.map((row) => [row.word_uid, row]));
+    const items: WordRef[] = [];
+    const missing: string[] = [];
+    for (const id of unique) {
+      const row = byUid.get(id);
+      if (!row) {
+        missing.push(id);
+        continue;
+      }
+      items.push(
+        deriveWordRef({
+          word_uid: row.word_uid,
+          lemma: row.lemma,
+          phonetic_uk: row.phonetic_uk,
+          phonetic_us: row.phonetic_us,
+          senses: parseSenses(row.senses),
+        }),
+      );
+    }
+    return ok({ items, missing });
+  });
+};
+
+export default internalRoutes;
