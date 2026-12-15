@@ -31,9 +31,9 @@
 | `src/app.ts` | 装配 Fastify：错误处理器 → 统一信封、`request_id` 日志、鉴权 hook、限流、`/healthz`·`/readyz` |
 | `src/config.ts` | 环境变量 zod 校验（启动即失败，不带着半截配置跑） |
 | `src/cache.ts` | 进程内 TTL + LRU 缓存（详情/搜索/归一结果），无写路径所以不提供失效接口 |
-| `src/http/errors.ts` | `AppError`、信封构造、Fastify 错误 → `20001`/`40401`/`42201`/`50000` 映射 |
+| `src/http/errors.ts` | `AppError`、信封构造、Fastify 错误 → `10001`/`40401`/`90001` 等映射（错误码全表见 [API.md](API.md) §10） |
 | `src/http/auth.ts` | access token 校验：只认 `AUTH_JWKS_URL`（`jose` 的 `createRemoteJWKSet` + `jwtVerify`，校验 iss/aud），没有本地旁路 |
-| `src/http/guards.ts` | 进程内限流（RPS）+ 在途请求上限，超限 `42900` |
+| `src/http/guards.ts` | 进程内限流（RPS）+ 在途请求上限，超限 `429` + `20005` |
 | `src/http/routes/words.ts` | `GET /{id}`、`GET /search`：详情装配、词形回环、`root` 解析、关系分组、缓存 |
 | `src/http/routes/internal.ts` | `internal/by-lemma/{lemma}`、`internal/normalize`、`internal/relations/{word_id}`、`internal/examples/{word_id}`、`internal/batch` |
 | `src/query/repository.ts` | 行类型（`numeric`/`bigint` 在驱动里是 string）+ `WordRepository` 接口（9 个方法），路由只依赖它 |
@@ -100,7 +100,10 @@ PowerShell 下 `npm` 要用 `npm.cmd`（`npm.ps1` 被执行策略拦），且需
 9. **未做**：迁移脚本（沿用 `db/baseline`）、联调与部署、搜索相关度调优与多实例限流（设计稿 §2.6 归 P1/P2）。
 
 ## 接口
-见 [docs/02-api-contract.md](../../docs/02-api-contract.md) 第 3 节。前缀 `/words`。
+
+**调用方从这里开始：[API.md](API.md)** —— 每个接口的路径、鉴权、请求参数、响应示例、错误码、curl 片段，以及「谁该用哪个接口」的速查表。
+
+跨服务字段的权威口径见 [docs/02-api-contract.md](../../docs/02-api-contract.md) 第 3 节（两者冲突时以契约为准）。
 
 ## 自有库
 `svc_word`：`words`、`morphemes`、`word_examples`、`word_relations`。详见 [docs/14-数据库设计v2.md](../../docs/14-数据库设计v2.md)。
