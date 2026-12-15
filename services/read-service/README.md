@@ -94,16 +94,17 @@
 
 ## 验证状态（2026-12-16）
 
-- `npm run typecheck` ✅、`npm run build` ✅、`npm test` ✅ **73 passed**（unit 42 + contract 31）。
+- `npm run typecheck` ✅、`npm run build` ✅、`npm test` ✅ **73 passed | 6 skipped**（unit 42 + contract 31 + 真库用例 6，未设 `READ_TEST_DATABASE_URL` 时跳过）。
 - 契约测试覆盖：401/403、404 信封、`healthz`/`readyz`、列表字段与 `level` 过滤、`has_canvas`、srs 降级、report 两种降级、画布 0→1→2 / 409 / 越界不落库、lookup 三种结果、notebook 部分失败。
-- **真库 smoke 未完成**：本机 `svc_read` 库的属主是 `postgres`，`svc_read` 角色对 `public` schema 没有 CREATE 权限，baseline 回放会报「对模式 public 的权限不足」；本机也没有 postgres 超管口令。待 owner 执行后补做：
-  ```sql
-  ALTER DATABASE svc_read OWNER TO svc_read;   -- 以 postgres 执行
-  ```
-  ```bash
-  psql -U svc_read -h 127.0.0.1 -d svc_read -f db/baseline/05-svc_read.sql
-  ```
-  然后把 `DATABASE_URL` 指过去，跑一次列表 / 详情 / 画布读写的真实 SQL。
+- **真库验证已完成（一次性集群，不碰本机库）**：用 PG19 自带 `initdb` 在 `%TEMP%` 起临时集群，以 `svc_read` 回放 `db/baseline/05-svc_read.sql`（4 表建成），再跑列表 / 详情 / 画布 0→1→2 / 过期 `base_version` / `canvasArticleIds`，结果全部符合预期；集群已停、临时目录已删。
+  - 同一套断言已固化为 `test/integration/repository.test.ts`：设 `READ_TEST_DATABASE_URL` 即跑（建一次性库 `read_it_test`、回放 baseline、跑完 `DROP DATABASE`），默认 `describe.skipIf` 跳过；本次实测 **6 passed**。
+  - 仍需 owner 处理的遗留：本机真实 `svc_read` 库属主是 `postgres`，`svc_read` 角色对 `public` 没有 CREATE 权限（本机也无 postgres 超管口令）。修复后才能把 `DATABASE_URL` 指到真实库：
+    ```sql
+    ALTER DATABASE svc_read OWNER TO svc_read;   -- 以 postgres 执行
+    ```
+    ```bash
+    psql -U svc_read -h 127.0.0.1 -d svc_read -f db/baseline/05-svc_read.sql
+    ```
 - 待下游就绪后的联调：word `internal/normalize`·`internal/batch` 的真实形状、srs `internal/states/batch` 的 `w_%08d` 转换与 60s 缓存窗口（见设计稿 §5 验收清单）。
 
 ## 已知限制
@@ -136,5 +137,5 @@
 - [x] 划词查询
 - [x] 生词本批量加入（部分失败不整体失败）
 - [ ] 小屏浏览器降级为单页阅读 + 侧边批注（前端）
-- [x] 单测 + 契约测试
-- [ ] 真库 smoke + 与 word/srs 联调（等本机库属主修复 / 下游接口就绪）
+- [x] 单测 + 契约测试 + 一次性集群真库用例
+- [ ] 真实库切换（等本机 `svc_read` 库属主修复）+ 与 word/srs 联调（等下游接口就绪）
