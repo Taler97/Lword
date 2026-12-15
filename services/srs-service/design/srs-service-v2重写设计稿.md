@@ -3,6 +3,8 @@
 > 状态：**草案，待评审**。本 PR 只落设计稿，不改代码、DDL、migration、seed 或部署脚本。
 >
 > 依据：[服务重写设计稿模板](../../../docs/_模板-服务重写设计稿.md)、[v2 跨库改造](../../../docs/15-v2-跨库改造.md)、[数据库设计 v2](../../../docs/14-数据库设计v2.md)、[API 契约](../../../docs/02-api-contract.md)、[SRS 决策与接口增补](../../../docs/08-srs-决策与接口增补.md)、[前端接口冻结清单](../../../docs/09-前端接口冻结清单.md)。文中的新表、新路径、新字段都是**评审提案**，不是已生效契约。
+>
+> **本轮实现口径（2026-12-16）**：测试不用 mock，跨服务直接连真实运行的服务；当前没有用户学习数据，先不验证数据迁移和真实学习数据。优先保证各服务间连通、让前端可联调；完整行为与故障矩阵仍按 §6 后续补齐。
 
 ## 0. 元信息
 
@@ -67,7 +69,7 @@
   - 服务 token 同理验签并校验 `token_use=service` 与所需 scope。用户路由收到 service token、内部路由收到 user token、签名/iss/aud/alg/claims 不合法 → 401 `20001`；过期 → 401 `20002`；token_use 或 scope 不符 → 403 `30001`。`healthz/readyz` 不鉴权，但不返回敏感配置。
   - 出站：srs 用 `POST /auth/service-token` 的 client_id/client_secret 换 access token，内存缓存到过期前（留时钟偏移），401 刷新一次；令牌/密钥不落日志。建议给 srs 客户端分配 `users:settings:read`、`word:internal:read`、`train:compute`。它不需要别的服务入站用的 srs scope。
   - 入站 scope：`/srs/internal/states/*` 要 `srs:states:read`；`/srs/internal/reviews/export` 要 `srs:reviews:export`；新增内部生词本写入口要 `srs:notebook:write`。P0 本地验签，不逐请求 introspect；代价是登出/禁用后旧 access token 最长仍可用到 `exp`（现有 access 有效期为分钟级），如安全评审要求立即失效再加 introspection，需另配 `auth:introspect`。
-- 彻底移除 `SRS_JWT_SECRET` 自签、`SRS_INSECURE_DEV_AUTH`/`X-User-Id`、可选 `X-Internal-Token` 和 `SRS_FAKE_COMPUTE`。测试用注入 fake 的接口，不存在运行时后门。
+- 彻底移除 `SRS_JWT_SECRET` 自签、`SRS_INSECURE_DEV_AUTH`/`X-User-Id`、可选 `X-Internal-Token` 和 `SRS_FAKE_COMPUTE`。按最新要求，测试不使用 mock/fake 客户端；跨服务验证连真实运行的服务，运行时后门更不得存在。
 
 ### 3.2 旧 → 新对照表
 
@@ -82,7 +84,7 @@
 | 会话 | 服务端 `sessions` + session_id/expires_at | 无 session 表；新词用持久 cursor；复习每次查询“此刻到期” | 旧接口字段破坏性变化 |
 | 评分 | 调 compute，带 fake/降级分支；旧状态表 | 每次调 train compute；降级不兜底；写 `review_records` 和 `user_words` | 失败仍按既有 D6/D13 语义，不本地算公式 |
 | 认证 | 自签 HS256 + dev 旁路 + 弱内部 token | auth JWKS 本地验签，用户 token / service token 分轨 + scope | 旧头与旧 env 全部删除 |
-| 配置/测试 | Python env、旧表 fixtures、fake-compute 开关 | 新 env、v2 baseline 真库测试、注入式 fake | 测试迁移见 3.7 |
+| 配置/测试 | Python env、旧表 fixtures、fake-compute 开关 | 新 env、真库测试、真实服务联调；不使用 mock/fake | 测试迁移见 3.7 |
 
 ### 3.3 接口兼容矩阵
 
@@ -135,7 +137,7 @@
 | 学习进度 | `learning_states` 计数 | 已学 = `fsrs_state IS NOT NULL AND skipped_at IS NULL`；总数 = `cardinality(book.word_uids)`；达到 98% 显示完成，跳过不算已学 | 口径按 v2 | 进度读时计算，不存冗余完成表 |
 | 连续天数 | review_records + new_word_records 的日期并集 | 只读统一后的 review_records（首评也在内） | 是（必须） | 时区按 `X-User-TZ`，缺省/非法回退见旧 tzctx |
 | 导出 | 旧记录表；首词可能不入导出 | 建议统一从 review_records 导出，`interval_before` 对应 `interval_before`，`interval_after` 对应 `scheduled_days`，`reviewed_at` 对应 `reviewed_at`，附加前后状态、difficulty、elapsed、model_kind、fsrs_version 等纯学习字段；不得带画像 | 数据源变化 | 训练方要能剔除首评/降级；白名单变更需 07/A 线确认 |
-| 正常成功的含义 | fake_compute 可绕开 train | 运行时只允许真实 train；失败按降级；fake 只在测试注入 | 有意去掉后门 | 不再有可配置的假学习结果 |
+| 正常成功的含义 | fake_compute 可绕开 train | 运行时只允许真实 train；失败按降级；测试也连真实服务，不设 fake/mock 分支 | 有意去掉后门 | 不再有可配置的假学习结果 |
 
 **必须保持等价的行为**（验收依据）：
 
@@ -199,7 +201,7 @@
 
 ### 3.7 测试迁移
 
-当前现有测试位于 `services/srs-service/tests`：`test_draw.py`、`test_ordering.py`、`test_mapping.py`、`test_schedule.py`、`test_streak.py`、`test_clients.py`、`test_fake_compute.py`、`test_api.py`、`test_integration_pg.py`（另有 `conftest.py`、`fakes.py` 两个测试基础设施文件）。方案是保留用例语义，不照搬旧表 fixture 或 monkeypatch。
+当前现有测试位于 `services/srs-service/tests`：`test_draw.py`、`test_ordering.py`、`test_mapping.py`、`test_schedule.py`、`test_streak.py`、`test_clients.py`、`test_fake_compute.py`、`test_api.py`、`test_integration_pg.py`（另有 `conftest.py`、`fakes.py` 两个测试基础设施文件）。方案是保留用例语义，不照搬旧表 fixture 或 monkeypatch。按最新实现要求，测试不做 mock/fake 替身：只对无外部依赖的纯函数写单元测试；跨服务/接口验证使用真实运行的服务。
 
 | 旧测试/用例 | 新测试位置（建议） | 覆盖点 | 状态 |
 |---|---|---|---|
@@ -208,8 +210,8 @@
 | `test_mapping.py` | `internal/domain/state_test.go` | self_eval→rating、hint 降档、状态转移、首评/new→learning、mastery 派生 | 待迁移并补上面状态表确认后的用例 |
 | `test_schedule.py` | `internal/domain/schedule_test.go` | 本地日界/DST、次评时刻、间隔<1、降级 next | 待迁移 |
 | `test_streak.py` | `internal/domain/streak_test.go` | 时区跨日、连续/断签、首评计入、今日结算 | 待迁移；改用统一 review_records 输入 |
-| `test_clients.py` | `internal/clients/*_test.go` + fake auth JWKS | Authorization 必带、token_use/scope/过期/换钥、出站 service token 缓存、compute 超时/重试/降级、word 缺频段 | 重写；旧 X-Internal-Token/X-Service 用例删除 |
-| `test_fake_compute.py` | 注入 fake 的 service 单测/集成替代 | 成功/失败/超时/降级路径；运行时 fake 后门必须不存在 | 重写，不保留环境开关 |
+| `test_clients.py` | 真实服务联调 + `internal/clients/*_test.go`（仅纯逻辑） | Authorization 必带、token_use/scope/过期/换钥、出站 service token、compute 成功与降级、word 频段 | 重写；连真实 auth/word/train 服务，不用 fake JWKS/mock；旧 X-Internal-Token/X-Service 用例删除 |
+| `test_fake_compute.py` | 删除 fake 测试，仅保留真实 train/API 联调用例 | 成功/降级响应来自真实 train；运行时 fake 后门不存在 | 不迁移 mock/fake 测试 |
 | `test_api.py` | `internal/httpapi` 路由测试 | 全接口契约（字符串 ID、cursor、409、无 session 字段、用户隔离、错误信封、notebook 软删恢复） | 待迁移，新增负例见下 |
 | `test_integration_pg.py` | `internal/repo` + 集成目录，对临时库回放 baseline | 真实约束、事务原子性、cursor 前移、review 追加、并发 draw/submit、无旧表引用 | 待迁移；每次从 baseline + approved migration 建临时库，跑后核对表数 |
 
@@ -262,8 +264,8 @@ DROP TABLE IF EXISTS notebook_entries;
 | 检查项 | 标准 | 怎么验 |
 |---|---|---|
 | 本设计 PR | 只新增/改文档，无代码、SQL、migration、seed、部署脚本；链接可达；契约冲突以“待确认”列出不私自改 | git diff、相对链接检查、人评审 |
-| 行为等价 | §3.4 的必须保持项逐条通过：5:3:2/余数/限额、确定性与隔离、到期优先、时区/连续天、降级与 cursor 原子性 | Go 单测 + 注入 fake clients 的集成 + 真库测试；黄金表逐项映射 |
-| 认证与权限 | 无旧自签、`X-User-Id`/`X-Internal-Token`、fake-compute 路径；用户/服务 token、scope、过期、换 key 正反例全过；用户只能改自己数据 | 中间件测试 + 实际 JWKS 验签 smoke；全仓 grep 旧 env/头 |
+| 行为等价 | §3.4 的必须保持项逐条通过：5:3:2/余数/限额、确定性与隔离、到期优先、时区/连续天、降级与 cursor 原子性 | 无外部依赖的纯函数单测 + 真实服务集成 + 真库测试；不使用 mock/fake 客户端；黄金表逐项映射 |
+| 认证与权限 | 无旧自签、`X-User-Id`/`X-Internal-Token`、fake-compute 路径；用户/服务 token、scope、过期、换 key 正反例全过；用户只能改自己数据 | 连真实 auth 的 JWKS/签票做验签与权限 smoke；全仓 grep 旧 env/头 |
 | 接口契约 | 与 §3.3、经确认的 docs/02 一致；字符串 ID 无数字外泄；session 旧字段不返回；409 冲突不写半条；export 字段白名单通过 train 审核 | 契约测试；响应 JSON schema/字段核对；兼容性评审 |
 | 数据与迁移 | 建临时空库 → baseline 4 表 → 获批 extension migration（若通过）→ 表数/约束/序列核对；新服务只引用 v2 表，旧表引用为 0；并发下每个评分只有一条 review | SQL 查询 `information_schema`/约束、grep、并发集成测试；执行前四表行数记录 |
 | 性能/超时 | compute 每次总预算≤既有 300ms×允许重试；不把 compute 放 DB 长事务；读接口与抽词有可测 P95 基线（建议读≤300ms、写含上游≤500ms，评审确认后纳入 SLO） | benchmark/负载 smoke；缓存与上游超时统计；不达标记录成阻塞而非虚报 |
