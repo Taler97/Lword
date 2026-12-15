@@ -15,9 +15,10 @@
 | 枚举值 | 固定字符串，大小写敏感 |
 
 ### 0.1 鉴权
-- 用户接口：请求头 `Authorization: Bearer <token>`
-- 服务间内部接口：请求头 `X-Service: <caller-service-name>`，网关按白名单校验
-- `user-service` 是唯一颁发 token 的地方；其他服务验签或调 `user-service` 公开接口校验
+- 用户接口：请求头 `Authorization: Bearer <access token>`；token 由 `auth-service` 唯一签发，资源服务用 JWKS 公钥本地验签（敏感操作可选 `/auth/introspect`）
+- 服务间内部接口：请求头 `Authorization: Bearer <service token>`；service token 由 `auth-service` 用 client 凭证换取，必须带 `token_use=service` 和接口所需 scope
+- 用户 token 不能访问内部接口；`X-User-Id`、`X-Service`、`X-Internal-Token` 不再作为凭证（开发态同样不接受）
+- `auth-service` 是账号与 token 的唯一权威；`user-service` 不再负责注册登录、口令与 token 签发
 
 ### 0.2 统一响应
 ```json
@@ -31,6 +32,7 @@
 | 403 | 3xxxx | 无权限 |
 | 404 | 4xxxx | 资源不存在 |
 | 409 | 5xxxx | 冲突（乐观锁失败 / 重复提交） |
+| 429 | 20005 | 限流 / 登录暂时锁定 |
 | 500 | 9xxxx | 服务内部错误 |
 
 ### 0.3 分页与幂等
@@ -62,18 +64,66 @@
 { "next_interval_days": 3, "new_stability": 12.5, "retrievability": 0.86 }
 ```
 
-## 2. user-service（前缀 `/users`）
+## 2. 身份域：auth-service（前缀 `/auth`）与 user-service（前缀 `/users`）
+
+### 2.1 auth-service
 
 | 方法 | 路径 | 说明 | 鉴权 |
 |---|---|---|---|
-| POST | `/auth/register` | 注册 | 无 |
-| POST | `/auth/login` | 登录，返回 token | 无 |
-| GET | `/me` | 当前用户信息 | 用户 |
+| POST | `/auth/register` | 注册，返回 token 对 + 公开用户信息 | 无 |
+| POST | `/auth/login` | 登录，返回 token 对 + 公开用户信息 | 无 |
+| POST | `/auth/refresh` | 轮换 refresh token，签发新 access token | refresh token |
+| POST | `/auth/logout` | 吊销当前会话链 | refresh token |
+| POST | `/auth/logout-all` | 吊销该用户全部会话 | 用户 |
+| POST | `/auth/change-password` | 校验旧口令、修改口令、吊销全部会话 | 用户 |
+| GET | `/auth/me` | 当前账号公开信息 | 用户 |
+| POST | `/auth/service-token` | client 凭证换短时 service token | client 凭证 |
+| POST | `/auth/introspect` | 查询 token 状态（P1 可选） | service（`auth:introspect`） |
+| GET | `/auth/.well-known/jwks.json` | 验签公钥集 | 无 |
+| GET | `/auth/healthz` | 健康检查 | 无 |
+
+**请求字段**
+
+| 接口 | 字段 |
+|---|---|
+| register | `email`（3–128，trim+lower）、`password`（8–128 字符）、`nickname`（可空，≤64） |
+| login | `email`、`password` |
+| refresh / logout | `refresh_token` |
+| change-password | `old_password`、`new_password` |
+| service-token | `client_id`、`client_secret` |
+| introspect | `token` |
+
+**Token 响应字段**（register/login 返回 `user`；refresh 只返回 token 对）
+
+```json
+{
+  "access_token": "...",
+  "refresh_token": "...",
+  "token_type": "Bearer",
+  "expires_in": 900,
+  "refresh_expires_in": 2592000,
+  "user": { "user_id": "u_000001", "email": "a@example.com", "nickname": "learner", "created_at": "2026-12-15T02:00:00.000Z" }
+}
+```
+
+- **access token**：EdDSA（Ed25519）JWT，header 带 `kid`；默认 15 分钟。claims：`iss="auth-service"`、`aud="retain-the-word"`、`sub=<数字 user_id 字符串>`、`uid="u_000001"`、`sid=<family_id>`、`token_use="user"`、`iat`、`exp`、`jti`。验签必须校验 `alg/kid/iss/aud/exp/token_use`，缺 `exp` 一律拒绝。
+- **refresh token**：opaque 随机串（≥256 bit），服务端只存 SHA-256 哈希；默认 30 天；每次 `/auth/refresh` 轮换，旧 token 复用会吊销整个会话链（family）。
+- **service token**：EdDSA JWT，默认 15 分钟；`sub="svc:<client_id>"`、`cid=<client_id>`、`token_use="service"`、`scope` 以空格分隔（如 `users:settings:read word:internal:read`）；响应 `access_token / token_type / expires_in / scope`。
+- **logout/change-password 响应**：`data:null`；改密/全量登出后旧 refresh token 全部失效。
+- `GET /auth/me` 返回 `user_id`（`u_...`）、`email`、`nickname`、`created_at`。
+- token 相关响应加 `Cache-Control: no-store`；错误码：`10001` 参数、`20001` 未认证、`20002` access 过期、`20003` refresh 无效/过期/已吊销/复用、`20004` 账号禁用（403）、`20005` 限流/锁定（429）、`30001` 无权限（scope/token_use 不符）、`50001` 邮箱冲突。
+- 初始 scope：`users:settings:read`、`word:internal:read`、`srs:states:read`、`srs:notebook:write`、`srs:reviews:export`、`train:compute`、`train:model:import`、`auth:introspect`。
+
+### 2.2 user-service
+
+| 方法 | 路径 | 说明 | 鉴权 |
+|---|---|---|---|
 | GET | `/me/settings` | 获取设置 | 用户 |
-| PUT | `/me/settings` | 更新设置（每日新词量、辨析自动弹出、提示开关） | 用户 |
+| PUT | `/me/settings` | 更新设置（每日新词量、辨析自动弹出、提示开关、当前词书、模型档位） | 用户 |
 | GET | `/me/fsrs-model-status` | FSRS 模型状态 + 训练进度 | 用户 |
-| POST | `/internal/auth/verify` | 内部：验 token 返 user_id | 服务间 |
-| GET | `/internal/settings/{user_id}` | 内部：取用户设置 | 服务间 |
+| GET | `/internal/settings/{user_id}` | 内部：取用户设置 | service（`users:settings:read`） |
+
+> 原 `/users/auth/register|login`、`/users/me`、`/users/internal/auth/verify` 退役：账号与登录归 auth-service。user-service 只保留设置/模型状态，按 access token 的 `sub` 定位用户；设置行首次读写时按 `user_id` 懒建默认行。
 
 ## 3. word-service（前缀 `/words`）
 
@@ -315,7 +365,8 @@
 
 ## 9. P0 最低落地接口清单（开工前必须跑通）
 
-- user: register, login, `/me`, settings 读写, internal verify
+- auth: register, login, refresh, logout, logout-all, change-password, `/auth/me`, service-token, JWKS（introspect 可选）
+- user: settings 读写、fsrs-model-status、internal settings
 - word: `/{id}`, internal by-lemma, internal normalize, internal relations, internal batch
 - srs: today, draw, session new/review + submit, state, notebook add/list, internal states, internal reviews export（导出可先空实现）
 - train: fsrs params（从 `fsrs_params_universal` 读，已由 seeds 灌入）, fsrs compute（按 [06](06-fsrs.md) 实现真实公式）

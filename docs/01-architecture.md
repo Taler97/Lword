@@ -4,7 +4,7 @@
 
 1. **单一数据归属**：每个业务概念只属于一个服务，其他服务只能通过接口读，不能直接读写其库。
 2. **调度权威唯一**：FSRS 的参数与算法只有一份，间隔计算只在 `train-service`（`srs-service` **不实现任何公式**）；`srs-service` 是学习/复习记录的唯一写入者，`train-service` 只读不写。训练本身是**离线批处理**，跑在 GPU 机，不在服务拓扑里——见 [07-fsrs-architecture.md](07-fsrs-architecture.md)。
-3. **不跨库、不共享 DB**：6 个服务 6 个库，没有跨库外键，没有跨库 JOIN。
+3. **不跨库、不共享 DB**：7 个服务 7 个库，没有跨库外键，没有跨库 JOIN。
 4. **内容与状态分离**：`word-service` 只管词条内容，不管任何用户级学习数据；`srs-service` 只管学习状态，不存词条正文。
 
 ## 2. 三个内容域与服务映射
@@ -15,15 +15,26 @@
 | 学习 / 复习（调度） | srs-service + train-service | 抽词、会话、FSRS 调度；参数管理与模型启用（训练在离线 trainer） | 词条内容、文章 |
 | 阅读（输入） | read-service | 文章、标注、生词率 | 词条生产、复习调度 |
 
-支撑服务：`user-service`（账号/设置）、`stats-service`（聚合报表）。
+支撑服务：`auth-service`（账号/鉴权）、`user-service`（设置）、`stats-service`（聚合报表）。
 
 ## 3. 依赖拓扑
 
 ```
-                    ┌─────────────┐
-                    │ user-service│ ◄── 所有服务鉴权
-                    └──────┬──────┘
-                           │
+   ┌──────────────────────────────┐
+   │ srs / word / read / train /  │
+   │ stats / 离线 trainer          │
+   └──────────────┬───────────────┘
+                  │ JWKS 验签 / 取 service token
+                  ▼
+        ┌──────────────┐
+        │ auth-service │
+        └──────────────┘
+
+   ┌──────────────┐  读用户设置   ┌─────────────┐
+   │ user-service │◄─────────────│ srs-service │
+   └──────────────┘               └─────────────┘
+
+   （学习/内容域调用关系）
    ┌───────────┐     ┌─────▼──────┐     ┌──────────────┐
    │word-service│◄────│ srs-service│────►│train-service │
    └─────┬─────┘     └─────┬──────┘     └──────┬───────┘
@@ -45,7 +56,8 @@
 - `read-service` → `word-service`（词元归一、取词义）、`srs-service`（查学习状态判定生词）
 - `trainer`（离线，GPU 机）→ `srs-service`（只读导出复习记录）、`train-service`（回传 `model.json`）
 - `stats-service` → `srs-service` / `read-service` / `train-service`（聚合）
-- 所有服务 → `user-service`（鉴权、取设置）
+- 所有资源服务 → `auth-service`（JWKS 验签公钥 / 用 service client 凭证换 service token）
+- `srs-service` → `user-service`（读用户设置）
 
 **反向依赖一律禁止**：`word-service` 不调 `srs-service`；`train-service` 不写 `srs-service`；`read-service` 不写 `srs-service` 的表（生词本写入走 `srs-service` 公开接口）。
 
@@ -53,7 +65,8 @@
 
 | 服务 | 库 | 自有数据 | 对外接口数（P0） |
 |---|---|---|---|
-| user-service | svc_user | 用户、设置、模型状态 | 8 |
+| auth-service | svc_auth | 账号、会话、service client、token 签发/JWKS | 10（含可选 introspect） |
+| user-service | svc_user | 用户设置、模型状态 | 4 |
 | word-service | svc_word | 词条、词形变化、词关系、例句 | 7 |
 | srs-service | svc_srs | 词书绑定、学习状态、复习记录、会话、生词本 | 16 |
 | train-service | svc_train | 参数、compute、模型启用 | 7 |
@@ -62,6 +75,7 @@
 
 ## 5. 边界红线（死规定）
 
+- `auth-service`：**账号与 token 的唯一权威**；其他服务不自行签发 token、不复制另一份解码实现；`X-User-Id`、`X-Service`、`X-Internal-Token` 不再作为凭证。
 - `srs-service`：**绝对不能**实现 FSRS 公式；必须调 `train-service.compute`，不可用时**降级**（不推进间隔），见 [07](07-fsrs-architecture.md) §7。
 - `word-service`：**绝对不能**存任何用户级数据（学习状态、生词本、复习记录）。
 - `read-service`：**绝对不能**直接写 `srs-service` 的表；加生词本走 `srs-service` 公开接口。

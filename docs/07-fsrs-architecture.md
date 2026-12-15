@@ -58,7 +58,7 @@
 ```
 
 - **通道**：P2 初期用 scp / oss-relay 手工传 `model.json`，跑顺了再上反向隧道。不要一上来就设计自动编排。
-- **鉴权**：trainer 是外部机器，用 **service token**，请求头 `X-Service: trainer`，不走用户 token。网关白名单需加 `trainer`。
+- **鉴权**：trainer 是外部机器，使用独立的 service client 凭证向 `auth-service` 换短时 **service token**（`token_use=service`，需要 scope `srs:reviews:export` / `train:model:import`），请求头 `Authorization: Bearer <service token>`；不走用户 token，也不使用 `X-Service` 头。
 - **导出字段白名单**：`user_id / word_id / rating / hint_level / reviewed_at / interval_before / interval_after / stability_before / stability_after`。**不含 email、nickname 等用户画像字段**——训练不需要，就不让它出机器。
 
 ## 6. 契约增量

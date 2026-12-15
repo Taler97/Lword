@@ -1,24 +1,25 @@
 # db · 数据库基线
 
-6 个服务 = 6 个独立库，一服务一角色，**无跨库访问**。这里是它们的版本化基线。
+目标 7 个服务 = 7 个独立库，一服务一角色，**无跨库访问**。当前已落地 6 个库；第 7 个 `svc_auth`（账号/会话/service client）由 auth-service 实现 PR 建库并补 `baseline/07-svc_auth.sql`（表设计见 [docs/03-db-schema.md](../docs/03-db-schema.md) §1）。
 
 ## 目录
 
 ```
 db/
 ├── baseline/                    # 基线快照 = 当前表结构的权威副本
-│   ├── 00-roles-and-databases.sql   # 6 个角色 + 6 个库 + 连接权限
+│   ├── 00-roles-and-databases.sql   # 当前 6 个角色 + 6 个库 + 连接权限（svc_auth 待补）
 │   ├── 01-svc_user.sql
 │   ├── 02-svc_word.sql
 │   ├── 03-svc_srs.sql
 │   ├── 04-svc_train.sql
 │   ├── 05-svc_read.sql
-│   └── 06-svc_stats.sql
+│   ├── 06-svc_stats.sql
+│   └── 07-svc_auth.sql          # 待建（auth-service 实现 PR）
 └── migrations/                  # 增量 DDL（按需创建）
 ```
 
 `baseline` 是 **当前状态的完整快照**，由 `pg_dump --schema-only` 导出，不是手写的。
-`migrations` 是**基线之后**的增量。新环境重建 = 先跑 `00`，再按编号跑 `01`~`06`，最后跑 migrations。
+`migrations` 是**基线之后**的增量。新环境重建 = 先跑 `00`，再按编号跑 `01`~`07`（`svc_auth` 基线落地后），最后跑 migrations。
 
 ## 种子数据
 
@@ -54,7 +55,7 @@ db/
 | svc_read | 4 | `svc_read` | 空 |
 | svc_stats | 1 | `svc_stats` | 空 |
 
-已验证：6 个角色均能登录自己的库并拥有全部 DML 权限；任意角色连别人的库会直接被
+已验证：现有 6 个角色均能登录自己的库并拥有全部 DML 权限；任意角色连别人的库会直接被
 `FATAL: permission denied for database` 拒绝。口令算法 `SCRAM-SHA-256`。
 
 ## 连接
