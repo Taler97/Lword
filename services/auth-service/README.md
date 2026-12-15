@@ -93,6 +93,7 @@ go test ./...
 - 配置：`/etc/auth-service/auth-service.env`（root:root 600，DSN/Ed25519 seed 不在仓库）
 - systemd：`auth-service.service`（`Restart=on-failure`，`ProtectSystem=strict` 等），随 `multi-user.target` 启动
 - 监听：`127.0.0.1:8001`（只回环；对外由网关/反向代理提供 HTTPS）
+- 开发期对外网关：B 机 Nginx 监听公网 `:80`，`/auth/*` 反代到 `127.0.0.1:8001`，`/` 反代到 gift-web（`127.0.0.1:8090`，不再直接对外）；内部 `service-token`/`introspect`/`healthz` 由网关 403 屏蔽；详见 [deploy/gateway/README.md](../../deploy/gateway/README.md)
 - 已验证：`systemctl is-active auth-service = active`、healthz `db=true`、JWKS 返回 `kid=k1`、注册→登录→me→refresh→旧 refresh 复用 401/20003→错误口令 401/20001；测试账号已清理
 - 部署步骤：`go build`（GOOS=linux GOARCH=amd64 CGO_ENABLED=0）→ 安装二进制/`auth-service.env` → 安装 unit 并 `systemctl enable --now auth-service`；签名 key 可由 `go run ./cmd/authctl key generate --kid <kid>` 生成
 
