@@ -1,0 +1,224 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+import { buildApp } from '../../src/app.js';
+import { NARROW_SERVICE_TOKEN, SERVICE_TOKEN, USER_TOKEN, bearer, fakeVerifier } from '../helpers/auth.js';
+import { testConfig } from '../helpers/config.js';
+import { FakeWordRepository } from '../helpers/fake-repo.js';
+
+let app: FastifyInstance;
+
+beforeAll(async () => {
+  const built = await buildApp({
+    config: testConfig(),
+    repo: new FakeWordRepository(),
+    verifier: fakeVerifier(),
+  });
+  app = built.app;
+});
+
+afterAll(async () => {
+  await app.close();
+});
+
+const normalizeUrl = (form: string) => `/words/internal/normalize?form=${encodeURIComponent(form)}`;
+
+describe('鉴权边界', () => {
+  it('user token 打内部接口 → 403', async () => {
+    const response = await app.inject({
+      method: 'GET',
+      url: '/words/internal/by-lemma/record',
+      headers: bearer(USER_TOKEN),
+    });
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toMatchObject({ code: 30001, message: 'service token required' });
+  });
+
+  it('scope 不足的 service token → 403', async () => {
+    const response = await app.inject({
+      method: 'GET',
+      url: normalizeUrl('saw'),
+      headers: bearer(NARROW_SERVICE_TOKEN),
+    });
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toMatchObject({ code: 30001, message: 'missing scope word:internal:read' });
+  });
+
+  it('无 token → 401', async () => {
+    const response = await app.inject({ method: 'GET', url: '/words/internal/by-lemma/record' });
+    expect(response.statusCode).toBe(401);
+    expect(response.json().code).toBe(20001);
+  });
+});
+
+describe('GET /words/internal/by-lemma/:lemma', () => {
+  it('命中词元，大小写与标点归一化', async () => {
+    const response = await app.inject({
+      method: 'GET',
+      url: '/words/internal/by-lemma/%E2%80%9CRecord.%E2%80%9D',
+      headers: bearer(SERVICE_TOKEN),
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().data).toEqual({
+      word_id: 'w_00000042',
+      lemma: 'record',
+      entry_type: 'word',
+    });
+  });
+
+  it('未知词元 → 404 / 40401', async () => {
+    const response = await app.inject({
+      method: 'GET',
+      url: '/words/internal/by-lemma/zzzz',
+      headers: bearer(SERVICE_TOKEN),
+    });
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toMatchObject({ code: 40401, message: 'lemma not found' });
+  });
+});
+
+describe('GET /words/internal/normalize', () => {
+  it('见 vs 锯：词频高的变形胜出，不报歧义', async () => {
+    const response = await app.inject({ method: 'GET', url: normalizeUrl('saw'), headers: bearer(SERVICE_TOKEN) });
+    expect(response.statusCode).toBe(200);
+    const data = response.json().data;
+    expect(data.best).toEqual({
+      word_id: 'w_00001234',
+      lemma: 'see',
+      hit: 'form',
+      form_type: 'past',
+    });
+    // 设计稿 §2.6：前两条 freq_band 相同（1 vs 2）才 ambiguous
+    expect(data.ambiguous).toBe(false);
+    expect(data.truncated).toBe(false);
+    expect(data.matched).toEqual([
+      {
+        word_id: 'w_00001234',
+        lemma: 'see',
+        hit: 'form',
+        form_type: 'past',
+        freq_band: 1,
+        freq_rank: 120,
+        is_lemma: false,
+      },
+      {
+        word_id: 'w_00005678',
+        lemma: 'saw',
+        hit: 'lemma',
+        form_type: 'lemma',
+        freq_band: 2,
+        freq_rank: 4100,
+        is_lemma: true,
+      },
+    ]);
+  });
+
+  it('left：leave 的过去式与其自身同频段 → ambiguous=true，best 取词频更高的 leave', async () => {
+    const response = await app.inject({ method: 'GET', url: normalizeUrl('left'), headers: bearer(SERVICE_TOKEN) });
+    const data = response.json().data;
+    expect(data.ambiguous).toBe(true);
+    expect(data.best.word_id).toBe('w_00000777');
+    expect(data.best.lemma).toBe('leave');
+    expect(data.best.hit).toBe('form');
+    expect(data.matched.map((item: { lemma: string }) => item.lemma)).toEqual(['leave', 'left']);
+  });
+
+  it('未命中返回 200 + 空结果（不报错，便于调用方降级）', async () => {
+    const response = await app.inject({ method: 'GET', url: normalizeUrl('zzzz'), headers: bearer(SERVICE_TOKEN) });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().data).toEqual({ form: 'zzzz', best: null, ambiguous: false, truncated: false, matched: [] });
+  });
+});
+
+describe('GET /words/internal/relations/:word_id', () => {
+  it('按契约分组返回，含反方向 lookalike', async () => {
+    const response = await app.inject({
+      method: 'GET',
+      url: '/words/internal/relations/w_00000401',
+      headers: bearer(SERVICE_TOKEN),
+    });
+    expect(response.statusCode).toBe(200);
+    const data = response.json().data;
+    expect(data.synonyms).toEqual([]);
+    expect(data.lookalikes.map((item: { lemma: string }) => item.lemma)).toEqual(['record']);
+  });
+
+  it('未知词条 → 404', async () => {
+    const response = await app.inject({
+      method: 'GET',
+      url: '/words/internal/relations/w_99999999',
+      headers: bearer(SERVICE_TOKEN),
+    });
+    expect(response.statusCode).toBe(404);
+  });
+});
+
+describe('GET /words/internal/examples/:word_id', () => {
+  it('与详情接口同构的分组', async () => {
+    const response = await app.inject({
+      method: 'GET',
+      url: '/words/internal/examples/w_00000042',
+      headers: bearer(SERVICE_TOKEN),
+    });
+    const data = response.json().data;
+    // 设计稿 §2.5.3：与详情接口 examples 字段同构，不裹 word_id
+    expect(Object.keys(data.by_sense)).toEqual(['1']);
+    expect(data.word_level).toHaveLength(1);
+  });
+});
+
+describe('POST /words/internal/batch', () => {
+  it('按请求顺序返回，去重，missing 列出未命中的 id', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/words/internal/batch',
+      headers: bearer(SERVICE_TOKEN),
+      payload: { word_ids: ['w_00001234', 'w_00000042', 'w_00001234', 'w_99999999'] },
+    });
+    expect(response.statusCode).toBe(200);
+    const data = response.json().data;
+    expect(data.items.map((item: { word_id: string }) => item.word_id)).toEqual(['w_00001234', 'w_00000042']);
+    expect(data.items[0]).toMatchObject({ lemma: 'see', pos: 'v.', gloss_zh: '看见' });
+    expect(data.missing).toEqual(['w_99999999']);
+  });
+
+  it('空数组与超过 100 条 → 400 / 10002', async () => {
+    const empty = await app.inject({
+      method: 'POST',
+      url: '/words/internal/batch',
+      headers: bearer(SERVICE_TOKEN),
+      payload: { word_ids: [] },
+    });
+    expect(empty.statusCode).toBe(400);
+    expect(empty.json()).toMatchObject({ code: 10002, data: null });
+
+    const tooMany = await app.inject({
+      method: 'POST',
+      url: '/words/internal/batch',
+      headers: bearer(SERVICE_TOKEN),
+      payload: { word_ids: Array.from({ length: 101 }, (_, index) => `w_${String(index).padStart(8, '0')}`) },
+    });
+    expect(tooMany.statusCode).toBe(400);
+    expect(tooMany.json().code).toBe(10002);
+  });
+
+  it('word_ids 元素格式非法 → 400 / 10001', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/words/internal/batch',
+      headers: bearer(SERVICE_TOKEN),
+      payload: { word_ids: ['w_00000042', 'not-a-word-id'] },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().code).toBe(10001);
+  });
+
+  it('缺少 body → 400 / 10001', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/words/internal/batch',
+      headers: bearer(SERVICE_TOKEN),
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().code).toBe(10001);
+  });
+});
