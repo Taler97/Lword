@@ -1,7 +1,7 @@
 # 05 · 进度看板
 
 > **唯一事实来源。** 每次 PR 顺手改自己那一行，review 时进度自动同步，不用开会问"你做到哪了"。
-> 最后更新：2026-12-15 06:45 CST（同步 v2 数据库/词库装载，PR #29–#35；train 本机实测 41 passed / 4 skipped）｜维护：两人共同
+> 最后更新：2026-12-15 09:10 CST（新增 [技术栈选定.md](../技术栈选定.md)；纳入 auth-service；技术栈定稿：Python / Go / TypeScript）｜维护：两人共同
 
 ## 0. 图例与"完成"的判定标准
 
@@ -20,9 +20,10 @@
 
 | 服务 | 线 | 设计 | 库/DDL | 种子数据 | 代码 | P0 接口 | 部署 | 负责人 |
 |---|---|---|---|---|---|---|---|---|
-| user-service | A | ✅ | ✅ 2 表（v2 加 `current_book_uid`） | ✅ 本地用户 1（v2 装载） | 🚧 16 单测（含 1 例真库），8 个接口全实现；设置仍读写 `current_book_id` | 🚧 注册/登录/设置/内部接口可联调 | ⬜ | A |
+| auth-service | A | 🚧 设计已定 | ⬜ `svc_auth` 待建 | — | ⬜ | ⬜ | ⬜ | A |
+| user-service | A | ✅ | ✅ 2 表（v2 加 `current_book_uid`） | ✅ 本地用户 1（v2 装载） | 🚧 16 单测（Python 过渡实现，含 1 例真库），8 个接口全实现（含待迁往 auth 的账号/登录）；技术栈定为 Go 待重写；设置仍读写 `current_book_id` | 🚧 注册/登录/设置/内部接口可联调（迁移前） | ⬜ | A |
 | word-service | B | ✅ | ✅ 4 表（v2 重建） | ✅ 17,178 词 / 8 词书 / 71,434 例句 / 21,723 关系 / 3,713 词素 | ⬜ | ⬜ | ⬜ | B |
-| srs-service | A | ✅ | ✅ 4 表（v2：books/user_words/review_records/daily_draws） | ✅ 8 本书（v2 装载） | 🚧 187 单测（含 7 例真库）；代码仍按 v1 表（user_books/learning_states/sessions 等） | 🚧 P0 已按 v1 实现，需适配 v2 并缺 word 联调 | ⬜ | A |
+| srs-service | A | ✅ | ✅ 4 表（v2：books/user_words/review_records/daily_draws） | ✅ 8 本书（v2 装载） | 🚧 187 单测（Python 过渡实现，含 7 例真库）；技术栈定为 Go 待重写；代码仍按 v1 表（user_books/learning_states/sessions 等） | 🚧 P0 已按 v1 实现，需适配 v2 并缺 word 联调 | ⬜ | A |
 | train-service | A | ✅ | ✅ 3 表 | ✅ `fsrs_params_universal` v1（FSRS-6 / 21 权重） | 🚧 FSRS-6 + compute/params、switch/import，45 用例（无库 41 passed / 4 skipped） | 🚧 同上 | ⬜ | A |
 | read-service | B | ✅ | ✅ 4 表 | ⛔ `articles` 0 条 | ⬜ | ⬜ | ⬜ | B |
 | stats-service | A | ✅ | ✅ 1 表 | — | ⬜ | ⬜ | ⬜ | A |
@@ -78,7 +79,7 @@
 
 ### 1.5 进行中
 
-- PR #36（独立鉴权服务设计稿）：审核中，未合并；落地后将调整 user-service / srs-service 及 train-service 内部接口鉴权。
+- 独立鉴权设计已定：新增 `auth-service`（Go、独立库 `svc_auth`）；`user-service` 只保留设置/模型状态，各资源服务统一验签，内部接口改用 service token；实现待排期（见 [services/auth-service/README.md](../services/auth-service/README.md)）。
 
 ## 2. 交汇接口（改动必须双方确认）
 
@@ -103,37 +104,41 @@
 | B-9 | `user_fsrs_models` 缺 `training_task_id` / `algorithm_version`，模型与训练任务只能靠时间猜 | P2 模型追溯 | A 线 | ⛔ 需一次 migration |
 | B-10 | `srs-service` 代码仍按 v1 表（`user_books`/`learning_states`/`sessions`/`daily_draw_words`/`notebook_entries` 等）查询，v2 库已重建为 4 张表（books/user_words/review_records/daily_draws） | srs 联调/运行 | A 线 | ⛔ 需按 [14](14-数据库设计v2.md) 改造 |
 | B-11 | `user-service` 设置接口仍读写 `current_book_id`；v2 已加 `current_book_uid`，[15](15-v2-跨库改造.md) 要求双读并优先新列 | user 设置 / srs 选书 | A 线 | ⛔ 待改代码 |
+| B-12 | `user-service` / `srs-service` 技术栈定稿为 Go，现有 Python 实现（16 / 187 单测）需按 Go 重写；srs 重写时一并适配 v2 的 4 张表（B-10） | 两个服务的交付 | A 线 | ⛔ 待排期 |
 
 ## 4. 基础设施
 
 | 项 | 状态 | 证据 |
 |---|---|---|
-| 6 个库 + 6 个服务角色 | ✅ | 一服务一角色一库；跨库连接被 `permission denied for database` 拒绝；口令在 `.local/db-credentials.tsv`（gitignore） |
+| 库 + 服务角色 | 🚧 | 目标 7 库 7 角色（新增 `svc_auth` 待建）；现有 6 库 6 角色已建并验证跨库连接被拒；口令在 `.local/db-credentials.tsv`（gitignore） |
 | 表结构版本化 | ✅ | [db/baseline/](../db/baseline/) 6 份快照 + 角色创建脚本；v2 重建后 `svc_word` 4 表 / `svc_srs` 4 表 / `svc_user` 加 `current_book_uid` 已同步（PR #31） |
 | FSRS 冷参数 | ✅ | `svc_train` 以自己角色执行 [seeds/01](../seeds/01_fsrs_params_universal.sql)，重复执行仍为 1 行 |
 | 词表分档 | ✅ | v2 装载 17,178 词，`freq_band` 按 `freq_rank` 分档（rank≤3000 / ≤5000 / 其余），见 [16](16-数据装载决策.md) §1.5；旧 6000 词重切 SQL（[seeds/02](../seeds/02_word_freq_band.sql)）保留为历史 |
-| 技术栈（**按服务定**） | 🟡 | 7 个里已定 2 个，见 §4.1 |
+| 技术栈（**按服务定**） | ✅ | 全部定稿：Python（train / trainer / stats）、Go（auth / user / srs）、TypeScript（word / read）；见 [技术栈选定.md](../技术栈选定.md) 与 §4.1 |
 | 训练部署形态 | ⬜ | 计划：离线 trainer 跑 GPU 机，P2 落地；B 机不跑训练（内存不够） |
 | B 机容器 | ⬜ | `docker ps` 为空 |
 | 代码部署 | ⬜ | 服务器上无仓库、无构建产物、无 SQL 文件 |
-| 迁移工具 | ⬜ | 当前手写 SQL + 定期 squash；随各服务技术栈选（Python→Alembic / Java→Flyway），未定 |
+| 迁移工具 | 🟡 | 已随技术栈定：Python→Alembic、Go→goose、TypeScript→node-pg-migrate；当前仍手写 SQL + 定期 squash，流程见 [db/README.md](../db/README.md) |
 
 ### 4.1 各服务技术栈
 
-看板只记**状态**；选型理由与实现细节在各服务 README（分层规则见 [AGENTS.md](../AGENTS.md) §3.1 的例外条）。
+看板只记**状态**；选型理由与实现细节见 [技术栈选定.md](../技术栈选定.md) 与各服务 README（分层规则见 [AGENTS.md](../AGENTS.md) §3.1 的例外条）。
+2026-12-15 定稿，按职责分三栈：**Python**（模型/统计）、**Go**（核心业务/身份）、**TypeScript**（内容/阅读）。
 
 | 服务 | 技术栈 | 状态 |
 |---|---|---|
-| train-service（compute） | Python | ✅ |
-| trainer（离线，GPU 机） | Python | ✅ |
-| user-service | Python（FastAPI + asyncpg，stdlib 口令/JWT） | ✅ 已定 |
-| word-service | 待定 | ⬜ |
-| srs-service | Python | ✅ 已定 |
-| read-service | 待定 | ⬜ |
-| stats-service | 待定 | ⬜ |
+| train-service（compute） | Python（FastAPI） | ✅ 已定 |
+| trainer（离线，GPU 机） | Python（PyTorch） | ✅ 已定 |
+| user-service | Go（chi + pgx/sqlc） | ✅ 已定（现有 Python 实现待重写） |
+| word-service | TypeScript（Node.js + Fastify + zod + Kysely） | ✅ 已定（未开工） |
+| srs-service | Go（chi + pgx/sqlc） | ✅ 已定（现有 Python 实现待重写） |
+| read-service | TypeScript（Node.js + Fastify + zod + Kysely） | ✅ 已定（未开工） |
+| stats-service | Python（FastAPI + asyncpg） | ✅ 已定（未开工） |
+| auth-service | Go（chi + pgx/sqlc） | ✅ 已定（设计定稿，未开工） |
 
 **不要求全栈统一**：跨服务只走 HTTP，语言不一致不影响协作，但字段格式必须严格按 [02-api-contract.md](02-api-contract.md)。
-已定的两个是绑在一起的——compute 与 trainer 共享同一份 FSRS 公式（[07](07-fsrs-architecture.md) §1），换语言等于公式写两遍。
+只有模型相关的 `train-service` 与离线 `trainer` 被绑在一起——它们共享同一份 FSRS 公式（[07](07-fsrs-architecture.md) §1），换语言等于公式写两遍；stats-service 用 Python 是数据分析场景的选择。
+独立鉴权方案已定并纳入 `auth-service`（Go）；`/auth/*` 契约、`svc_auth` DDL 与各服务统一验签待实现时同步 02 / 03 / baseline。
 
 ## 5. 更新规则
 

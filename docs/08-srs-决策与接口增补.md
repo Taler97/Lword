@@ -260,7 +260,7 @@ python -m pytest -q          # 177 passed（含 2 条真库用例）
 
 **决策**（实现见 `services/user-service/`）：
 
-1. 技术栈：Python 3.12 + FastAPI + asyncpg；口令 `hashlib.scrypt`、token `hmac-sha256`(HS256) **全部 stdlib**，不新增依赖。
+1. 技术栈：Python 3.12 + FastAPI + asyncpg；口令 `hashlib.scrypt`、token `hmac-sha256`(HS256) **全部 stdlib**，不新增依赖。（**2026-12-15 技术栈改定 Go**，见 [05](05-progress.md) §4.1；本条为过渡实现记录）
 2. token 的 `sub` 必须是**数字 `users.id`**：srs 的 `_to_user_id` 是 `int(str(raw))`，传 `u_000001` 会 401；对外 API 仍返回 `u_000001`。
 3. `user_uid` 回填：列是 NOT NULL + UNIQUE，而 uid 依赖自增 id → 同一事务「先插哨兵 `t<uuid4>`，再 `UPDATE user_uid='u_%06d'`」（未改 baseline/DDL）。
 4. 内部接口以契约为准：`GET /users/internal/settings/{user_id}`、`POST /users/internal/auth/verify`；srs `clients.py` 的旧 `/user/...` 已改。

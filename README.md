@@ -14,25 +14,27 @@
 
 ## 服务划分
 
-按域拆成 6 个独立服务，各自拥有数据，跨服务只走 HTTP 接口，**无跨库外键、无跨库 JOIN**。
+按域拆成 7 个独立服务，各自拥有数据，跨服务只走 HTTP 接口，**无跨库外键、无跨库 JOIN**。
 
 | 服务 | 目录 | 职责 | 优先级 |
 |---|---|---|---|
-| 用户服务 | `services/user-service` | 账号、全局设置、FSRS 模型状态 | P0 |
+| 鉴权服务 | `services/auth-service` | 账号、登录、token 签发/校验、service token | P0 |
+| 用户服务 | `services/user-service` | 用户设置、FSRS 模型状态 | P0 |
 | 单词服务 | `services/word-service` | 词条、词关系、例句、词元归一 | P0 |
 | 学习复习服务 | `services/srs-service` | 词书、分层抽词、学习/复习会话、FSRS 调度、生词本 | P0 |
 | 阅读服务 | `services/read-service` | 文章、生词率、画布标注 | P0 |
-| 训练中心 | `services/train-service` | FSRS 冷参数 + 个性化权重训练（P2） | P2 |
+| 训练服务 | `services/train-service` | FSRS 计算、参数管理、模型导入/切换 | P0 |
 | 统计服务 | `services/stats-service` | 聚合报表，只读 | P1 |
 
 ## 文档索引
 
 | 文档 | 说明 |
 |---|---|
+| [技术栈选定.md](技术栈选定.md) | **总体架构报告**：各服务职责与边界、数据面、技术栈选型依据 |
 | [docs/00-PRD.md](docs/00-PRD.md) | 产品需求文档（融合团队 PRD 的定稿版） |
 | [docs/01-architecture.md](docs/01-architecture.md) | 服务划分、依赖拓扑、边界红线 |
 | [docs/02-api-contract.md](docs/02-api-contract.md) | 跨服务 HTTP 接口契约 |
-| [docs/03-db-schema.md](docs/03-db-schema.md) | 数据表设计（6 个库） |
+| [docs/03-db-schema.md](docs/03-db-schema.md) | 数据表设计 |
 | [docs/04-dev-handbook.md](docs/04-dev-handbook.md) | 后端开发手册（分工、联调顺序、规范） |
 | [docs/05-progress.md](docs/05-progress.md) | **进度看板**：谁做到哪了、交汇接口状态、阻塞项 |
 | [docs/06-fsrs.md](docs/06-fsrs.md) | FSRS 调度规格：参数集、公式、评分映射、黄金用例 |

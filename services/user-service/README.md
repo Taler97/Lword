@@ -1,9 +1,19 @@
-# user-service · 用户与鉴权（A 线）
+# user-service · 用户设置（A 线）
 
-> 职责：注册 / 登录 / 用户资料 / 用户设置 / **token 的唯一颁发方**（docs/02 §0.1、§2）。
+> 目标职责（2026-12-15 定稿）：用户设置（`/users/me/settings`）与 FSRS 模型状态展示（`/users/me/fsrs-model-status`）。
+> 账号、登录、口令、token 签发/校验由独立鉴权服务 `auth-service` 负责；`/users/auth/*` 迁往 `/auth/*`，`/users/me` 迁往 `/auth/me`。
+> 现状：仓库内代码仍是迁移前的 Python 过渡实现（含临时账号/登录/token），待按 Go 重写并按上述边界收敛；下文目录、实现细节与接口暂时对应过渡实现。
 > 不存学习数据（那在 `svc_srs`），不存词条（那在 `svc_word`）。
 
 ## 技术选型（按 AGENTS §3.1 记在本文件）
+
+**Go**（已定，2026-12-15）：chi + pgx/sqlc；数据库迁移 goose。
+
+- 选型理由：身份/用户域，强类型与显式错误处理、标准库加密、并发模型适合鉴权与内部接口。
+- **迁移状态**：仓库现有代码是迁移前的 Python（FastAPI + asyncpg）过渡实现，需按 Go 重写；账号/登录/token 部分按独立鉴权方案迁往 `auth-service`，本服务只保留设置与模型状态。
+- **鉴权**：用户接口由 `auth-service` 签发的 access token 识别身份；内部设置接口使用 service token（scope：`users:settings:read`）。
+
+### 迁移前 Python 实现（过渡）
 
 | 项 | 选择 | 理由 |
 |---|---|---|
@@ -27,6 +37,8 @@ tests/           15 个接口+安全用例、1 个真库用例
 ```
 
 ## 接口（前缀 `/users`）
+
+> 迁移说明：下表为过渡实现接口；最终保留 `/users/me/settings` 与 `/users/me/fsrs-model-status`，账号、登录与 `/users/me` 都迁往 `auth-service`（`/auth/*`）。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|

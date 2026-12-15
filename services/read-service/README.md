@@ -4,7 +4,10 @@
 
 ## 技术栈
 
-**待定。** 由本服务负责人选型，定下来写在这里：语言与框架、DB 访问层、迁移工具。
+**TypeScript + Node.js**（已定，2026-12-15）：Fastify + zod + Kysely；数据库迁移 node-pg-migrate。
+
+- 选型理由：文章 body、画布标注与视图状态是整块 JSON 文档，配合乐观锁并编排 word/srs 调用；TypeScript 对 JSON 形状与下游接口的表达最自然，也便于与前端共享类型。
+- **鉴权**：作为资源服务统一验证 `auth-service` 签发的 access token；调用 word / srs 的内部接口使用带 scope 的 service token。
 
 ## 职责
 - 文章库（内置分级 + P1 用户导入）
@@ -39,7 +42,7 @@
 见 [docs/02-api-contract.md](../../docs/02-api-contract.md) 第 6 节。前缀 `/read`。
 
 ## 自有库
-`svc_read`：`articles`、`user_article_canvases`。详见 [docs/03-db-schema.md](../../docs/03-db-schema.md) 第 5 节。
+`svc_read`：`articles`、`user_article_canvases`、`reading_logs`、`sentence_parse_cache`。详见 [docs/03-db-schema.md](../../docs/03-db-schema.md) 与 [docs/15-v2-跨库改造.md](../../docs/15-v2-跨库改造.md)。
 
 **关键设计**：`articles.body_json` 预切好段落→句子→词 token，画布标注的 `range` 引用 `para_idx + char_start/end`，不存像素坐标，跨设备缩放仍能定位原文。`user_article_canvases` 整列 JSON 覆盖写，用 `canvas_version` 乐观锁。
 
