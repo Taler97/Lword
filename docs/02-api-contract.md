@@ -320,18 +320,310 @@
 
 ## 6. read-service（前缀 `/read`）
 
-| 方法 | 路径 | 说明 | 阶段 |
-|---|---|---|---|
-| GET | `/articles` | 文章列表（按对你最合适排序） | P0 |
-| GET | `/articles/{article_id}` | 文章详情 | P0 |
-| GET | `/articles/{article_id}/report` | 阅读前报告（生词率、生词预览） | P0 |
-| GET | `/articles/{article_id}/canvas` | 取画布状态 | P0 |
-| PUT | `/articles/{article_id}/canvas` | 保存标注（整包覆盖，`updated_at` 乐观锁） | P0 |
-| POST | `/articles/{article_id}/lookup` | 划词查询（返简版释义） | P0 |
-| GET | `/articles/{article_id}/new-word-rate` | 实时算生词率 | P0 |
-| POST | `/articles/import` | 粘贴文本导入 | P1 |
-| POST | `/articles/{article_id}/sentences/{idx}/parse` | LLM 语法拆分 | P2 |
+阅读侧服务：文章列表/详情、生词率、画布、划词、加生词本。字段以本节为准；算法与内部实现见
+[services/read-service/design/阅读服务-后端设计稿.md](../services/read-service/design/阅读服务-后端设计稿.md)。
 
+| 方法 | 路径 | 说明 | 阶段 | 状态 |
+|---|---|---|---|---|
+| GET | `/articles` | 文章列表（推荐 / 最新排序，含生词率） | P0 | ✅ |
+| GET | `/articles/{article_uid}` | 文章详情（正文 + 画布版本） | P0 | ✅ |
+| GET | `/articles/{article_uid}/report` | 阅读前报告（生词率、生词预览） | P0 | ✅ |
+| GET | `/articles/{article_uid}/new-word-rate` | 实时算生词率（跳缓存） | P0 | ✅ |
+| GET | `/articles/{article_uid}/canvas` | 取画布状态 | P0 | ✅ |
+| PUT | `/articles/{article_uid}/canvas` | 保存画布（整包覆盖，`base_version` 乐观锁） | P0 | ✅ |
+| POST | `/articles/{article_uid}/lookup` | 划词查询（返 word-service 简版对象） | P0 | ✅ |
+| POST | `/articles/{article_uid}/notebook` | 一键加生词本（逐条调 srs） | P0 | ✅ |
+| GET | `/healthz` | 探活，不查库 | 运维 | ✅ |
+| GET | `/readyz` | 就绪，含一次 DB ping | 运维 | ✅ |
+| POST | `/articles/import` | 粘贴文本导入 | P1 | ⬜ |
+| POST | `/articles/{article_uid}/sentences/{idx}/parse` | LLM 语法拆分 | P2 | ⬜ |
+
+**鉴权**：除 `/healthz`、`/readyz` 外全部要求 `Authorization: Bearer <user access token>`
+（`token_use=user`，`sub` 为用户 id，`u_00000042` 与 `42` 两种写法都接受）。
+缺头 / 格式错 / 验签失败 → `401` + `20001`；带 service token 调用户接口 → `403` + `30001`。
+
+**通用约定**：
+
+- 信封沿用 §0.2；错误体在 `data: null` 之外可能带 `details`（参数校验失败时是 zod issues 数组，不保证稳定，不要解析）。
+- `article_uid` 形如 `a_` + 6~9 位数字；格式不符 → `400` + `10001`，不存在 → `404` + `40401`。
+- 时间一律 ISO 8601 UTC 字符串（`2026-12-15T12:00:00.000Z`），字段名一律 snake_case。
+- 本服务错误码：
+
+| code | HTTP | 含义 |
+|---|---|---|
+| `10001` | 400 | 参数 / 载荷不合法 |
+| `10002` | 400（画布超 256KB 时 413） | 批量或体积超限 |
+| `20001` | 401 | 未认证 / token 无效 |
+| `20005` | 429 | 限流 |
+| `30001` | 403 | 权限不足（如非 user token） |
+| `40401` | 404 | 资源不存在 |
+| `40901` | 409 | 画布版本冲突，`data` 为服务端最新画布 |
+| `90001` | 500 | 内部错误（message 带 `request_id`） |
+| `90002` | 503 | 依赖不可用（如数据库 ping 失败） |
+| `90003` | 502 | 下游服务（word / srs）超时或 5xx |
+
+### 6.1 `GET /read/articles`
+
+| 参数 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `level` | string | 全部 | 可重复或逗号分隔：`easy` / `moderate` / `challenging` / `hard`；非法值 → `10001` |
+| `page` | int ≥1 | `1` | 页码 |
+| `page_size` | int 1–50 | `20` | 每页条数 |
+| `sort` | enum | `recommended` | `recommended`（推荐序）/ `newest`（`created_at` 倒序） |
+
+响应 `data`：
+
+```json
+{
+  "items": [
+    {
+      "article_uid": "a_000012",
+      "title": "The Old Man and the Sea (excerpt)",
+      "level": "moderate",
+      "word_count": 842,
+      "distinct_lemma_count": 356,
+      "new_word_count": 21,
+      "new_word_rate": 0.0589,
+      "readability": "moderate",
+      "in_comfort_band": false,
+      "author": "Ernest Hemingway",
+      "source_url": "https://example.com/a",
+      "license": "public-domain",
+      "has_canvas": true,
+      "estimated_minutes": 7
+    }
+  ],
+  "total": 55,
+  "page": 1,
+  "page_size": 20,
+  "cache": { "degraded": false, "computed_at": "2026-12-15T12:00:00.000Z" }
+}
+```
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `items[]` | array | 当前页文章 |
+| `total` | int | **筛选后的全量条数**（不是分页数）；列表在应用层排序后切页 |
+| `cache.degraded` | bool | `true` 表示本次生词率走了降级口径（srs 不可用），见 §6.9 |
+| `cache.computed_at` | string | 生词率计算时刻 |
+
+`items[]` 单元素：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `article_uid` | string | 文章对外 id |
+| `title` | string | 标题 |
+| `level` | string \| null | 文章自身难度（库字段，可能为空） |
+| `word_count` | int | 正文词数 |
+| `distinct_lemma_count` | int | 去重词元数（生词率分母） |
+| `new_word_count` | int | 生词词元数（分子） |
+| `new_word_rate` | number \| null | 生词率 0–1；**空文章为 `null`，不是 0** |
+| `readability` | string \| null | 按生词率分级，`null` 仅当 `new_word_rate` 为 `null` |
+| `in_comfort_band` | bool | 是否落在推荐带（默认 2%–5%） |
+| `author` / `source_url` / `license` | string \| null | 来源元数据 |
+| `has_canvas` | bool | 当前用户是否已有该篇画布 |
+| `estimated_minutes` | int | `max(1, ceil(word_count / 130))`；空文章为 `0` |
+
+**排序规则**（`sort=recommended`，逐级比较，写死为实现口径）：
+
+1. 落在舒适带（2%–5%）的排前；
+2. 生词率离 3.5% 越近越靠前（`new_word_rate` 为 `null` 时按 100% 参与比较）；
+3. 分级越易越靠前（easy → moderate → challenging → hard）；
+4. 词数越少越靠前；
+5. `article_uid` 升序保证稳定。
+
+### 6.2 `GET /read/articles/{article_uid}`
+
+无 query 参数。响应 `data`：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `article_uid` | string | |
+| `title` | string | |
+| `level` | string \| null | |
+| `word_count` | int | |
+| `author` / `source_url` / `license` | string \| null | |
+| `created_at` / `updated_at` | string | 文章元数据时间 |
+| `body` | object | `body_json` v1，**原样透传**（不做裁剪，避免画布坐标错位） |
+| `canvas_version` | int | 当前用户画布版本；`0` 表示还没有画布 |
+| `canvas_updated_at` | string \| null | 画布最后保存时间；无画布为 `null` |
+
+`body` v1（唯一权威结构，见 `03-db-schema.md` 的 `articles.body_json`）：
+
+```json
+{
+  "version": 1,
+  "paragraphs": [
+    {
+      "sentences": [
+        {
+          "text": "He was an old man who fished alone.",
+          "tokens": [
+            { "text": "He", "start": 0, "end": 2, "lemma": "he", "word_uid": null },
+            { "text": "fished", "start": 17, "end": 23, "lemma": "fish", "word_uid": "w_00000123" }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+- `tokens[].start` / `end` 是**相对所属 `sentence.text`** 的字符下标，左闭右开；`lemma` 必填，`word_uid` 可空（词库没有该词形）。
+- `paragraphs` / `sentences` / `tokens` 缺省为空数组；结构不合法时服务端按空文章处理（生词率为 `null`），不返回 500。
+
+### 6.3 `GET /read/articles/{article_uid}/report`
+
+阅读前报告：一次性给出分级、时长与生词预览。
+
+| 参数 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `preview_limit` | int 1–50 | `24` | 预览词条数上限 |
+
+响应 `data`：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `article_uid` | string | |
+| `word_count` | int | |
+| `distinct_lemma_count` / `new_word_count` | int | 同 §6.1 |
+| `new_word_rate` | number \| null | 空文章为 `null` |
+| `readability` | string \| null | |
+| `in_comfort_band` | bool | |
+| `estimated_minutes` | int | |
+| `preview_limit` | int | 回显实际生效的上限 |
+| `preview[]` | array | 生词预览，按出现次数降序、同频按 lemma 字典序 |
+| `preview_truncated` | bool | `new_word_count > preview_limit` |
+| `preview_degraded` | bool | 拉 word-service 失败时为 `true`，此时 `preview` 为空 |
+| `degraded` | bool | srs 不可用导致生词率降级（§6.9） |
+| `degraded_reason` | string | 仅降级时出现，固定 `srs_unavailable` |
+| `partial_counts` | null | 仅降级时出现，保留字段 |
+
+`preview[]` 单元素（字段取自 word-service 简版对象，见 §1 `WordRef`）：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `word_id` | string | `w_` + 8 位数字 |
+| `lemma` | string | 词元 |
+| `phonetic_uk` / `phonetic_us` | string \| null | 音标 |
+| `pos` | string \| null | 词性 |
+| `gloss_zh` | string \| null | 中文简释 |
+| `occurrences` | int | 本文出现次数 |
+
+### 6.4 `GET /read/articles/{article_uid}/new-word-rate`
+
+实时生词率，**跳过缓存**（供阅读中动态刷新用）。响应 `data`：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `article_uid` | string | |
+| `distinct_lemma_count` | int | 分母：去重词元数（含 OOV） |
+| `new_word_count` | int | 分子：生词词元数 |
+| `new_word_rate` | number \| null | 空文章为 `null` |
+| `readability` | string \| null | |
+| `oov_lemma_count` | int | 词库里查不到的词元数（一律计为生词） |
+| `unknown_state_lemma_count` | int | 词库有、但用户无学习状态的词元数 |
+| `failed_lemma_count` | int | 状态里 `last_result=again` 的词元数 |
+| `computed_at` | string | 计算时刻 |
+| `degraded` | bool | srs 不可用时 `true` |
+| `degraded_reason` | string | 仅降级时出现，固定 `srs_unavailable` |
+
+### 6.5 画布：`GET` / `PUT /read/articles/{article_uid}/canvas`
+
+只存**文字锚点**，不存像素坐标。坐标为 `{para_idx, sentence_idx, char_start, char_end}`，其中
+`char_start` / `char_end` 相对 `sentence.text`，左闭右开；越界或 `sentence_idx` 不存在 → `10001`。
+
+`GET` 响应 `data`：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `canvas_version` | int | `0` 表示尚无画布（此时其余字段是空画布默认值，不是 `null`） |
+| `annotations` | object | `{version: 1, items: []}`；`items` 见下 |
+| `view_state` | object | 前端自用视图状态（滚动位置、缩放等），服务端不校验内容 |
+| `updated_at` | string \| null | 无画布为 `null` |
+
+`PUT` 请求体：
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `base_version` | int ≥0 | ✅ | 客户端持有的版本；首次保存传 `0` |
+| `annotations` | object | ✅ | 整包覆盖，`{version: 1, items: [...]}` |
+| `view_state` | object | ⬜ | 缺省 `{}` |
+
+成功响应 `data`：`{ "canvas_version": 3, "updated_at": "2026-12-15T12:00:00.000Z" }`（版本 +1）。
+
+版本不匹配 → `409` + `40901`，**`data` 直接是服务端最新画布**（结构与 `GET` 一致），客户端据此合并后重试，
+不要整包覆盖、也不要弹「保存失败」了事。
+
+`annotations.items[]` 单元素：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | string 1–64 | 客户端生成的稳定 id |
+| `type` | enum | `highlight` / `underline` / `circle` / `note` / `connector` / `pen` |
+| `color` | enum | `yellow` / `green` / `blue` / `pink` / `purple` / `red` / `orange` |
+| `range` | 坐标 | 高亮 / 下划线 / 圈选的目标区间 |
+| `anchor` | 坐标 | `note` 的锚点（取 `char_start`） |
+| `from` / `to` | 坐标 | `connector` 的两端 |
+| `points` | 坐标数组 | `pen` 的轨迹点（用 `char_start`） |
+| `text` | string ≤2000 | `note` 的正文 |
+
+ 约束：`items` ≤ 2000 条；序列化后 ≤ 256KB（超限 → `10002`，超过大小上限时 HTTP 状态为 `413`）。
+ 未知字段透传不报错（前向兼容），但服务端只校验上述字段。
+
+### 6.6 `POST /read/articles/{article_uid}/lookup` —— 划词
+
+请求体：`{ "form": "running" }`（trim 后 1–64 字符，否则 `10001`）。
+
+响应 `data`：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `form` | string | 回显归一化后的查询词 |
+| `word` | object \| null | word-service 简版对象（字段见 §1 `WordRef`）；查不到为 `null` |
+| `matched` | string \| null | 命中的词元；未命中为 `null` |
+| `ambiguous` | string[] | 多义/多词元候选（上游给什么传什么，可能为空数组） |
+| `found` | bool | 等价于 `word !== null` |
+
+word-service 不可用或超时 → `502` + `90003`（**本端点不降级**：划词拿不到释义就该失败，不要返回空壳）。
+
+### 6.7 `POST /read/articles/{article_uid}/notebook` —— 一键加生词本
+
+请求体：`{ "word_ids": ["w_00000123", "w_00000124"] }`
+
+- `word_ids` 1–20 条，重复项自动去重；格式必须是 `w_` + 8 位数字；超过 20 条 → `400` + `10002`。
+- 逐条调 srs-service 的加生词本接口，**部分失败不影响整体**：整包仍返回 `200`。
+
+响应 `data`：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `added` | string[] | 成功加入的 word_id |
+| `failed[]` | array | 失败项：`{word_id, code, message}`，`code` 是上游错误码（本服务未能归类时为 `90003`） |
+| `total` | int | 去重后的请求条数 |
+| `succeeded` | int | `added.length` |
+
+### 6.8 未实现端点（P1 / P2）
+
+`POST /read/articles/import`（粘贴导入）与 `POST /read/articles/{article_uid}/sentences/{idx}/parse`
+（LLM 拆句）尚未实现，字段与错误码在实现落地时补进本节；当前调用方按 `404` 处理即可。
+
+### 6.9 生词率口径（唯一实现点 `services/read-service/src/domain/rate.ts`）
+
+- **分母**：文章去重后的 lemma 数，**包含词库查不到的 OOV**（用 `lemma_index` 当分母会系统性低估）。
+- **分子**：用户没有学习状态的词元 + 状态为 `last_result=again` 的词元；`hard` / `good` / `easy` 都算「已学」。
+- 状态来自 srs-service `GET /srs/internal/states/{user_id}`（service token 调用），结果缓存 60s（`RATE_CACHE_TTL_MS`）。
+- **降级**：srs 不可用时按上界口径（全部算生词）返回，并置 `degraded: true, degraded_reason: "srs_unavailable"`；
+  `/new-word-rate` 同样降级，不报错。
+- **分级**（边界右闭，PRD §4.3）：`≤3%` easy、`≤7%` moderate、`≤12%` challenging、`>12%` hard；`new_word_rate` 为 `null` 时分级为 `null`。
+- **推荐带**（PRD §4.1，待 B-3 拍板）：2%–5%，常量为 `RECOMMEND_BAND`，改区间只改这一处。
+
+### 6.10 探活
+
+| 端点 | 响应 `data` | 失败 |
+|---|---|---|
+| `GET /healthz` | `{"status":"ok","service":"read-service"}` | 进程不在即无响应 |
+| `GET /readyz` | `{"status":"ready","db":"up"}`，含一次 DB `SELECT 1` | `503` + `90002` |
 ## 7. stats-service（前缀 `/stats`）
 
 | 方法 | 路径 | 说明 |
@@ -372,7 +664,7 @@
 - word: `/{id}`, internal by-lemma, internal normalize, internal relations, internal batch
 - srs: today, draw, session new/review + submit, state, notebook add/list, internal states, internal reviews export（导出可先空实现）
 - train: fsrs params（从 `fsrs_params_universal` 读，已由 seeds 灌入）, fsrs compute（按 [06](06-fsrs.md) 实现真实公式）
-- read: articles, report, canvas get/put, lookup, new-word-rate
+- read: articles, article detail, report, canvas get/put, lookup, notebook, new-word-rate
 - stats: today
 
 ## 10. 枚举速查
@@ -386,3 +678,6 @@
 | relation_type | synonym, antonym, lookalike, derivative |
 | readability | easy, moderate, challenging, hard |
 | model_kind | universal, personalized |
+| annotation_type（阅读画布） | highlight, underline, circle, note, connector, pen |
+| annotation_color（阅读画布） | yellow, green, blue, pink, purple, red, orange |
+| article_sort（`GET /read/articles`） | recommended, newest |
