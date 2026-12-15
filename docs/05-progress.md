@@ -106,7 +106,7 @@
 | B-3 | 生词率推荐区间：PRD 4.1 说 2–5% 优先，4.3 分级又说 ≤3% 是"轻松" | read 排序 | 产品 | ⛔ 未决 |
 | B-4 | `word_relations`、`word_examples` 全空，单词详情页 P0 不完整 | word 详情 | B 线 | ✅ 已补：关系 21,723（同义 20,805 + 反义 918）、例句 71,434（覆盖 16,417/17,178 词）；仍 761 词无例句、6,073 词无关系（[16](16-数据装载决策.md) / [18](18-Tatoeba例句补充.md)） |
 | B-5 | `fsrs_params_universal` 空，`compute` 无参数可用 | srs 主流程 | A 线 | ✅ 已灌 v1（[seeds/01](../seeds/01_fsrs_params_universal.sql)，FSRS-6 / 21 权重），公式与黄金用例见 [06-fsrs.md](06-fsrs.md) |
-| B-6 | 一个词形可命中多个词（`saw`/`left`/`wound`）；v2 `words.form_index` 用 GIN 索引，设计上「由上层消歧」，但契约 `/words/internal/normalize` 只返回一个 | read 生词率 / word 归一 | B 线 | ⛔ 未决 |
+| B-6 | 一个词形可命中多个词（`saw`/`left`/`wound`）；v2 `words.form_index` 用 GIN 索引，设计上「由上层消歧」，但契约 `/words/internal/normalize` 只返回一个 | read 生词率 / word 归一 | B 线 | 🚧 设计稿给出方案：`normalize` 保留单值 `best` + 追加 `matched[]`（[词汇服务-后端设计稿](../services/word-service/design/词汇服务-后端设计稿.md) §2.6），待评审后改 [02](02-api-contract.md) §3 |
 | B-7 | DDL 无版本管理 | 联调互等 | 双方 | ✅ 已建 [db/baseline/](../db/baseline/)，流程见 [db/README.md](../db/README.md) |
 | B-8 | compute 不可用时 srs 怎么办（原文档要求"本地兜底"，等于公式两份） | srs 主流程 | A 线 | ✅ 定为**降级不兜底**（[07](07-fsrs-architecture.md) §7），04 手册 §4 已同步 |
 | B-9 | `user_fsrs_models` 缺 `training_task_id` / `algorithm_version`，模型与训练任务只能靠时间猜 | P2 模型追溯 | A 线 | ⛔ 需一次 migration |
