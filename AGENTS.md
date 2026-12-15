@@ -78,7 +78,8 @@ git log --oneline -1 origin/main  # 远端 main 现在到哪了
 - 用 `psql` 手改库之后不同步文件——这是本项目最想避免的债
 - `DROP` / `TRUNCATE` / 无 `WHERE` 的 `UPDATE`，除非明确要求且已确认备份
 - 改 `shopp`、`nova` 等其他项目库的属主或权限
-- 改别人服务库的表结构：`svc_srs` / `svc_user` / `svc_train` / `svc_stats` 归 A 线，`svc_word` / `svc_read` 归 B 线
+- 改别人服务库的表结构：`svc_srs` / `svc_user` / `svc_train` / `svc_stats` / `svc_word` / `svc_read` 归 A 线
+  （`svc_word` / `svc_read` 自 2026-12-15 起由 B 线移交 A 线，见 [docs/05-progress.md](docs/05-progress.md) 的负责人列）
 
 ## 3. 文档改动也必须提 PR
 
