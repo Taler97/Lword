@@ -230,6 +230,9 @@
 | lemma_index | json | 词元→出现位置（算生词率用，可预计算） |
 | level | varchar(16) | easy/moderate/challenging/hard |
 | source | varchar(64) | builtin/imported |
+| author | varchar(255) | 署名（作者/机构），可空 |
+| source_url | text | 原始出处链接，可空 |
+| license | varchar(64) | 许可标识（如 public-domain-us / CC-BY-SA-4.0），可空 |
 | created_at / updated_at | timestamp | |
 
 ### 5.2 user_article_canvases（用户 × 文章，整列 JSON 覆盖写）
@@ -271,7 +274,7 @@ svc_user: users, user_settings
 svc_word: words, word_inflections, word_examples, word_relations
 svc_srs: books, book_words, user_books, daily_draws, daily_draw_words, learning_states, review_records, new_word_records, sessions, notebook_entries
 svc_train: fsrs_params_universal
-svc_read: articles, user_article_canvases
+svc_read: articles, user_article_canvases, reading_logs, sentence_parse_cache
 svc_stats: daily_snapshots
 
 ## 8. 索引性能注意事项
