@@ -145,8 +145,8 @@ git log --oneline -1 origin/main  # 远端 main 现在到哪了
 
 ## 8. 本机与环境
 
-- **技术栈按服务定，不要求全栈统一。** 已定的只有 `train-service`（compute）与离线 `trainer` 都用 Python
-  ——它们共享同一份 FSRS 公式（见 `docs/07-fsrs-architecture.md`）。其余服务各自选型，**记在该服务的 README**（§3.1）。
+- **技术栈按服务定，不要求全栈统一。** 只有 `train-service`（compute）与离线 `trainer` 必须用 Python
+  ——它们共享同一份 FSRS 公式（见 `docs/07-fsrs-architecture.md`）。各服务选型见该服务 README（§3.1）与 `docs/05-progress.md` §4.1。
 - **不要假设所有服务同栈。** 跨服务只走 HTTP，语言不一致不是问题，但字段格式必须严格按
   `docs/02-api-contract.md`——多栈之下，契约文档的地位比单一栈时更高。
 - 某个服务用什么语言/框架，只看该服务的 `README.md`；没写就问，不要自己挑。

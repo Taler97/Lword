@@ -4,7 +4,9 @@
 
 ## 技术栈
 
-**待定。** 由本服务负责人选型，定下来写在这里：语言与框架、DB 访问层、迁移工具。
+**TypeScript + Node.js**（已定，2026-12-15）：Fastify + zod + Kysely；数据库迁移 node-pg-migrate。
+
+- 选型理由：文章 body、画布标注与视图状态是整块 JSON 文档，配合乐观锁并编排 word/srs 调用；TypeScript 对 JSON 形状与下游接口的表达最自然，也便于与前端共享类型。
 
 ## 职责
 - 文章库（内置分级 + P1 用户导入）
