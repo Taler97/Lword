@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { PgWordRepository } from '../../src/query/pg-repository.js';
+import { createDb } from '../../src/query/db.js';
+import { KyselyWordRepository } from '../../src/query/kysely-repository.js';
 
 /**
  * 真库用例（设计稿 §6 验收 6）：默认跳过，设 WORD_TEST_DATABASE_URL 才跑。
@@ -60,9 +61,9 @@ const SEED = [
      (3, 42, 999, 'antonym', '语义', '被驳回的行不该出现', 10, 'manual', 0.50, 'rejected')`,
 ];
 
-describe.skipIf(!databaseUrl)('PgWordRepository（真库）', () => {
+describe.skipIf(!databaseUrl)('KyselyWordRepository（真库）', () => {
   let pool: Pool;
-  let repo: PgWordRepository;
+  let repo: KyselyWordRepository;
 
   beforeAll(async () => {
     pool = new Pool({
@@ -76,7 +77,7 @@ describe.skipIf(!databaseUrl)('PgWordRepository（真库）', () => {
     for (const statement of SEED) {
       await pool.query(statement);
     }
-    repo = new PgWordRepository(pool);
+    repo = new KyselyWordRepository(createDb(pool));
   });
 
   afterAll(async () => {

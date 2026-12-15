@@ -202,7 +202,7 @@ function formTypeOf(row: WordRow, form: string): string | null {
 }
 
 /**
- * 内存假实现：语义对齐 PgWordRepository 的 SQL 结果（含 lookalike 反方向、DISTINCT ON 去重），
+ * 内存假实现：语义对齐 KyselyWordRepository 的查询结果（含 lookalike 反方向、按 id 去重），
  * 让契约测试不需要数据库。
  */
 export class FakeWordRepository implements WordRepository {

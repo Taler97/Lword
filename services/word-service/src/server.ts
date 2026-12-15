@@ -1,7 +1,8 @@
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
 import { createJwksVerifier } from './http/auth.js';
-import { createPool, PgWordRepository } from './query/pg-repository.js';
+import { createDb, createPool } from './query/db.js';
+import { KyselyWordRepository } from './query/kysely-repository.js';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -12,7 +13,7 @@ async function main(): Promise<void> {
   const pool = createPool(config);
   const { app } = await buildApp({
     config,
-    repo: new PgWordRepository(pool),
+    repo: new KyselyWordRepository(createDb(pool)),
     verifier: createJwksVerifier({
       jwksUrl: config.jwksUrl,
       issuer: config.jwtIssuer,

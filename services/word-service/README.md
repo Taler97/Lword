@@ -6,7 +6,7 @@
 
 **TypeScript + Node.js**（已定，2026-12-15；2026-12-15 P0 已落地）：Node 24 + TypeScript 5.7 + Fastify 5 + zod 3。
 
-- **数据访问**：直接用 `pg`（node-postgres）参数化 SQL + 手写行映射，**不引入 ORM**（本轮实现的取舍，见下「实现说明」）。
+- **数据访问**：Kysely 0.27 query builder（表结构写进 `Database` 接口，只有 builder 表达不了的才用 `sql` 片段），连接与超时仍归 `pg.Pool`；**不引入 ORM**。
 - **迁移**：P0 不加迁移，表结构沿用 `db/baseline/02-svc_word.sql`（`db/migrations/` 仍为空）。
 
 - 选型理由：词条内容是嵌套 JSON（义项/词形/例句/关系），类型与接口契约能直接对应；与 read-service 同栈，降低 B 线维护成本。
@@ -27,17 +27,18 @@
 
 | 路径 | 职责 |
 |---|---|
-| `src/server.ts` | 入口：读配置 → 建 `pg.Pool` → `buildApp` → `listen`；SIGTERM/SIGINT 先 `app.close()` 再 `pool.end()` |
+| `src/server.ts` | 入口：读配置 → `createPool` + `createDb` → `buildApp` → `listen`；SIGTERM/SIGINT 先 `app.close()` 再 `pool.end()` |
 | `src/app.ts` | 装配 Fastify：错误处理器 → 统一信封、`request_id` 日志、鉴权 hook、限流、`/healthz`·`/readyz` |
 | `src/config.ts` | 环境变量 zod 校验（启动即失败，不带着半截配置跑） |
 | `src/cache.ts` | 进程内 TTL + LRU 缓存（详情/搜索/归一结果），无写路径所以不提供失效接口 |
 | `src/http/errors.ts` | `AppError`、信封构造、Fastify 错误 → `20001`/`40401`/`42201`/`50000` 映射 |
-| `src/http/auth.ts` | access token 校验：`AUTH_JWKS_URL`（在线 JWKS，5s 超时/失败 30s 不重试）→ `AUTH_JWKS`（JSON）→ `LOCAL_AUTH_SECRET`（HS256，仅本地） |
+| `src/http/auth.ts` | access token 校验：只认 `AUTH_JWKS_URL`（`jose` 的 `createRemoteJWKSet` + `jwtVerify`，校验 iss/aud），没有本地旁路 |
 | `src/http/guards.ts` | 进程内限流（RPS）+ 在途请求上限，超限 `42900` |
 | `src/http/routes/words.ts` | `GET /{id}`、`GET /search`：详情装配、词形回环、`root` 解析、关系分组、缓存 |
 | `src/http/routes/internal.ts` | `internal/by-lemma/{lemma}`、`internal/normalize`、`internal/relations/{word_id}`、`internal/examples/{word_id}`、`internal/batch` |
 | `src/query/repository.ts` | 行类型（`numeric`/`bigint` 在驱动里是 string）+ `WordRepository` 接口（9 个方法），路由只依赖它 |
-| `src/query/pg-repository.ts` | `PgWordRepository`：`words` / `morphemes` / `word_examples` / `word_relations` 的参数化 SQL |
+| `src/query/db.ts` | Kysely 的 `Database` 表类型（`words`/`word_examples`/`word_relations`/`morphemes`）+ `createPool()` / `createDb()` |
+| `src/query/kysely-repository.ts` | `KyselyWordRepository`：9 个方法全部用 Kysely builder（搜索 `unionAll` + `groupBy` 去重，关系两条查询 + JS 合并排序） |
 | `src/query/words.ts` | 详情与搜索的装配：候选 → 详情、`root` 解析、`forms` 过滤词元自身 |
 | `src/query/relations.ts` | 关系行 → `synonyms` / `antonyms` / `lookalikes` 三桶，桶内按 `weight` 降序 |
 | `src/query/examples.ts` | 例句行 → `by_sense` / `word_level`，每组最多 `EXAMPLES_PER_GROUP`=5 条 |
@@ -46,7 +47,7 @@
 | `src/domain/wordref.ts` | 生词标记的多义消歧：取带 `freq_rank` 的第一条 `matched`，拼 `word_uid#sense_no` |
 | `test/unit/` | 纯函数单测（forms 11、cache 6、config 4、examples 4、relations 4、wordref 2） |
 | `test/contract/` | 契约测试：真 Fastify `app.inject` + 内存仓库（`test/helpers/fake-repo.ts`），断言 §3/§4 字段与信封（words 13、internal 15） |
-| `test/integration/` | 真库测试：读 `db/baseline/02-svc_word.sql` 在临时 schema 里建表灌样本，跑 `PgWordRepository`；未设 `WORD_TEST_DATABASE_URL` 时自动跳过 |
+| `test/integration/` | 真库测试：读 `db/baseline/02-svc_word.sql` 在临时 schema 里建表灌样本，跑 `KyselyWordRepository`；未设 `WORD_TEST_DATABASE_URL` 时自动跳过 |
 | `test/helpers/` | 测试夹具：`config.ts`（测试用配置）、`auth.ts`（签 token）、`fake-repo.ts`（内存仓库 + 样本词条） |
 
 灌词脚本与预置数据见仓库根 `seeds/`；v2 入库口径以 [docs/14-数据库设计v2.md](../../docs/14-数据库设计v2.md) 与 [docs/16-数据装载决策.md](../../docs/16-数据装载决策.md) 为准。
@@ -54,7 +55,7 @@
 ## 运行与验证
 
 ```bash
-npm install                 # 4 个运行依赖 + 4 个开发依赖
+npm install                 # 5 个运行依赖 + 4 个开发依赖
 npm run typecheck           # src 与 test 两份 tsconfig
 npm test                    # unit + contract（59 个用例，不连库，数秒）
 npm run build               # 产出 dist/
@@ -88,11 +89,11 @@ PowerShell 下 `npm` 要用 `npm.cmd`（`npm.ps1` 被执行策略拦），且需
 
 设计稿：[词汇服务-后端设计稿](design/词汇服务-后端设计稿.md)（PR #51）。
 
-1. **数据访问用 `pg` 而非 Kysely**：设计稿写「Kysely/drizzle 二选一」，本轮取最薄的一层——参数化 SQL 手写，行类型与仓库接口集中在 `src/query/repository.ts`。理由：读路径只有 9 条查询、无写路径，ORM 反而要把 `numeric`/`bigint` 的 string 形态再绕一层。
+1. **数据访问用 Kysely builder（按 owner 评审意见，2026-12-15 改）**：`src/query/db.ts` 声明表类型，`src/query/kysely-repository.ts` 用 builder 拼装；只发 SELECT，没有写路径。`numeric`/`bigint` 在驱动里仍是 string（`repository.ts` 的行类型照实写），`jsonb` 走 `unknown` 再由 zod 校验。两处例外：搜索的三级匹配用 `unionAll()`，关系用 forward/backward 两条查询在 JS 里合并排序（`word_relations` 对 lookalike 只存一条，反向也要查）。
 2. **`freq_rank` 直接来自 `words.freq_rank`（`integer`）**，不从 `freq_rank_text` 解析；库里的空串/null 已在装载时处理过。
 3. **`root` 解析**：只有 `words.root_status='done'` 且 `root_id` 非空才返回 `root`（`morphemes` 一行 + `segments` 取 `words.root_segments`），否则 `root: null`——未切词完的词不编造词根。
 4. **`forms` 只返回 `lemma=false` 的词形**（词元本身不进列表，过滤在 `parseForms()`），每项带 `type`（规则见 `formType()`）。
-5. **`ambiguous`**：`isAmbiguous()` 按设计稿 §2.6 正文，前两名 `freq_band` 相同才算（§2.5.2 的 JSON 示例写 `true` 与正文冲突，以正文为准，契约测试有对应用例）。
+5. **`ambiguous`**：`isAmbiguous()` 按设计稿 §2.6 正文，前两名 `freq_band` 相同才算 `true`；设计稿 §2.5.2 的 JSON 示例（原写 `true`）已按正文修正为 `false`，契约测试锁定该口径。
 6. **`internal/*` 的 data 形状**：`relations` / `examples` 返回分组对象本身（不裹 `word_id`），`normalize` 的 `best` 无 `freq_band`——与设计稿 §2.5.1/§2.5.3 一致。
 7. **鉴权**：只做 JWKS（`jose` + `createRemoteJWKSet`，带 kid 轮转缓存，iss/aud 校验）；user token 只能打 `/words/{id}`、`/words/search`，service token 必须带 `word:internal:read` 才能打 `/words/internal/*`，两边互不通用（[02 §0.1](../../docs/02-api-contract.md)）。**没有** HS256 本地旁路。
 8. **错误**：`AppError` 统一构造信封；zod 校验失败 → `42201`；未知异常 → `50000`（日志带 `request_id`，响应头不回传）。

@@ -1,6 +1,6 @@
 /**
  * 数据访问接口。路由与拼装只依赖这个接口：
- * 生产实现是 PgWordRepository，单测/契约测试用内存假实现，不需要真库。
+ * 生产实现是 KyselyWordRepository（Kysely builder），单测/契约测试用内存假实现，不需要真库。
  */
 
 export type WordRow = {
