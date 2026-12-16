@@ -94,7 +94,7 @@ PowerShell 下 `npm` 要用 `npm.cmd`（`npm.ps1` 被执行策略拦），且需
 3. **`root` 解析**：只有 `words.root_status='done'` 且 `root_id` 非空才返回 `root`（`morphemes` 一行 + `segments` 取 `words.root_segments`），否则 `root: null`——未切词完的词不编造词根。
 4. **`forms` 只返回 `lemma=false` 的词形**（词元本身不进列表，过滤在 `parseForms()`），每项带 `type`（规则见 `formType()`）。
 5. **`ambiguous`**：`isAmbiguous()` 按设计稿 §2.6 正文，前两名 `freq_band` 相同才算 `true`；设计稿 §2.5.2 的 JSON 示例（原写 `true`）已按正文修正为 `false`，契约测试锁定该口径。
-6. **`internal/*` 的 data 形状**：`relations` / `examples` 返回分组对象本身（不裹 `word_id`），`normalize` 的 `best` 无 `freq_band`——与设计稿 §2.5.1/§2.5.3 一致。
+6. **`internal/*` 的 data 形状**：`relations` / `examples` 返回分组对象本身（不裹 `word_id`），`normalize` 的 `best` 无 `freq_band`——与设计稿 §2.5.1/§2.5.3 一致。 `internal/batch` 为支撑 srs 分层抽词，在 WordRef 外附加 `freq_band` / `freq_rank`（可空，向后兼容的加字段）。
 7. **鉴权**：只做 JWKS（`jose` + `createRemoteJWKSet`，带 kid 轮转缓存，iss/aud 校验）；user token 只能打 `/words/{id}`、`/words/search`，service token 必须带 `word:internal:read` 才能打 `/words/internal/*`，两边互不通用（[02 §0.1](../../docs/02-api-contract.md)）。**没有** HS256 本地旁路。
 8. **错误**：`AppError` 统一构造信封；zod 校验失败 → `42201`；未知异常 → `50000`（日志带 `request_id`，响应头不回传）。
 9. **未做**：迁移脚本（沿用 `db/baseline`）、联调与部署、搜索相关度调优与多实例限流（设计稿 §2.6 归 P1/P2）。

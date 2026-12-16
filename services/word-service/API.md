@@ -241,13 +241,13 @@ curl -s -X POST "http://127.0.0.1:3002/words/internal/batch" \
 ```json
 {
   "items": [
-    { "word_id": "w_00000042", "lemma": "run", "phonetic_uk": "/rʌn/", "phonetic_us": "/rʌn/", "pos": "v", "gloss_zh": "跑；奔跑" }
+    { "word_id": "w_00000042", "lemma": "run", "phonetic_uk": "/rʌn/", "phonetic_us": "/rʌn/", "pos": "v", "gloss_zh": "跑；奔跑", "freq_band": 1, "freq_rank": 120 }
   ],
   "missing": ["w_00001234"]
 }
 ```
 
-- `items[]` 是 WordRef，**顺序跟随请求**（去重后）
+- `items[]` 是 WordRef，并附加 `freq_band` / `freq_rank`（number \| null，供 srs 分层抽词使用），**顺序跟随请求**（去重后）
 - `missing[]` 是查不到的 ID；**没有不存在的词也返回空数组**，不要用 `items.length < 请求数` 判断
 
 ## 10. 错误码

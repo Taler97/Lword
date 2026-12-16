@@ -61,8 +61,10 @@
 
 ### FSRSInterval（train-service.compute 返回）
 ```json
-{ "next_interval_days": 3, "new_stability": 12.5, "retrievability": 0.86 }
+{ "next_interval_days": 3, "new_stability": 12.5, "new_difficulty": 4.8, "retrievability": 0.86, "model_kind": "universal", "params_version": "v1" }
 ```
+
+`new_difficulty`、`model_kind`（`universal` / `personalized`）与 `params_version` 都是 srs-service 计算成功后的必读字段；字段缺失或 `model_kind` 非法时按降级处理。
 
 ## 2. 身份域：auth-service（前缀 `/auth`）与 user-service（前缀 `/users`）
 
@@ -125,7 +127,7 @@
 | GET | `/me/fsrs-model-status` | FSRS 模型状态 + 训练进度 | 用户 |
 | GET | `/internal/settings/{user_id}` | 内部：取用户设置 | service（`users:settings:read`） |
 
-> 原 `/users/auth/register|login`、`/users/me`、`/users/internal/auth/verify` 退役：账号与登录归 auth-service。user-service 只保留设置/模型状态，按 access token 的 `sub` 定位用户；设置行首次读写时按 `user_id` 懒建默认行。
+> 原 `/users/auth/register|login`、`/users/me`、`/users/internal/auth/verify` 退役：账号与登录归 auth-service。user-service 只保留设置/模型状态，按 access token 的 `sub` 定位用户；设置行首次读写时按 `user_id` 懒建默认行。 设置为每日新词量、提示开关、`fsrs_model_kind` 与 `current_book_uid`（当前词书唯一来源）；`current_book_uid` 的 v2 读写仍待 user-service 重写（进度看板 B-11）。
 
 ## 3. word-service（前缀 `/words`）
 
@@ -136,46 +138,46 @@
 | GET | `/internal/by-lemma/{lemma}` | 内部：词元归一，返词条 ID | 服务间 |
 | GET | `/internal/relations/{word_id}` | 内部：取某词所有关系 | 服务间 |
 | GET | `/internal/examples/{word_id}` | 内部：取例句 | 服务间 |
-| POST | `/internal/batch` | 内部：按一组 ID 批量取简版 | 服务间 |
+| POST | `/internal/batch` | 内部：按一组 ID 批量取简版（WordRef + `freq_band`/`freq_rank`，供 srs 抽词） | 服务间 |
 | GET | `/internal/normalize` | 内部：词形→词元（`?form=running`） | 服务间 |
 
 ## 4. srs-service（前缀 `/srs`）
 
-### 词书
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| GET | `/books` | 词书列表 |
-| GET | `/books/{book_id}` | 词书详情 + 三层剩余分布 |
-| POST | `/books/{book_id}/join` | 加入 / 设为当前词书 |
+> v2 重写口径。完整字段、行为差异与待确认项见 [srs-service v2 重写设计稿](../services/srs-service/design/srs-service-v2重写设计稿.md)；该稿中凡标注「建议/待确认」的细节不升级为已确认产品决策。以下为实现与前端对接的当前契约。
 
-### 抽词与会话
+### 词书与抽词
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/today` | 今日任务：昨日未通过 → 今日到期 → 今日新词 |
-| POST | `/draw` | 生成本日新词包（分层随机） |
-| POST | `/skip/{word_id}` | 标记跳过 |
-| GET | `/session/new` | 取新词卡片流（支持断点续学 `?session_id=`） |
-| POST | `/session/new/submit` | 提交新词自评（不认识/模糊/认识） |
-| GET | `/session/review` | 取复习卡片流（`?session_id=` 断点续学） |
-| POST | `/session/review/submit` | 提交复习评分（again/hard/good/easy + hint_level） |
+| GET | `/books`、`/books/{book_id}` | 词书列表/详情；`id` 为 `b_…`；详情含三层剩余分布 `band_remaining`，进度按已学/总数读时计算 |
+| POST | `/books/{book_id}/join` | 加入 / 设为当前书；幂等设当前书，写 user-service 的 `current_book_uid` |
+| GET | `/today` | 今日任务：`again`（昨日未通过）→ `due` → `new`，含 backlog/deferred_due/new_words_effective |
+| POST | `/draw` | 生成本日新词包（5:3:2 分层确定性抽样）；同用户同日同书重复返回同一包 |
 
-### 状态与生词本
+### 会话与学习
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/state/{word_id}` | 取某词学习状态 |
-| GET | `/notebook` | 生词本列表（`?source=reading|srs&page=`） |
-| POST | `/notebook/add` | 加入生词本（阅读服务调此接口，不直接写库） |
-| DELETE | `/notebook/{word_id}` | 从生词本移除 |
-| GET | `/streak` | 连续天数 + 今日结算 |
+| GET | `/session/new` | 取当前抽取快照与剩余新词；可选 `?cursor=`，必须等于已存 cursor，否则 409；无 `session_id`/`expires_at` |
+| POST | `/session/new/submit` | 提交 `{word_id, self_eval}`；只能提交当前 cursor 指向的无记录新词，成功写首评并 cursor+1 |
+| GET | `/session/review` | 取当前到期且已学未跳过的复习集合（单次最多 500，返回 total/returned/limit） |
+| POST | `/session/review/submit` | 提交 `{word_id, rating, hint_level?}`；只接受已到期词；响应带 `rating`（生效）、`rating_input`（原始）、降级与前后数值；无 session_id |
+| POST | `/skip/{word_id}` | 只能跳过当前 cursor 指向的新词；插入 only-skipped 的 `user_words` 行并推进 cursor，不写评分记录 |
+| GET | `/state/{word_id}` | 无记录/仅跳过也返 200（`mastery:new` 可带 `skipped_at`）；已学带 `fsrs_state` 等状态 |
+| GET | `/streak` | 当前/最长连续天数、今日是否活跃；仅按 `review_records.reviewed_at` 与用户本地日界算 |
+| GET / POST / DELETE | `/notebook`、`/notebook/add`、`/notebook/{word_id}` | 生词本；扩展表 `notebook_entries` 未获批，当前实现返回 501，不是可用契约 |
 
 ### 内部接口
-| 方法 | 路径 | 说明 |
+| 方法 | 路径 | 鉴权 / 说明 |
 |---|---|---|
-| GET | `/internal/states/{user_id}` | 内部：批量取用户对一批词的学习状态（阅读判定生词） |
-| GET | `/internal/reviews/export` | 内部：导出全量复习记录（训练中心训练用） |
+| POST | `/internal/states/batch` | 服务 token `srs:states:read`；请求 `{user_id, word_ids[]}`，1–2000 条去重保序，只返存在学习状态的词 |
+| GET | `/internal/states/{user_id}` | 服务 token `srs:states:read`；旧分页端点，deprecated；请勿再用来无界拉全量 |
+| GET | `/internal/reviews/export` | 服务 token `srs:reviews:export`；训练导出，见 4.1 |
+| POST | `/internal/notebook/add` | 服务 token `srs:notebook:write`；表未获批，当前 501，read 不应切到该路径 |
 
-> `POST /session/review/submit` 响应的 `reviews[]` 额外带 `rating_input`（原始评分；发生提示降档时与 `rating` 不同），
-> 便于训练侧区分「用户真实选择」与「实际生效档位」。
+- 用户路由只收 auth-service 用户 access token（`uid` 定位用户）；内部路由只收带 scope 的 service token；不信任旧身份头。`X-User-TZ` 可带，缺省/非法回退服务默认时区。
+- 对外 ID 一律字符串（`w_…` / `b_…` / `u_…`）；只有内部协议约定的 `user_id` 可数字。错误用统一信封；游标/状态/非到期冲突 409，参数 400，缺鉴权 401，无权 403，上游不可用 502 且不泄露内部 URL/凭据。
+- 服务端不保存会话、无 `session_id`/`expires_at`。新词续学靠 `daily_draws.cursor`；复习每次重新取当前到期集合。前端必须同步去旧会话字段。
+- 评分每次真实调 train `compute`；失败按降级不本地算 FSRS，并在响应写 `degraded:true`。新词首评写 `user_words(fsrs_state='learning')` + 一条 `review_records`（`state_before:null`、`scheduled_days:0`），同事务 cursor+1；重试/并发冲突 409。
+- `fsrs_version` 暂为 NULL：train 返回字符串 `params_version`，不能安全转换 smallint，不用解析到的用户号冒充版本。
 
 #### 4.1 `GET /srs/internal/reviews/export` 参数与字段
 
@@ -184,8 +186,8 @@
 | 参数 | 说明 |
 |---|---|
 | `user_id` | 必填。一次导出一个用户 |
-| `since` / `until` | ISO 8601 UTC，闭区间；缺省 `since` 取该用户首条记录 |
-| `page` / `page_size` | 默认 `1` / `1000`，沿用全局分页约定 |
+| `since` / `until` | 必填 `since`；ISO 8601，闭区间；until 可缺省 |
+| `page` / `page_size` | 默认 `1` / `1000`，上限 1000，沿用全局分页约定 |
 
 **导出字段白名单**（不含任何用户画像字段）：
 
@@ -198,9 +200,19 @@
   "interval_before": 6,
   "interval_after": 16,
   "stability_before": 6.2,
-  "stability_after": 16.19
+  "stability_after": 16.19,
+  "state_before": "review",
+  "state_after": "review",
+  "difficulty_before": 5.1,
+  "difficulty_after": 4.9,
+  "elapsed_days": 6,
+  "scheduled_days": 16,
+  "model_kind": "universal",
+  "fsrs_version": null
 }
 ```
+
+`interval_after` 来自 `scheduled_days`；首评的 `state_before` 为 null。导出只读 v2 `review_records`，不跨库。**已知缺口**：当前 baseline 的 `review_records` 无 `degraded` 列，导出也无该字段，因此训练侧目前无法从导出区分降级样本；补充字段/列属数据层变更，待登记与明确同意，不在本次实现内私自改表。
 
 ## 5. train-service（前缀 `/train`）
 
@@ -240,16 +252,19 @@
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `rating` | string | `again / hard / good / easy` |
-| `hint_level` | string | `none / l1 / l2 / l3`，仅留痕；覆盖规则由调用方映射好再传 `rating` |
+| `user_id` | number \| string | srs-service 传自己的数值型用户 ID；train-service 兼容字符串 ID |
+| `word_id` | string | `w_` 开头的词 UID |
+| `rating` | string | `again / hard / good / easy`；调用方已按 hint 规则映射后的有效评分 |
+| `hint_level` | string | `none / l1 / l2 / l3`，仅留痕；srs-service 传用户原始输入，覆盖规则已映射进 `rating` |
 | `stability` | number \| null | `null` = 首次学习，按初始公式算 |
 | `difficulty` | number \| null | 同上 |
 | `elapsed_days` | number | 距上次复习天数，`< 0` 按 `0` 处理 |
+| `reviewed_at` | string | UTC RFC3339 时间；srs-service 传本次提交的服务端当前时间 |
 
 响应 `data`（即 §1 的 `FSRSInterval`）：
 
 ```json
-{ "next_interval_days": 7, "new_stability": 7.3155, "new_difficulty": 2.1109, "retrievability": 0.9468 }
+{ "next_interval_days": 7, "new_stability": 7.3155, "new_difficulty": 2.1109, "retrievability": 0.9468, "model_kind": "universal", "params_version": "v1" }
 ```
 
 `retrievability` 在**首次学习**（`stability` 传 `null`）时为 `null`：此时还没有"上次复习"，

@@ -9,6 +9,12 @@ import { groupRelations } from '../../query/relations.js';
 import type { AuthHooks } from '../auth.js';
 import { batchTooLarge, invalidParam, notFound, ok } from '../errors.js';
 
+/** internal/batch items 保留 WordRef 形状，并附加 srs 抽词所需的频段。 */
+export type BatchWordItem = WordRef & {
+  freq_band: number | null;
+  freq_rank: number | null;
+};
+
 export type InternalRouteOptions = {
   repo: WordRepository;
   auth: AuthHooks;
@@ -112,7 +118,7 @@ const internalRoutes: FastifyPluginAsync<InternalRouteOptions> = async (app, opt
 
     const rows = await opts.repo.findWordsByRefs(unique);
     const byUid = new Map(rows.map((row) => [row.word_uid, row]));
-    const items: WordRef[] = [];
+    const items: BatchWordItem[] = [];
     const missing: string[] = [];
     for (const id of unique) {
       const row = byUid.get(id);
@@ -120,15 +126,17 @@ const internalRoutes: FastifyPluginAsync<InternalRouteOptions> = async (app, opt
         missing.push(id);
         continue;
       }
-      items.push(
-        deriveWordRef({
+      items.push({
+        ...deriveWordRef({
           word_uid: row.word_uid,
           lemma: row.lemma,
           phonetic_uk: row.phonetic_uk,
           phonetic_us: row.phonetic_us,
           senses: parseSenses(row.senses),
         }),
-      );
+        freq_band: row.freq_band,
+        freq_rank: row.freq_rank,
+      });
     }
     return ok({ items, missing });
   });
