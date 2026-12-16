@@ -2,9 +2,11 @@
 
 > 状态：**草案，待评审**。本 PR 只落设计稿并登记进度，不改代码、DDL、migration、seed 或部署脚本。
 >
+> 2026-12-16 owner 已在对话中确认：**目前没有真实用户，不需要迁移稳定等待，直接切到 v2，切完清理旧结构**。本稿据此去掉账号迁移、双读和稳定期方案；现库里的 `u_local` 占位身份与设置行是可丢弃的测试数据，不再迁移。
+>
 > 依据：[服务重写设计稿模板](../../../docs/_模板-服务重写设计稿.md)、[API 契约](../../../docs/02-api-contract.md)、[身份与表设计](../../../docs/03-db-schema.md)、[v2 跨库改造](../../../docs/15-v2-跨库改造.md)、[数据装载决策](../../../docs/16-数据装载决策.md)、[技术栈选定](../../../技术栈选定.md)、[auth-service 设计](../../auth-service/design/独立鉴权服务详细设计.md)与 [auth-service API](../../auth-service/API.md)。文中的新字段、错误码和执行步骤均是**评审提案**；当前 `docs/02` 仍是契约权威。
 >
-> **范围边界**：本稿只设计 user-service 的 v2 Go 重写与到 auth-service、srs-service 的接入边界。账号表迁移、`/auth/*` 的登录实现、SRS 的调用代码修改都不在本 PR；它们是上线前置条件或后续独立 PR。
+> **范围边界**：本稿只设计 user-service 的 v2 Go 重写与到 auth-service、srs-service 的接入边界。账号表迁移已按 owner 决定取消；`/auth/*` 的登录实现、SRS 的调用代码修改及其他 auth 配置不在本 PR，是联调前置或后续独立 PR。
 
 ## 0. 元信息
 
@@ -16,15 +18,15 @@
 | 服务 | user-service（接口边界涉及 auth-service、srs-service；前端通过用户设置接口接入） |
 | 依据 | 上列文档、当前 `services/user-service` Python 实现、已验证的 SRS Go 客户端 |
 | 状态 | 草案，待评审 |
-| 现有事实 | 现为 Python 过渡实现；`docs/05-progress.md` 记录 16 个单测（含 1 个真库）。技术栈已定为 Go，重写未开始；代码仍使用 `current_book_id`，且认证仍由本服务签发 HS256 token。 |
+| 现有事实 | 现为 Python 过渡实现；`docs/05-progress.md` 记录 16 个单测（含 1 个真库）。技术栈已定为 Go，重写未开始；代码仍使用 `current_book_id`，且认证仍由本服务签发 HS256 token。2026-12-16 只读审计：`users=1`、`user_settings=1`（都是可丢弃的占位数据）、`svc_auth.accounts=0`。 |
 
 ## RFC 摘要
 
 1. **要解决什么问题**：user-service 仍保留已决定退役的注册/登录、密码和 token 签发；接受 `X-User-Id`、`X-Service` 及可选内部 token；设置仍读写 v2 已废弃的 `current_book_id`，新认证用户首次读取也不能懒建设置行。SRS v2 已经按 `PUT /users/me/settings {"current_book_uid": ...}` + 内部读回接入，现状直接阻塞选书联调。
 2. **方案**：用 Go（chi + pgx，沿用仓库已定栈）重写为只负责设置/模型状态读写与健康检查的服务。用户 token 只由 auth-service 签发的 EdDSA JWT，本地经 JWKS 验签并从数字 `sub` 取 `user_id`；内部读接口只接受带 `users:settings:read` 的 service token。设置以 `current_book_uid` 为唯一当前书字段；行缺失时按 `user_id` 幂等懒建默认行。不再在 user-service 实现任何账号、密码或 token 签发。
-3. **影响面**：`svc_user.user_settings.user_id → svc_user.users.id` 的旧外键必须先经独立批准移除，否则新认证用户不能懒建行；旧 `current_book_id` 需审计后停止读写并另行清理；旧注册/登录/me/内部 verify 路径退役并切到 auth-service；SRS 默认端口/URL 配置有错项，要在联调 PR 修正；前后端需改字段和鉴权方式。不需要新增表，不跨库查询。
-4. **回滚**：本设计 PR 直接 revert。实现阶段不做 Python/Go 双写。执行 DDL 前先做可恢复快照；回滚优先回上一个 Go 版本或快照，账号迁移和 auth token 生效后旧 Python 不能仅靠切回进程恢复（它不认 EdDSA token，也不写新列）。
-5. **验收**：四个设置/模型接口的字段、负例、懒建并发、旧数据保留与 UTC 毫秒格式有自动测试；真实 auth-service token 与真实 PostgreSQL 通过；SRS 用真实用户 token 调 PUT、再用 service token 读回能看到新 `current_book_uid`；旧 Python 退役路径、旧列和文档清理可核对。
+3. **影响面**：owner 已确认无真实用户，直接切换到 Go 并清理旧结构：旧外键、`current_book_id`、`users` 表及占位 `user_settings` 行全部清除，不做账号迁移；旧注册/登录/me/内部 verify 路径退役并切到 auth-service；SRS 默认端口/URL 配置有错项，要在联调 PR 修正；前后端需改字段和鉴权方式。不需要新增表，不跨库查询。
+4. **回滚**：本设计 PR 直接 revert。实现阶段不做 Python/Go 双写；执行 DDL 前先做可恢复快照，失败时恢复快照。清理后旧 Python 已删除且不认识 EdDSA token，不能仅靠切回进程恢复。
+5. **验收**：四个设置/模型接口的字段、负例、懒建并发、清空后的零行基线与 UTC 毫秒格式有自动测试；真实 auth-service token 与真实 PostgreSQL 通过；SRS 用真实用户 token 调 PUT、再用 service token 读回能看到新 `current_book_uid`；旧 Python 退役路径、旧表/列/外键和文档清理可核对。
 
 ## 1. 背景与旧实现盘点
 
@@ -36,7 +38,7 @@
 - **数据库现实与目标文档有缺口**：`db/baseline/01-svc_user.sql:53-65` 仍同时有 `current_book_id`、`current_book_uid`；`:231-235` 的 `user_settings_user_id_fkey` 仍引用旧 `users(id)`。按 [docs/03](../../../docs/03-db-schema.md)，目标 `user_settings.user_id` 只保存跨库引用值、不建 FK。这个实际约束阻止为 auth-service 新账号创建设置行，不能假装已经移除。
 - **当前调用方**：SRS Go 客户端 `services/srs-service/internal/clients/clients.go:134-162` 已调用 `GET /users/internal/settings/{user_id}` 与 `PUT /users/me/settings`。其 `PUT` 使用用户原始 access token，发送 `{"current_book_uid": "<book_uid>"}`，随后内部读回并核对。除该客户端外，仓内没有找到别的可执行调用方；前端设置页目前仍按 [docs/09](../../../docs/09-前端接口冻结清单.md) 的说明临时从 SRS 今日包读取有效新词数。
 - **为什么必须重写**：同时存在安全边界错误、职责已迁走、当前书列/响应字段错误和懒建缺失四项，不再是加一两个路由能修好的情况；技术栈已选 Go，本稿按服务整体重写处理。
-- **旧实现处置**：设计合并后旧 Python 冻结，只修阻断联调的 bug，不新增旧表功能、不双写。新 Go 入口接管后不能再让 Python 接写同一库；等真实联调和切换验收完成再删除旧实现和旧引用。
+- **旧实现处置**：设计合并后旧 Python 冻结，只修阻断联调的 bug，不新增旧表功能、不双写。owner 已确认当前无真实用户，Go 直接切换、不等稳定期；切换验收通过后立即删除旧实现和旧引用。
 
 ## 2. 目标与非目标
 
@@ -53,7 +55,7 @@
 - 不实现 FSRS 计算、个性化训练、上传权重或训练任务查询；`fsrs-model-status` 继续返回 P2 占位。
 - 不新增时区列：旧表没有 timezone，`docs/08` 决定由 SRS 使用 `X-User-TZ` 处理时区，不能顺手加列。
 - 不存储学习记录、词条、词书成员或生词本；不跨库 SQL/JOIN；不调用 SRS 来验证 `book_uid` 是否存在，存在性与候选书由 SRS 负责，user-service 只保存调用方提交的 UID。
-- 不在本设计 PR 写任何代码、DDL、migration、seed、OpenAPI 或部署脚本；不改变 `svc_user.users` 的归属和删除时机。
+- 不在本设计 PR 写任何代码、DDL、migration、seed、OpenAPI 或部署脚本；直接切换与旧结构清理在实现阶段按获批 migration 执行。
 
 ## 3. 方案
 
@@ -90,8 +92,8 @@ services/user-service/
 
 | 维度 | 旧实现 | 新实现（提案） | 备注 |
 |---|---|---|---|
-| 代码/框架 | `services/user-service/app/*.py`，FastAPI + asyncpg | Go 入口 `cmd/userd` + `internal/{config,auth,httpapi,service,repo}`，chi + pgx | 旧 Python 设计合并后冻结、切换稳定后删除 |
-| 表/列 | `svc_user.users` 和 `user_settings`；设置含 `current_book_id` | 只读写 `svc_user.user_settings`；用户设置以 `current_book_uid` 为当前书 | `users` 归 auth migration；旧列/外键需独立批准后清 |
+| 代码/框架 | `services/user-service/app/*.py`，FastAPI + asyncpg | Go 入口 `cmd/userd` + `internal/{config,auth,httpapi,service,repo}`，chi + pgx | 旧 Python 设计合并后冻结，Go 切换验收通过即删除 |
+| 表/列 | `svc_user.users` 和 `user_settings`；设置含 `current_book_id` | 只读写 `svc_user.user_settings`；用户设置以 `current_book_uid` 为当前书 | owner 已确认直接切；获批 migration 清空占位行并删除 `users`、`current_book_id`、旧 FK |
 | 用户定位 | HS256 的 sub 或 `X-User-Id`；账号 token 自签 | auth-service EdDSA access token 的验签后数字 `sub` | user-service 不再存密码、不签 token |
 | 用户设置 | `/users/me/settings` GET/PUT，缺失 404 | 同路径 GET/PUT；首次读写懒建默认行；去 `current_book_id`，加 `current_book_uid` | 请求与响应为破坏性字段调整 |
 | 模型状态 | `/users/me/fsrs-model-status`，`training` 是占位 | 同路径同占位；缺失设置行也先懒建 | 不在本期接训练任务 |
@@ -175,25 +177,29 @@ services/user-service/
 | `GET /healthz` / `GET /readyz` | ready 只 `SELECT 1`（不碰用户数据） | 无 | ready 单次查询超时即 503；无事务 | user-service |
 
 - 懒建使用唯一约束 `uk_user_settings_user(user_id)` 做并发仲裁，不能先 SELECT 再无条件 INSERT。读取已有行不得重置其设置。
-- 新用例事务内部使用用户身份参数化查询，禁止拼接 SQL。行不存在或缺少 FK 时只能按失败返回；不在业务事务里创建 users/accounts 行。
+- 新用例事务内部使用用户身份参数化查询，禁止拼接 SQL。行不存在时按懒建流程处理；若未执行获批清理 migration、旧 FK 仍存在，不得绕过约束，必须记为发布阻断。本服务不在业务事务里创建 users/accounts 行。
 - 删除 FK 后的目标模型：`user_settings.user_id` 应对应 `svc_auth.accounts.id` 的跨库值，但**没有跨库外键**、不 JOIN；本服务无法验证账号是否真实存在，信任签过名的 sub 或已授权的 service token。
 - 读接口写默认行是契约要求的惰性初始化；若未来要改为注册时预建，需要另改 auth/user 契约，不在本稿范围内。
 
 ### 3.6 数据迁移与切换
 
-- **现有数据量不可凭旧文照抄**：`docs/15-v2-跨库改造.md:69` 说当时用户/设置 0 行；但 `docs/16-数据装载决策.md` §1.8/§2 记录实际已装 `svc_user.users=1`、`user_settings=1`，且该行的 `current_book_uid=b_cet4`。执行前必须对实际库重新计数、统计 `current_book_id`/`current_book_uid` 的分布，不能假定 0 行。
-- **账号先行**：[auth-service 设计](../../auth-service/design/独立鉴权服务详细设计.md)中的 `svc_user.users → svc_auth.accounts` 数据迁移是**提案、尚未执行**。重写上线前必须由 auth 迁移先保留原 `id`（`sub` 的数字就是 `user_id`）并把旧账号可用 auth token 登录；user-service 自身不读或迁 `users`。旧 `users` 表在 auth 切换完成前不能删。
-- **必须另批的 DDL**：当前 baseline 的 `user_settings_user_id_fkey` 会让新 auth 账号执行懒建时违反外键（新账号 id 不在旧 users）。已在 [docs/05 §3](../../../docs/05-progress.md) 登记为 B-15；取得 owner 明确同意后另开数据层 PR，同步 baseline 并临时库回放；本 PR 不写 migration。拟执行语句仅作评审示意：
+- **owner 已确认（2026-12-16）：当前没有真实用户，不做迁移/稳定等待，直接切换到 Go，切完清理旧结构。** 因此不执行 `svc_user.users → svc_auth.accounts` 迁移，不做双读，不保留旧 Python 兼容窗口；现有装载数据视为可丢弃的本地测试占位。实现仍先等本设计合并，再按获批 migration 执行。
+- **只读审计（2026-12-16）**：`svc_user.users=1`（`id=1`、`user_uid=u_local` 占位）、`user_settings=1`（`user_id=1`；`current_book_id=NULL`；`current_book_uid=b_cet4`；`daily_new_words=20`；其余默认；`created_at=updated_at=2026-12-14 17:01:22.685466`）、`svc_auth.accounts=0`；`b_cet4` 在 `svc_srs.books` 存在；`needs_remap=0`。`docs/15-v2-跨库改造.md:69` 的“用户/设置 0 行”过期，实际与 [docs/16](../../../docs/16-数据装载决策.md) 的 1/1 一致。
+- **目标终态**：`svc_user` 只保留 `user_settings` 一张表，列为 `id,user_id,daily_new_words,auto_popup_discern,hint_enabled,fsrs_model_kind,created_at,updated_at,current_book_uid`，保留 `user_settings_pkey`、`uk_user_settings_user`、两个 CHECK、identity 序列和 `trg_user_settings_updated`；**删除** `user_settings_user_id_fkey`、`current_book_id`、旧 `users` 表（其 `users_id_seq`、`users_pkey`、`uk_email`、`uk_user_uid`、`trg_users_updated` 随表删除）。清空占位 `user_settings` 行并把 `user_settings_id_seq` 重置为 1，使切换后为 0 行空表，由新用户首次读写懒建；`current_book_uid` 的注释删去“稳定后再删”字样。
+- **一个获批的切换 migration（草案，本 PR 不落 SQL）**：停旧 Python 写流量 → 可恢复快照并核对审计值（若行数/内容已变，停下按新事实复核）→ 依次删 FK、清占位 `user_settings` 行并重置其 identity、删 `current_book_id`、`DROP TABLE public.users`、更新 `current_book_uid` 注释 → 同一 migration PR 更新 [db/baseline/01-svc_user.sql](../../../db/baseline/01-svc_user.sql) 并临时库回放。执行前在 [docs/05 §3](../../../docs/05-progress.md) 登记并按 [AGENTS.md §2](../../../AGENTS.md) 取得 owner 的明确确认；本设计 PR 不执行。示意（未获批前不要运行）：
 
 ```sql
 ALTER TABLE public.user_settings
   DROP CONSTRAINT user_settings_user_id_fkey;
+DELETE FROM public.user_settings WHERE user_id = 1;
+ALTER SEQUENCE public.user_settings_id_seq RESTART WITH 1;
+ALTER TABLE public.user_settings DROP COLUMN current_book_id;
+DROP TABLE public.users;
+COMMENT ON COLUMN public.user_settings.current_book_uid IS '当前词书对外 ID；对应 svc_srs.books.book_uid';
 ```
 
-- **旧 current_book_id**：新 Go API 不返回 bigint，也不把数字伪装成字符串；建议只在数据审计确认旧列已无业务值后，走单独获批 migration 清列。若审计发现 `current_book_uid IS NULL AND current_book_id IS NOT NULL` 的行，必须先在离线 ETL 中把旧数值映射为 v2 的字符串 book_uid（不跨库 SQL/JOIN，映射来源需 owner 提供并在执行前确认）；在 remap 完成前阻止切换，不能悄悄返回 null 让用户丢当前书。docs/15 的“双读回退 current_book_id”需据此改写；本 RFC 不把语义不明的整数回退带进新接口。
-- **建议先做的只读审计**（只设计，不执行）：`SELECT count(*) FILTER (WHERE current_book_uid IS NOT NULL) AS with_uid, count(*) FILTER (WHERE current_book_uid IS NULL AND current_book_id IS NOT NULL) AS needs_remap, count(*) FILTER (WHERE current_book_uid IS NULL AND current_book_id IS NULL) AS no_book FROM user_settings;`，另核对 `users.id` 与 auth accounts 的 id 集合。
-- **切换顺序**：auth 账号迁移/客户端上 `/auth/*` 可登录 → 备份并记录行数/关键设置 → 独立获批的 FK migration（先回放验证）→ 数据审计/必要 remap → 停旧 Python 写流量 → 部署新 Go，网关把 `/users` 指到同端口的 Go → 验 `/readyz`、400/401/403 负例、真实 token 读写与 SRS 选书 → 稳定后单独清理 `users` 表、`current_book_id` 列和旧 Python。**不双写；新旧进程不能同时写 `svc_user`**，只读比对如需要也不能代替切换验收。
-- **上线门槛**：新旧链路的用户键还是同一个 numeric id；SRS 要在真实环境中得到 user token 的合法 `sub`。auth 未迁完、FK 未获准移除、或存在未映射的旧 current_book_id 时，本重写不应放量。
+- **切换顺序**：设计合并 →（实现 PR）Go 服务与真库/真 auth 测试 → 独立获批 migration PR + baseline/临时库回放 → 备份并应用清理 → 停旧 Python，启动 Go 作为 `svc_user` 唯一写者，网关 `/users` 指向 Go → 验 `/readyz`、400/401/403 负例、真实 auth token 的读写与 SRS 选书 → 验收通过即删除旧 Python 代码（`app/`、`tests/`、`pyproject.toml` 等）和旧引用。**不双写**；无账号迁移、无旧数据 ETL、无稳定等待。
+- **上线门槛**：获批并回放的清理 migration、auth-service 可签发/验签且 SRS 客户端有 `users:settings:read`、SRS 默认端口/URL 修正。旧 `current_book_id` 审计已通过（needs_remap=0），不再把账号迁移或稳定期当门槛。
 
 ### 3.7 测试迁移
 
@@ -207,7 +213,7 @@ ALTER TABLE public.user_settings
 | 旧 `/users/healthz` 断言（如有） | HTTP 测试 /部署 smoke | `/healthz` 活；`/readyz` 查 DB，断库给 503；不泄露数据库信息 | 待实现 |
 
 - **不 mock 跨服务**：不写 fake auth/JWKS 服务，不写内存假仓储代替真库。用真实 auth-service 和其签发的 access/service token 走通正向/过期/缺 scope 用例；无效签名/kid 等构造可做纯解码负例。若测试依赖 auth 的公共端点，使用隔离测试配置，不把密钥提交仓库。
-- **真库验收**：`go vet ./...`、`go test ./... -count=1`；对独立临时库跑原 baseline + 获批 DDL migration，核对表数/索引/约束和行数，测试结束删除临时库。未获批 FK 前只允许已存在用户的功能测试，不能把失败当通过。
+- **真库验收**：`go vet ./...`、`go test ./... -count=1`；对独立临时库回放旧 baseline → 清旧 migration → 最终 baseline，核对只剩 `user_settings` 一张表、无旧列/FK/users、0 行；测试结束删除临时库。
 - **并发/边界**：同 user 两个首次 GET 并发只产生一行；空 PUT；JSON null/字符串数字/布尔字符串/未知键；daily 5 与 50 合法、4 与 51 非法；`current_book_uid` 长度 32/33；`updated_at` UTC 毫秒；`fsrs_model_status` 缺行也 200；重复 PUT 幂等语义；DB 错不回显 DSN。
 - **跨服务验收**：SRS 当前 Go 实现以真实用户 access token 调 `PUT /users/me/settings` 改当前书，再以带 `users:settings:read` 的 service token `GET` 读回；断言值为新 `book_uid`。同时先把 SRS 错默认端口/URL 修正。仅 HTTP 层单测不算完成。
 - **共享 golden/向量**：auth 设计提到的共享验证向量文件当前仓库不存在；本实现通过与真实 auth-service 签发的 token 做兼容验收，并把声称规则/字段固化在 docs/02 §2.1。若后续 auth 抽出 `verification-vectors.json`，user-service 直接消费该文件，避免复制漂移。
@@ -223,7 +229,7 @@ ALTER TABLE public.user_settings
 - [ ] [docs/05-progress.md](../../../docs/05-progress.md)：只改 user-service 行与 B-11/B-12（及新增的 FK 阻塞），填实现/测试/部署证据，关闭完成项；本设计 PR 已登记待评审。
 - [ ] [docs/09-前端接口冻结清单.md](../../../docs/09-前端接口冻结清单.md)：设置页从临时 SRS today 切到 user-service 的字段/响应和 Authorization；明确没有 timezone 字段，时间由 SRS 处理。
 - [ ] 根 `README.md`、`db/README.md`、[services/user-service/README.md](../README.md)、`docs/api/user-service.openapi.json`：改成 Go v2 当前实现，删除旧 Python 接口/旧 env 指引，再与 02/代码互证。
-- [ ] `docs/15-v2-跨库改造.md`、`docs/16-数据装载决策.md` 及旧 SRS/鉴权决策：把“双读 current_book_id”和“0 行可跳过”改成与审计结果一致的说明，不删历史依据。
+- [ ] `docs/15-v2-跨库改造.md`、`docs/16-数据装载决策.md` 及旧 SRS/鉴权决策：把“双读 current_book_id”“0 行可跳过”以及“占位账号先迁移/稳定后再删”的旧前提改成与 owner 决定和审计结果一致的说明，保留历史依据。
 - [ ] 实现 PR 的第一行写 `依据：services/user-service/design/user-service-v2重写设计稿.md`；拆分为骨架/config/store → 核心用例 → HTTP → 真实联调/运维切片。
 
 ---
@@ -232,13 +238,13 @@ ALTER TABLE public.user_settings
 
 | 维度 | 影响 |
 |---|---|
-| 表 / 列 | `user_settings` 现有结构和现有行保留；新增依赖是移除 `user_settings_user_id_fkey`（另批）；`current_book_id` 停止使用并另行移除；旧 `users` 的删除归 auth 迁移。无需新表/索引（现有唯一 `uk_user_settings_user` 已被懒建使用）。 |
+| 表 / 列 | owner 已确认直接切换清理：同一获批 migration 清空占位 `user_settings` 行并重置 identity，移除 `user_settings_user_id_fkey`、`current_book_id`，删除旧 `users` 及随表对象；保留 `user_settings_pkey`、`uk_user_settings_user`、两个 CHECK、identity 和 `trg_user_settings_updated`。不再经过“稳定后再删”。无需新表/索引。 |
 | 接口 | user-service 的 8 个旧接口操作缩减为 4 个设置/模型接口 + 健康；旧 register/login/me/verify 与弱凭证退役；响应字段换 `current_book_uid`。SRS 的 PUT/内部 GET 已按新契约准备好。 |
-| 服务 | auth-service 必须可签发/验签并已迁账号；user-service 去掉账号职责；srs-service 依赖设置读写才能选当前书；read/统计无需改（不在此接口链）。 |
-| 已存数据 | 先审计记录数；保留原先真正的设置值，尤其已存在 current_book_uid；旧 current_book_id 非空且无 uid 需 ETL，不经跨库 JOIN。 |
+| 服务 | auth-service 必须可签发/验签并给 SRS 客户端 `users:settings:read`；占位账号不迁移，新用户由 auth 创建，settings 在 user-service 懒建；user-service 去掉账号职责；srs-service 依赖设置读写才能选当前书；read/统计无需改（不在此接口链）。 |
+| 已存数据 | 只读审计只有可丢弃占位（`users=1`、`user_settings=1`、`accounts=0`；`current_book_id` 全 NULL，唯一 `current_book_uid=b_cet4` 有效）；不迁移账号、不 ETL、不双写；清理后 `user_settings` 为 0 行，`b_cet4` 仍属 `svc_srs.books`，不在此清理范围。 |
 | 文档 | 见 §3.8 全清单，重点是 02/03/05/09 与 OpenAPI；discovery/reference 里旧的 endpoint 示例要同步。 |
 | 依赖 / 配置 | 新加 JWKS URL/issuer/audience 与 DB URL；删 JWT 密钥、旧内部 token/env 默认；SRS 错默认地址/端口要修，auth 需要已分配 users:settings:read scope。 |
-| 部署 | user-service 当前未部署，切到 Go 时一次只保留一个写者；根 ready 依赖 DB，auth JWKS 依赖公网/内网可达的 auth；在备份和 migration 前不切流量。 |
+| 部署 | user-service 当前未部署；先备份并落实获批 migration，切到 Go 时一次只保留一个写者；根 ready 依赖 DB，auth JWKS 依赖公网/内网可达的 auth；在备份和 migration 前不切流量。 |
 
 ---
 
@@ -246,18 +252,9 @@ ALTER TABLE public.user_settings
 
 - **本设计 PR**：纯文档，revert 本提交即可，无数据或运行代码回滚。
 - **实现前快照（必须）**：执行人先给 `svc_user` 做可恢复备份，例如 `pg_dump --format=custom --file=.local/backups/<UTC时间>-svc_user.dump <连接>`（路径仅示意，`.local` 已被 gitignore，不提交、不在文档记录凭据）；核对退出码/校验和并恢复到临时库验证。DDL 前还需 schema-only 快照和行数/关键设置导出。
-- **DDL 回退草案（只供后续 migration 评审；本 PR 不执行）**：先停写。对已经获批执行的 FK 删除，若还没有迁入后的新账号行（每条 user_id 仍能在 `users` 找到）才可执行以下语句；若已有新账号/新设置行，`ADD CONSTRAINT` 会失败，禁止强加约束或删行，改走快照恢复或保持去掉 FK 的当前 schema。
-
-```sql
--- 回退外键（仅在无违例 user_id、已停写并批准时；否则恢复快照）
-ALTER TABLE public.user_settings
-  ADD CONSTRAINT user_settings_user_id_fkey
-  FOREIGN KEY (user_id) REFERENCES public.users(id);
-```
-
-- **旧列/旧表清理的回滚**：`ALTER TABLE public.user_settings DROP COLUMN current_book_id;` 只能在停用新代码读取且数据层单独获批后执行；若必须撤回，恢复 schema 可用 `ALTER TABLE ... ADD COLUMN current_book_id bigint;`，但数据不能凭空恢复，必须从 DDL 前快照/导出回填，不能把多值压成一个整数或直接从 SRS 库 JOIN。`DROP TABLE svc_user.users` 是 auth 迁移的独立审批，不在本稿建议窗口；别删后拿 Go 回滚掩盖。
-- **代码/配置回滚**：切流前保留旧 Python 镜像/进程作为只读备选；**切流后旧 Python 无法接受 auth EdDSA token，且仍按 current_book_id 写入，不能作为正常回滚写者**。回滚目标是上一个可兼容 Go 版本及配置（若已有）；首次上线故障先停写、恢复快照/修复前向 bug，而不是直接拉起旧 Python 写 v2。
-- **已产生新数据**：先导出切换后的 `user_settings` 关键字段、user_id 集合和 auth 账号变更，再决定恢复快照；恢复快照会丢切换后的设置变更和可能的新账号，需 owner 明确接受。不能为了回滚把 auth 新账号从 accounts 删除或回写到旧 users；跨服务回滚顺序要 auth 和 user 一起评估。
+- **DDL 清理回滚**：切换 migration 会删占位行与旧结构，不再提供“先保留、稳定后删”，也不原地重建旧 `users`/FK/`current_book_id`。Go 上线后发现阻断故障：立即停写入 → 优先前向修复或回滚到上一可兼容 Go 版本/配置（若已有；最终 schema 仍支持 Go）→ 只有首次上线且尚未产生业务写入、经 owner 确认时才可用 DDL 前快照回到切换前状态（占位行会回来）。若已有新账号/设置，恢复旧快照会丢失新值，不能当作无损回滚；先导出并取得明确同意。不得用 `psql` 手改库，恢复结构也要走获批 migration/baseline。
+- **代码/配置回滚**：切流后旧 Python 不识别 auth EdDSA token，且仍按 `current_book_id` 写入、旧账号也不迁移，**不能作为回滚写者**。旧 Python 删除后没有“重新拉起旧服务”的通路；留存备份只用于取证，不回写运行库。
+- **已产生新数据**：恢复任何快照前先导出切换后的 `user_settings` 关键字段、user_id 集合与 auth 账号变更，由 owner 决定可接受的数据损失范围；auth 账号变更属 auth-service，回滚不能为就绪旧 user-service 去删 auth 新账号。
 
 ---
 
@@ -268,11 +265,11 @@ ALTER TABLE public.user_settings
 | 行为等价 | §3.4“必须保持等价”的默认值、更新范围、部分更新、模型状态占位、响应形状逐条通过；有意差异在 02/09 有记录 | Go HTTP/单元测试 + review diff |
 | 接口契约 | docs/02 字段与实现一致；OpenAPI 更新；统一信封和错误码无遗漏；旧 auth 路由不存在 | 契约测试、真实请求、OpenAPI diff |
 | 鉴权/负例 | 有效 EdDSA token 放行；缺/坏/过期/HS256/none/错 kid/iss/aud 拒绝；service token 与 scope 错分 401/403；不认任何旧头 | `internal/auth`/HTTP 测试 + 真 auth-service token |
-| 懒建/数据迁移 | 每个设置用例首次读/写得到默认行；已有行和值不被重置；并发首次 GET 仅一行；行数/关键值前后对照；FK 移除后 auth 新用户的设置行可懒建 | 真 PostgreSQL 集成，临时库回放最终 baseline+migration；SQL 行数核对 |
-| 旧数据 | 旧 `current_book_id` 非空且无 uid 的行有书面映射或阻止切换；不跨库 JOIN；无漏映射 | 审计 SQL 输出 + owner 签字记录；ETL 结果抽样核对 |
+| 懒建/目标结构 | 清理后 baseline 只有 `user_settings`、旧 `users`/FK/`current_book_id` 已删、表为 0 行且 identity 重置；每个首次读写得到默认行、并发首读仅一行、无旧 FK；已有合法行在迁移前的临时库回放中不被误改。 | 真 PostgreSQL 集成；迁移前后 schema/行数 SQL；临时库回放最终 baseline |
+| 旧数据清理 | owner 确认占位可丢弃；只读审计与切换前复核一致（1/1、`needs_remap=0`、accounts=0）；清空后占位数据为 0、无 ETL/跨库 JOIN；`svc_srs.books` 的 `b_cet4` 不受影响。 | 审计 SQL、备份、切换后 count；owner 2026-12-16 决策记录 |
 | 跨服务连通 | 真实 SRS 调 PUT 改书，再由内部 GET 读回成功；SRS 默认 :8001/:8002 冲突配置修正并验 | 端到端 smoke 日志（脱敏），不写主机名 |
 | 性能/超时 | 常规请求最多一个短事务/多次常量查询，无 N+1；ready DB 慢则 503；请求不挂死（设定实现超时并测） | 本地基准 + ready 断库负例 |
-| 旧实现清理 | 切换稳定后删 `services/user-service/app`、tests/pyproject 或明确归档；全仓用户设置旧路径引用为 0；old column/users 清理有独立记录 | git diff、rg/grep 结果、data layer 验收 |
+| 旧实现清理 | Go 切换验收通过即删 `services/user-service/app`、tests/pyproject 及旧引用，不等稳定期；旧列/users 在同一获批 migration 删除并记录；全仓用户设置旧路径引用为 0 | git diff、rg/grep 结果、schema 审计 |
 | 文档同步 | §3.8 全部勾选；链接检查 0 断链；02/09 双方确认 | 本地 relative-link checker + PR review |
 | 敏感信息 | 无口令、DSN、私钥、公网 IP、主机名；响应/日志不含 Authorization 或数据库连接串 | git diff --cached + 推送后远端 diff 扫描 |
 
@@ -280,11 +277,11 @@ ALTER TABLE public.user_settings
 
 | 编号 | 问题 | 建议 | 负责人/结论 |
 |---|---|---|---|
-| Q1 | 是否同意移除 `user_settings_user_id_fkey`，并另开获批 migration？移除前 auth-service 新账号不能懒建设置行；移除不需要新列或删除既有行。 | docs/05 已登记 B-15；取得明确数据层同意后，单 PR 写 migration+baseline、快照、临时库回放。 | owner / 待确认 |
-| Q2 | 旧 `current_book_id` 要按 docs/15 做“双读回退”吗？现有契约返回字符串 UID，仓内没有 bigint→uid 映射，不能无脑 CAST；docs/15 的 0 行与 docs/16 的已装 1 行矛盾。 | 不运行期回退；执行前审计，若发现 uid 为 null 且旧值非 null，先由 owner 提供 ETL mapping 再切，否则阻止切换；旧列此后单独删。 | A 线 + owner / 待确认 |
+| Q1 | 是否移除 `user_settings_user_id_fkey`，切到最终 `user_settings` 结构？ | **已确认（2026-12-16）**：owner 要求直接切换并清理旧结构；与 §3.6 同一获批 migration 删 FK、占位行、`current_book_id` 和 `users`，实现阶段再按审批流程落 SQL。 | owner / 已确认 |
+| Q2 | 是否做 `current_book_id` 双读/ETL，如何处置旧值？ | **已确认（2026-12-16）**：不做双读、不等稳定期；只读审计 `current_book_id` 全 NULL、唯一 `current_book_uid=b_cet4` 有效、`needs_remap=0`，占位数据丢弃并在同一 migration 删除旧列。无需映射或 ETL。 | owner / 已确认 |
 | Q3 | `PUT` 显式 `current_book_uid:null` 是否能清空当前书？未知字段（含旧 `current_book_id`）和 null 的非书字段是否 400？ | 允许 current_book_uid 的 null 清空；其它 null/未知键/旧字段拒绝 400 10001，防静默丢设置；若产品要求当前书必选，可改为拒绝清空。 | owner / 待确认 |
 | Q4 | docs/02 §0.3 有“写操作（评分、保存画布、切换模型）用 `updated_at` 乐观锁”的通则，设置 PUT 算不算在内？本接口未定义版本入参，旧实现与 SRS 都不发送；`updated_at` 又只返毫秒，同一毫秒的两次写拿到的令牌相同。 | 本期保留最后写者胜，并在 docs/02 明确设置 PUT 不在该通则内（或把通则限定到列出的接口）。若必须加锁，应新增稳定版本字段/条件请求并同步 SRS 与前端；不能只比较毫秒时间戳，另开契约 PR。 | owner / 待确认 |
-| Q5 | auth-service 的账号迁移还没有执行；SRS 默认端口也仍是错的（:8002 / 8001），由谁先改？ | auth 按自己设计先完成账户迁移和 users:settings:read 分配；SRS 配置默认在单独小 PR 修；两边是 user-service Go 联调的发布门槛。 | A 线 / 排期待确认 |
+| Q5 | 占位账号怎么迁移？SRS 默认端口/URL（:8002 / 8001）仍错，何时修？ | **已确认**：无真实用户，不迁移占位账号；auth 新账号可直接创建，settings 懒建。SRS 默认配置只保留为联调前的修正项（建议随 SRS 侧小 PR/联调实现），不再把 auth 账号迁移当门槛。 | owner（账号）/ SRS 修正排期待确认 |
 
 ## 提 PR 时的自查
 
@@ -292,4 +289,4 @@ ALTER TABLE public.user_settings
 - [x] 0–7 节都已填，回滚路径不空；旧→新映射、兼容矩阵、行为差异、测试迁移、数据读写矩阵齐全
 - [x] 影响面覆盖 auth、SRS、前端、数据、部署和文档；未把未落实的 DDL 说成已批准
 - [x] 未复制口令/密钥/公网 IP/主机名；只写环境变量名与 gitignored 路径示例
-- [x] 相对链接已检查；新决策/待确认单列于 §7，没有把口头同意当定论
+- [x] 相对链接已检查；owner 2026-12-16 直接切换/清理的决定已记录，Q3/Q4 仍未确认，不当成已定

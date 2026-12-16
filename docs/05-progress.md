@@ -21,7 +21,7 @@
 | 服务 | 线 | 设计 | 库/DDL | 种子数据 | 代码 | P0 接口 | 部署 | 负责人 |
 |---|---|---|---|---|---|---|---|---|
 | auth-service | A | ✅ | ✅ 3 表（`svc_auth` 于 2026-12-15 建库/建表，baseline 07 已导出） | — | 🚧 Go 核心（register/login/refresh/logout/改密/me/service-token/JWKS/authctl）+ 单测/HTTP/真库 store 用例通过；sqlc/goose 待接 | 🚧 核心接口已实现，资源服务未切 | ✅ B 机 systemd（127.0.0.1:8001）+ 开发期网关 `:80` `/auth/*` | A |
-| user-service | A | ✅ | ✅ 2 表（v2 加 `current_book_uid`） | ✅ 本地用户 1（v2 装载） | 🚧 16 单测（Python 过渡实现，含 1 例真库），8 个接口全实现（含待迁往 auth 的账号/登录）；v2 Go 重写设计待评审，见[设计稿](../services/user-service/design/user-service-v2重写设计稿.md)；设置仍读写 `current_book_id` | 🚧 注册/登录/设置/内部接口可联调（迁移前） | ⬜ | A |
+| user-service | A | 🟡 v2 Go 重写设计已按 owner 决定修订、PR #59 待合并 | ✅ 2 表（v2 加 `current_book_uid`；旧 `users`/`current_book_id`/FK 待获批切换 migration 清） | ✅ 本地占位用户 1（owner 确认可丢弃） | 🚧 16 单测（Python 过渡实现），8 个接口（含待退役账号/登录）；设计合并前不改代码 | 🚧 旧实现可联调；新 Go 未实现 | ⬜ | A |
 | word-service | B | ✅ | ✅ 4 表（v2 重建） | ✅ 17,178 词 / 8 词书 / 71,434 例句 / 21,723 关系 / 3,713 词素 | 🚧 TS/Fastify/Kysely 已落地：详情/搜索/4 个内部接口 + 鉴权 + 统一信封，67 用例（含 8 例真库）；未接迁移与部署 | ⬜ | ⬜ | B |
 | srs-service | A | ✅ | ✅ 4 表（v2：books/user_words/review_records/daily_draws） | ✅ 8 本书（v2 装载） | 🚧 v2 Go 实现（PR 待评审）：只读 4 张 v2 表 + 领域/仓储测试（真实 PostgreSQL 回放 baseline）；旧 Python 冻结待切换后删；未部署 | 🚧 用户/内部路由已实现；未做四服务真实联调；user-service 缺 EdDSA 与 current_book_uid、生词本表未获批、降级样本识别待决策 | ⬜ | A |
 | train-service | A | ✅ | ✅ 3 表 | ✅ `fsrs_params_universal` v1（FSRS-6 / 21 权重） | 🚧 FSRS-6 + compute/params、switch/import，45 用例（无库 41 passed / 4 skipped） | 🚧 同上 | ⬜ | A |
@@ -111,11 +111,11 @@
 | B-8 | compute 不可用时 srs 怎么办（原文档要求"本地兜底"，等于公式两份） | srs 主流程 | A 线 | ✅ 定为**降级不兜底**（[07](07-fsrs-architecture.md) §7），04 手册 §4 已同步 |
 | B-9 | `user_fsrs_models` 缺 `training_task_id` / `algorithm_version`，模型与训练任务只能靠时间猜 | P2 模型追溯 | A 线 | ⛔ 需一次 migration |
 | B-10 | `srs-service` 代码仍按 v1 表（`user_books`/`learning_states`/`sessions`/`daily_draw_words`/`notebook_entries` 等）查询，v2 库已重建为 4 张表（books/user_words/review_records/daily_draws） | srs 联调/运行 | A 线 | 🚧 v2 Go 实现（PR 待评审）：只读写 4 张 v2 表，真实 PostgreSQL 仓储用例通过；旧 Python 冻结待切换后删，尚未部署 |
-| B-11 | `user-service` 设置接口仍读写 `current_book_id`；v2 已加 `current_book_uid`，[15](15-v2-跨库改造.md) 要求双读并优先新列 | user 设置 / srs 选书 | A 线 | 🟡 设计稿待评审（[user-service 重写设计稿](../services/user-service/design/user-service-v2重写设计稿.md)）：改 `current_book_uid`；旧列/外键需另获批 migration |
-| B-12 | `user-service` / `srs-service` 技术栈定稿为 Go，现有 Python 实现（16 / 187 单测）需按 Go 重写；srs 重写时一并适配 v2 的 4 张表（B-10） | 两个服务的交付 | A 线 | 🚧 srs Go 实现待切换；user-service Go 重写设计待评审（[设计稿](../services/user-service/design/user-service-v2重写设计稿.md)） |
+| B-11 | `user-service` 设置接口仍读写 `current_book_id`；v2 已加 `current_book_uid`，[15](15-v2-跨库改造.md) 要求双读并优先新列 | user 设置 / srs 选书 | A 线 | 🟡 owner 2026-12-16 确认无真实用户：不做双读/稳定期，直接切 Go 并清旧结构。只读审计 `current_book_id` 全 NULL、`current_book_uid=b_cet4`、`needs_remap=0`；设计稿已改待评审，迁移未执行 |
+| B-12 | `user-service` / `srs-service` 技术栈定稿为 Go，现有 Python 实现（16 / 187 单测）需按 Go 重写；srs 重写时一并适配 v2 的 4 张表（B-10） | 两个服务的交付 | A 线 | 🚧 srs Go 实现已合并待部署；user-service Go 重写设计待评审，owner 已确认切换后立即清旧 Python（[设计稿](../services/user-service/design/user-service-v2重写设计稿.md)） |
 | B-13 | `svc_read.articles` 缺署名/出处/许可字段，外部阅读素材无法合规记录 | 阅读文章导入 | 双方（已同意） | ✅ 2026-12-15 加 `author`/`source_url`/`license` 三列（migration + baseline），并灌入 55 篇公版文章，见 §1.6 |
-| B-14 | 独立鉴权服务 `auth-service` 需要自有库/角色/表（`accounts`/`auth_sessions`/`service_clients`），当前 `svc_auth` 尚未建立，账号仍在 `svc_user.users` | `auth-service` 实现与切换 | A 线（2026-12-15 聊天中已明确同意建库/建表） | ✅ 2026-12-15 B 机建 `svc_auth` 库/角色，迁 migration（3 表/9 索引/2 触发器），baseline 07 由 pg_dump 导出；真库 store 用例通过；`svc_user.users` 迁移另排 |
-| B-15 | `user_settings.user_id` 仍外键引用旧 `svc_user.users(id)`，auth-service 新账号没有旧 users 行，首次懒建设置行会失败 | user-service 重写切换 | A 线 | 🟡 [设计稿 Q1](../services/user-service/design/user-service-v2重写设计稿.md) 已说明；已登记，需 owner 明确同意后另开 migration/baseline 并临时库回放，尚未执行 |
+| B-14 | 独立鉴权服务 `auth-service` 需要自有库/角色/表（`accounts`/`auth_sessions`/`service_clients`），当前 `svc_auth` 尚未建立，账号仍在 `svc_user.users` | `auth-service` 实现与切换 | A 线（2026-12-15 聊天中已明确同意建库/建表） | ✅ 2026-12-15 B 机建 `svc_auth` 库/角色，迁 migration（3 表/9 索引/2 触发器），baseline 07 由 pg_dump 导出；真库 store 用例通过；owner 2026-12-16 确认无真实用户，不迁移 `svc_user.users`，随 user-service 切换清理 |
+| B-15 | `user_settings.user_id` 仍外键引用旧 `svc_user.users(id)`，auth-service 新账号没有旧 users 行，首次懒建设置行会失败 | user-service 重写切换 | A 线 | 🟡 owner 2026-12-16 已确认直接切换并清理旧结构（设计稿 Q1）；待设计合并后单 migration PR 同步 baseline、快照并临时库回放，尚未执行 |
 
 ## 4. 基础设施
 
