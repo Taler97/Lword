@@ -133,7 +133,7 @@ services/user-service/
 }
 ```
 
-- `PUT` 请求是原样 JSON 对象（不是信封），例如 `{"daily_new_words":25,"current_book_uid":"b_cet4"}`。允许字段仅 `daily_new_words`（整数 5–50）、`current_book_uid`（非空字符串，最多 32 字节，或 `null`）、`auto_popup_discern`（bool）、`hint_enabled`（bool）、`fsrs_model_kind`（`universal`|`personalized`）。不发送额外 user id。
+- `PUT` 请求是原样 JSON 对象（不是信封），例如 `{"daily_new_words":25,"current_book_uid":"b_cet4"}`。允许字段仅 `daily_new_words`（整数 5–50）、`current_book_uid`（非空字符串，最多 32 个字符，与 `varchar(32)` 一致，或 `null`）、`auto_popup_discern`（bool）、`hint_enabled`（bool）、`fsrs_model_kind`（`universal`|`personalized`）。不发送额外 user id。
 - 缺省字段保持原值，空对象 `{}` 成功并返回当前设置；上表每个成功响应都是完整设置对象。**提议**显式 `null` 只允许用于 `current_book_uid`（清空当前书），其余字段 null、类型不对、越界、未知键（尤其旧 `current_book_id`）一律 400 `10001`；严格校验是有意让旧客户端早失败。前端仍在冻结清单中，因此空值/严格校验的最终口径列入 §7 评审。
 - `current_book_uid` 只校验类型/长度，不查 SRS、不确认书存在；候选书存在性由 SRS 选书入口负责，选书后 SRS 可读回核对。空字符串非法，不能拿空串冒充 null。
 - `GET /users/me/fsrs-model-status` 的 data 保持旧形状：`{"model_kind":"universal","training":{"status":"not_started","params_version":null}}`，从设置行取 `fsrs_model_kind`；`training` 明确是 P2 占位，不调 train-service、不触发训练。
@@ -152,7 +152,7 @@ services/user-service/
 | fsrs-model-status | 返回模型偏好 + P2 占位 | 同形状/占位；设置行缺失时懒建而不是 404 | 主要是等价 | 训练接入留 P2，不引入 train 客户端 |
 | 当前书 | `current_book_id` 写入/返回 | 只读写 `current_book_uid`；**不在运行期回退整数旧列** | 有意差异 | 旧列是 bigint，对外要字符串 UID；仓内无可靠映射，见 3.6/§7 |
 | 错误/封装 | 有统一信封，但旧 auth 路由各自特例 | 统一 `{code,message,data}`；上述 400/401/403/5xx 映射 | 等效（路由减少） | 与 docs/02 §0.2 和已验证的 Go 服务一致 |
-| 并发 PUT | 最后写者胜（无版本） | 仍最后写者胜；单行原子 UPDATE，不回退旧值 | 等效 | docs/02 没定义本接口的版本入参；若加乐观锁需 SRS 和前端同时改，另议 |
+| 并发 PUT | 最后写者胜（无版本） | 仍最后写者胜；单行原子 UPDATE，不回退旧值 | 等效（暂为 §0.3 通则的待确认例外） | docs/02 §0.3 有 `updated_at` 乐观锁通则，但本接口未定义入参，旧实现/SRS 当前也不发送；`updated_at` 只返毫秒、同毫秒两写会碰撞，不能直接当可靠令牌（画布已改用 `canvas_version` 并报告过同类冲突）。见 §7 Q4 |
 
 **必须保持等价的行为（验收逐条核对）**：
 
@@ -283,7 +283,7 @@ ALTER TABLE public.user_settings
 | Q1 | 是否同意移除 `user_settings_user_id_fkey`，并另开获批 migration？移除前 auth-service 新账号不能懒建设置行；移除不需要新列或删除既有行。 | docs/05 已登记 B-15；取得明确数据层同意后，单 PR 写 migration+baseline、快照、临时库回放。 | owner / 待确认 |
 | Q2 | 旧 `current_book_id` 要按 docs/15 做“双读回退”吗？现有契约返回字符串 UID，仓内没有 bigint→uid 映射，不能无脑 CAST；docs/15 的 0 行与 docs/16 的已装 1 行矛盾。 | 不运行期回退；执行前审计，若发现 uid 为 null 且旧值非 null，先由 owner 提供 ETL mapping 再切，否则阻止切换；旧列此后单独删。 | A 线 + owner / 待确认 |
 | Q3 | `PUT` 显式 `current_book_uid:null` 是否能清空当前书？未知字段（含旧 `current_book_id`）和 null 的非书字段是否 400？ | 允许 current_book_uid 的 null 清空；其它 null/未知键/旧字段拒绝 400 10001，防静默丢设置；若产品要求当前书必选，可改为拒绝清空。 | owner / 待确认 |
-| Q4 | 设置 PUT 是否要像全局约定那样对 `updated_at` 做乐观锁？旧请求没有版本字段，SRS 当前也不发送，直接强制会打断选书。 | 本期保留最后写者胜、不加协议字段；若需要乐观锁，另改 docs/02 与 SRS 客户端的单 PR。 | owner / 待确认 |
+| Q4 | docs/02 §0.3 有“写操作（评分、保存画布、切换模型）用 `updated_at` 乐观锁”的通则，设置 PUT 算不算在内？本接口未定义版本入参，旧实现与 SRS 都不发送；`updated_at` 又只返毫秒，同一毫秒的两次写拿到的令牌相同。 | 本期保留最后写者胜，并在 docs/02 明确设置 PUT 不在该通则内（或把通则限定到列出的接口）。若必须加锁，应新增稳定版本字段/条件请求并同步 SRS 与前端；不能只比较毫秒时间戳，另开契约 PR。 | owner / 待确认 |
 | Q5 | auth-service 的账号迁移还没有执行；SRS 默认端口也仍是错的（:8002 / 8001），由谁先改？ | auth 按自己设计先完成账户迁移和 users:settings:read 分配；SRS 配置默认在单独小 PR 修；两边是 user-service Go 联调的发布门槛。 | A 线 / 排期待确认 |
 
 ## 提 PR 时的自查
