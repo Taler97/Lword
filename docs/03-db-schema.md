@@ -203,9 +203,9 @@
 | cursor | int | 进度游标 |
 | expires_at | timestamp | |
 
-### 3.7 notebook_entries（v2 生词本扩展位：设计待评审，**尚未建表**）
+### 3.7 notebook_entries（v2 生词本扩展表，已建表并部署）
 
-> **当前状态（2026-12-16）**：`svc_srs` v2 baseline 仍为 4 张表，**没有本表**，生词本 4 条路由返回 501。下表是 [srs 生词本设计稿](../services/srs-service/design/srs-notebook-设计稿.md) §2.2 待 owner 批准的目标 DDL（`docs/05` B-19、§1.12）；获准后只在实现 PR 同交 migration + baseline，不能预先在 B 机手建。原 §3.7 的 v1 `word_id bigint` / `uk_user_word_active` 已作废。
+> **当前状态（2026-12-16）**：owner 批准 [srs 生词本设计稿](../services/srs-service/design/srs-notebook-设计稿.md) §2.2 后已实现。migration [202612161540__srs__add_notebook_entries.sql](../db/migrations/202612161540__srs__add_notebook_entries.sql) 与 [svc_srs baseline](../db/baseline/03-svc_srs.sql) 同步，`svc_srs` baseline 现为 5 张表；B 机已迁移，4 条生词本路由可用（[docs/05 §1.13](05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)）。原 §3.7 的 v1 `word_id bigint` / `uk_user_word_active` 已作废。
 
 | 列 | 类型 | 说明 |
 |---|---|---|

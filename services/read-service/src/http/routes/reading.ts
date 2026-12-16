@@ -114,7 +114,7 @@ export function registerReadingRoutes(
     const failed: Array<{ word_id: string; code: number; message: string }> = [];
     for (const wordId of wordIds) {
       try {
-        await srs.addNotebook(userId(request), wordId, request.headers.authorization ?? '');
+        await srs.addNotebook(userId(request), wordId);
         added.push(wordId);
       } catch (error) {
         failed.push({

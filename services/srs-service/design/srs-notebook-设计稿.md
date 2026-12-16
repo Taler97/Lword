@@ -1,6 +1,6 @@
 # srs-service 生词本设计稿：解除 501，冻结接口与数据边界
 
-> 状态：**待评审，仅设计**（2026-12-16）。本 PR 只改文档，没有实现、migration、baseline、seed 或部署。必须先由 owner 批准本设计与其中的数据层变更（[进度看板 §3](../../../docs/05-progress.md#3-阻塞项) 的 B-19），并且本 PR 合并后，才另起实现 PR 写代码与 SQL。
+> 状态：**已获 owner 批准，已实现并部署**（2026-12-16）。原设计稿由设计 PR #66 合并（实现起点 `b1368db`）；owner 于对话中同意直接开始实现。实现、迁移、上线、真实网关验收（69/69）与清理见 [进度看板 §1.13](../../../docs/05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)。下文保留设计时的「待评审 / 未获批 / 实现 PR 才落盘」等措辞作为决策记录；当前事实以代码、`docs/02`、`docs/03` 与服务 README/API 为准。
 >
 > 依据：[API 契约](../../../docs/02-api-contract.md)、[数据库 schema](../../../docs/03-db-schema.md)、[PRD](../../../docs/00-PRD.md)、[SRS v2 重写设计稿](srs-service-v2重写设计稿.md)、[SRS API](../API.md)、[进度看板](../../../docs/05-progress.md)。
 
@@ -12,7 +12,7 @@
 | 作者 | lead |
 | 日期 | 2026-12-16 |
 | 范围 | `svc_srs.notebook_entries`；`srs-service` 现有 4 条生词本路由；`read-service` 调用方改用服务 token；`auth-service` 给 read-service 增加既有 scope `srs:notebook:write` |
-| 状态 | 待评审（设计稿）。未批准前不写实现、不建表 |
+| 状态 | 已获 owner 批准，已实现并上线；migration `202612161540__srs__add_notebook_entries.sql` 与 baseline 已同交 |
 | 依据基线 | `origin/main` `17f042b`；当时 `svc_srs` 4 张表，无 `notebook_entries` |
 
 ## 1. 要解决什么问题
@@ -33,7 +33,7 @@
 
 ## 2. 方案
 
-### 2.1 裁决与边界（请 owner 本次明确批准）
+### 2.1 裁决与边界（owner 已批准）
 
 | 编号 | 决定 | 理由 |
 |---|---|---|
@@ -47,7 +47,7 @@
 | D8 | read 的内部写入统一走 read-service 的 `ServiceTokenProvider`，仅给 read-service 增加 `srs:notebook:write` scope；不再把用户的 Authorization 传给 srs | v2 设计 §2.7；最小权限，服务端只认调用方身份 |
 | D9 | 删除对「已删除/从未收藏的合法 word_id」也返回成功 `{word_id,removed:true}`；不定义 40004 | 重试友好，符合 v2 的 idempotent 软删；旧 v1 40004 作废 |
 
-### 2.2 数据层（实现 PR 才落盘，设计只给目标 DDL）
+### 2.2 数据层（已实现并落盘）
 
 **新表** `svc_srs.public.notebook_entries`（只有 1 个新表；没有对现有表的 ALTER）：
 
@@ -81,11 +81,11 @@ CREATE INDEX idx_ne_active_source ON public.notebook_entries
 - 列表查询只取 `removed_at IS NULL`。`source` 可选是等值过滤。排序固定 `added_at DESC, word_uid DESC`，`page_size` 和 `page` 按 offset/limit；两条索引分别覆盖无 filter 与带 source filter 的走法。
 - 不回填任何已有行；不写 `daily_snapshots`；不修改 `review_records` 历史。
 
-**迁移与基线流程**（仅审批后实现 PR）：
+**迁移与基线流程**（已执行，设计时的步骤保留如下）：
 
-1. 在 `docs/05` §3 将 B-19 改为已批准，并在实现 PR 内新增 `db/migrations/202612161540__srs__add_notebook_entries.sql`（名字按落地时间微调，只一条 CREATE TABLE + indexes + owner；无数据回填）。
-2. 同一 PR 把上述 DDL 的 pg_dump 结果同步到 `db/baseline/03-svc_srs.sql`（表数 4 → 5；索引/约束/属主完全一致）。
-3. 临时库：新建空库 → 回放 baseline → 核对 5 张表、约束、索引、owner，运行临时库 CRUD/回放后再删除临时库。B 机先 `pg_dump --schema-only` 留快照（沿用现有 root-only 备份目录），再执行 migration。
+1. 实现 PR 已新增 `db/migrations/202612161540__srs__add_notebook_entries.sql`（只一条 CREATE TABLE + indexes + owner；无数据回填），`docs/05` B-19 已关闭。
+2. 同一 PR 已把上述 DDL 的 pg_dump 结果同步到 `db/baseline/03-svc_srs.sql`（表数 4 → 5；索引/约束/属主一致，临时库回放通过）。
+3. 已按此流程在临时空库回放旧 baseline→migration 与新 baseline 两条路径（均 5 张表）；B 机迁移前已留 schema 快照，随后执行 migration。临时库已删除，仅保留 root-only 备份。
 4. **不得**在其他服务库建表，**不得**手工用 psql 改完不同步 baseline。
 
 ### 2.3 API：公开给用户的路由（用户 access token）
@@ -148,7 +148,7 @@ Body（JSON 对象，1 MiB 上限，现有 `decodeJSON`）：
 - 语义与公开 add 相同（原子 upsert 同一行、刷新 added_at、清除 removed_at、不写学习状态/复习记录）。响应 data 同公开 add：`{"word_id":"w_00000545","source":"reading","added_at":"..."}`。
 - 内部 `user_id` 是 read 从已验签 user token 数值 sub 派生后由 read-service 转发的；SRS 信任这个 scope 的调用方，不额外调用 user-service 或 word-service（D7）。只在 read-service 的 service client 配该 scope，禁止发给 stats/其他客户端。
 
-### 2.5 read-service 的改动（实现 PR 同做）
+### 2.5 read-service 的改动（已实现并部署）
 
 1. `SrsPort.addNotebook(userId: bigint, wordUid: string): Promise<void>` 去掉 `userAuthorization` 参数；`HttpSrsClient.addNotebook` 用 `ServiceTokenProvider.getToken()` 的 `Authorization: Bearer <service token>` POST `/srs/internal/notebook/add`，body 必须 `{"user_id":<number>,"word_id":"w_...","source":"reading"}`（数字不要经字符串化）。不能把用户 token 发给内部接口，也不能用 service token 调公开用户接口。
 2. `src/http/routes/reading.ts` 的 POST `/read/articles/:article_uid/notebook` 不再传 `request.headers.authorization` 给 srs；继续从已验签用户 sub 得 userId，逐词调用，保留现有响应 `{added, failed, total, succeeded}`；每个词成功时 added，失败时 failed 保留（下游坏掉时仍为 HTTP 200 包络但 failed 里 90003，不伪装成功），部分失败不吞。不会因成功而返回 `added` 以外的字段。
@@ -163,7 +163,7 @@ Body（JSON 对象，1 MiB 上限，现有 `decodeJSON`）：
 - **不做**：自动收集（阅读查词/首次学习时自动写入）、批量加入复习/安排、跨服务词校验、软删清理 job、生词本离线导出、管理后台、hot path 缓存、批量 add 新 API（read 端点仍循环单条，不改）。这些要各自先立设计。
 - **不做** 新的错误码、新的响应字段；不复用 v1 40004。
 
-### 2.7 兼容与发布顺序（审批后的实现阶段）
+### 2.7 兼容与发布顺序（已执行）
 
 1. auth-service：给 read-service 的 service client 加 `srs:notebook:write`。现有未授予该 scope 的读服务 token 调用会 403，所以先改 scope 再发 read。
 2. 做 schema 快照/备份 → 在 `svc_srs` 应用 migration（只建表/索引） → 确认 baseline diff 和表数 5、owner svc_srs。
@@ -176,7 +176,7 @@ Body（JSON 对象，1 MiB 上限，现有 `decodeJSON`）：
 | 层 | 文件/对象 | 变更 |
 |---|---|---|
 | 数据库 | `svc_srs.notebook_entries` | 新表，表数 4→5；DDL 见 §2.2；无跨库 FK/无回填 |
-| DB baseline | `db/baseline/03-svc_srs.sql` + `db/migrations/2026...__srs__add_notebook_entries.sql` | 实现 PR 同交；临时库回放 |
+| DB baseline | `db/baseline/03-svc_srs.sql` + `db/migrations/2026...__srs__add_notebook_entries.sql` | 已同交；临时库回放通过 |
 | API 公共 | GET `/srs/notebook`, POST `/srs/notebook/add`, DELETE `/srs/notebook/{word_id}` | 501 → 上述 200 合同；公开文档的 v1 40004 作废 |
 | API 内部 | POST `/srs/internal/notebook/add` | 501 → service scope `srs:notebook:write` + `source=reading` upsert |
 | SRS | `internal/httpapi/handlers.go`、`internal/repo`、`internal/service` 等 | 解占位、新增 store 方法、输入校验、UTC upsert；不调 train/word |
@@ -212,11 +212,11 @@ DROP TABLE IF EXISTS public.notebook_entries;
 | A8 | 时间与并发 | added_at/removed_at 是真实 UTC（+8 时区 DB 会话下不偏 8h）；重复并发 add 同 (user,word) 不产生重复行/不 500；README/API/契约字段与 OpenAPI 一致 |
 | A9 | 收尾 | 验收只用 disposable user；验收后删除该用户的 auth session/account、settings、srs user_words/review_records/daily_draws/notebook_entries，回到基线行数；不留 secret 或临时文件；测试/typecheck/build 过 |
 
-实现 PR 自动测试最少包括：Go repo 的 PostgreSQL 真库/事务测试（唯一约束、upsert、软删、筛选、分页、UTC），HTTP handler 的 400/401/403，read 的 service-token addNotebook 单元测试与新 scope 路径；临时库 baseline 回放。最后做真实 B 机全链路、无权限负例与清理。未取得本文批准前不开始这些实现工作。
+实现 PR 自动测试覆盖 Go repo 的 PostgreSQL 真库/事务测试（唯一约束、upsert、软删、筛选、分页、UTC），HTTP handler 的 400/401/403，read 的 service-token addNotebook 单元测试与新 scope 路径；临时库 baseline 回放通过。真实 B 机全链路、无权限负例与清理已完成，69/69 断言通过，见 `docs/05` §1.13。
 
-## 附：需要 owner 明确回答（本设计稿同时请求）
+## 附：设计时向 owner 请求确认的三问（已获批准）
 
 - **Q1**：同意 D1–D9（尤其 D4「重复 add 刷新 time/source」、D5 read 只能写 reading、D7 不跨服务校验词存在、D9 删除对不存在/已删也成功且废弃 40004）吗？
 - **Q2**：同意新增 `svc_srs.notebook_entries`（字段、UNIQUE(user_id,word_uid)、source CHECK、2 partial index、默认 UTC、无跨库 FK）并在实现 PR 里同时交 migration + baseline 吗？
 - **Q3**：同意给 read-service 的 service client 增加 `srs:notebook:write` scope，并把 read 的 notebook add 从用户 token 公开接口改为内部接口吗？
-- 收到明确「可以/同意」并在 PR 合并后，才写代码、迁移并按 §5 验收。
+- owner 已批准 Q1–Q3；按直接指示提前开始实现（设计 PR 后合并）。实现、迁移、部署、按 §5 验收见 `docs/05` §1.13。

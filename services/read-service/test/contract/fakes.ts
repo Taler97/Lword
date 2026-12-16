@@ -108,7 +108,6 @@ export class FakeSrs implements SrsPort {
   failStates = false;
   notebookFails = new Set<string>();
   notebookCalls: string[] = [];
-  notebookAuth: string[] = [];
   statesCalls: string[][] = [];
 
   async statesBatch(userId: bigint, wordUids: string[]): Promise<StatesView> {
@@ -126,9 +125,8 @@ export class FakeSrs implements SrsPort {
     return view;
   }
 
-  async addNotebook(_userId: bigint, wordUid: string, userAuthorization: string): Promise<void> {
+  async addNotebook(_userId: bigint, wordUid: string): Promise<void> {
     this.notebookCalls.push(wordUid);
-    this.notebookAuth.push(userAuthorization);
     if (this.notebookFails.has(wordUid)) {
       throw new Error('srs 502');
     }

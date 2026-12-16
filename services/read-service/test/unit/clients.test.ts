@@ -114,17 +114,25 @@ describe('HttpSrsClient', () => {
     expect(view.get('w_00000002')?.last_result).toBe('again');
   });
 
-  it('notebook/add 透传用户 access token，不用 service token', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(json({ code: 0, data: {} }));
+  it('notebook/add 用 read-service service token 调内部接口，并发送数字 user_id', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(json({ code: 0, data: { word_id: 'w_00000001', source: 'reading', added_at: '2026-12-16T08:00:00.000Z' } }));
     vi.stubGlobal('fetch', fetchMock);
-    const tokens = { getToken: vi.fn(async () => { throw new Error('must not be called'); }) };
+    const tokens = { getToken: vi.fn(async () => 'svc-srs-token') };
     const client = new HttpSrsClient(testConfig, tokens);
-    await client.addNotebook(42n, 'w_00000001', 'Bearer user-access-token');
-    expect(tokens.getToken).not.toHaveBeenCalled();
+    await client.addNotebook(42n, 'w_00000001');
+    expect(tokens.getToken).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe('http://127.0.0.1:1/srs/notebook/add');
-    expect(new Headers(init.headers).get('authorization')).toBe('Bearer user-access-token');
-    expect(JSON.parse(String(init.body))).toEqual({ word_id: 'w_00000001', source: 'reading' });
+    expect(url).toBe('http://127.0.0.1:1/srs/internal/notebook/add');
+    expect(new Headers(init.headers).get('authorization')).toBe('Bearer svc-srs-token');
+    const body = JSON.parse(String(init.body));
+    expect(body).toEqual({ user_id: 42, word_id: 'w_00000001', source: 'reading' });
+    expect(typeof body.user_id).toBe('number');
+  });
+
+  it('notebook/add 的 service token 获取失败映射为下游 502', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    const client = new HttpSrsClient(testConfig, { getToken: async () => { throw new Error('auth down'); } });
+    await expect(client.addNotebook(42n, 'w_00000001')).rejects.toMatchObject({ status: 502, code: 90003 });
   });
 
   it('service token 获取失败映射为下游 502，且 word uid 原样保留', async () => {

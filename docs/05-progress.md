@@ -1,7 +1,7 @@
 # 05 · 进度看板
 
 > **唯一事实来源。** 每次 PR 顺手改自己那一行，review 时进度自动同步，不用开会问"你做到哪了"。
-> 最后更新：2026-12-16 16:08 CST（srs 生词本 501 设计稿待评审，已并入 §1.11 全链路验收；见 §1.12）｜维护：两人共同
+> 最后更新：2026-12-16 16:50 CST（srs 生词本实现、上线与真实数据验收 §1.13；§1.12 为已批准设计历史）｜维护：两人共同
 
 ## 0. 图例与"完成"的判定标准
 
@@ -23,9 +23,9 @@
 | auth-service | A | ✅ | ✅ 3 表（`svc_auth` 于 2026-12-15 建库/建表，baseline 07 已导出） | — | 🚧 Go 核心（register/login/refresh/logout/改密/me/service-token/JWKS/authctl）+ 单测/HTTP/真库 store 用例通过；sqlc/goose 待接 | 🚧 核心接口已实现，资源服务未切 | ✅ B 机 systemd（127.0.0.1:8001）+ 开发期网关 `:80` `/auth/*` | A |
 | user-service | A | ✅ v2 Go 重写设计已合并（PR #59） | ✅ 只余 1 表 `user_settings`（已清空；旧 `users`/`current_book_id`/FK 已删除） | — 无真实数据（`u_local` 占位设置已按 owner 决定清除） | ✅ Go v2（chi+pgx）：EdDSA/JWKS、设置读写、模型状态占位；单测与真 PG/auth 集成用例通过 | ✅ 设置/内部接口真实读写，SRS 选书联调通过；模型状态为 P2 占位；旧认证路由已退役 | ✅ B 机 systemd（`user-service.service`，127.0.0.1:8002，网关 `/users/*`；见 §1.8） | A |
 | word-service | B | ✅ | ✅ 4 表（v2 重建） | ✅ 17,178 词 / 8 词书 / 71,434 例句 / 21,723 关系 / 3,713 词素 | ✅ TS/Fastify/Kysely：详情/搜索/内部接口 + EdDSA/JWKS + service scope + 统一信封；59 passed / 8 skipped（67 用例） | ✅ 已部署并与 srs 真实抽词/查词联通；网关 `/words/*` | ✅ B 机 systemd（`word-service.service`，127.0.0.1:3002，网关 `/words/*`；见 §1.9） | B |
-| srs-service | A | ✅ | ✅ 4 表（v2：books/user_words/review_records/daily_draws） | ✅ 8 本书（v2 装载） | ✅ v2 Go 已合并 PR #58：只读写 4 张 v2 表，领域/仓储测试与真实 PostgreSQL 用例通过；旧 Python 已删除 | 🚧 真实验收：选书→抽 20 词→首评→到期复习→评分→train 推进间隔；word 停机仍可复习、train 停机降级不推进；生词本表未获批（501；设计稿待评审见 §1.12），降级样本标识待决策 | ✅ B 机 systemd（`srs-service.service`，127.0.0.1:8003，网关 `/srs/*`；见 §1.8/§1.9） | A |
+| srs-service | A | ✅ | ✅ 5 表（v2：books/user_words/review_records/daily_draws/notebook_entries） | ✅ 8 本书（v2 装载） | ✅ v2 Go 已合并 PR #58：读写 5 张 v2 表，领域/仓储测试与真实 PostgreSQL 用例通过；生词本实现见 §1.13 | ✅ 主链路真实：选书→抽 20 词→首评→到期复习→评分→train 推进间隔；word 停机仍可复习、train 停机降级不推进；生词本 list/add/delete 经网关真实通过（69/69，§1.13）。已批准 D2/D6 不创建学习记录、不进入复习队列，原 P0 第2条仍不称全通过；降级样本标识待决策 | ✅ B 机 systemd（srs-service.service，127.0.0.1:8003，网关 /srs/*；见 §1.8/§1.9/§1.13） | A |
 | train-service | A | ✅ | ✅ 3 表 | ✅ `fsrs_params_universal` v1（FSRS-6 / 21 权重） | ✅ FSRS-6 + compute/params、switch/import + EdDSA 服务鉴权；54 passed / 4 skipped（无库） | ✅ 真实复习提交触发 compute 并推进间隔；写入接口生产已关闭（403/40005） | ✅ B 机 systemd（`train-service.service`，127.0.0.1:8005；仅回环，不经网关；见 §1.9） | A |
-| read-service | B | ✅ | ✅ 4 表（`articles` 加 `author`/`source_url`/`license`） | ✅ 55 篇公版文章（4 级） | ✅ TS/Fastify/Kysely：8 接口 + EdDSA/JWKS + service token 自取 + 统一信封/降级；85 passed / 6 skipped（91 用例），typecheck/build 通过 | 🚧 7/8 真实可用；notebook 因 srs 501 逐条进入 `failed[]`，待生词本获批 | ✅ B 机 systemd（`read-service.service`，127.0.0.1:3003，网关 `/read/*`；旧 8010 实例已替换；见 §1.9） | B |
+| read-service | B | ✅ | ✅ 4 表（`articles` 加 `author`/`source_url`/`license`） | ✅ 55 篇公版文章（4 级） | ✅ TS/Fastify/Kysely：8 接口 + EdDSA/JWKS + service token 自取 + 统一信封/降级；86 passed / 6 skipped（92 用例），typecheck/build 通过 | ✅ 8/8 接口真实可用；生词本改走 srs internal add 并经网关验收（69/69，§1.13；D2/D6 不进入复习队列，原始 P0 第2条仍不称全通过） | ✅ B 机 systemd（`read-service.service`，127.0.0.1:3003，网关 `/read/*`；旧 8010 实例已替换；见 §1.9/§1.13） | B |
 | stats-service | A | ✅ P0 设计已合并（[设计稿](../services/stats-service/design/stats-service-设计稿.md)；docs/02 §7 字段级定义） | ✅ 1 表（P0 不读不写，见 docs/03 §6） | — | ✅ Python 3.12 / FastAPI + asyncpg：P0 today/curve、EdDSA 用户鉴权、service token 取 SRS；109 passed | ✅ `/stats/today`、`/stats/learning/curve` 经网关真实数据 | ✅ B 机 systemd（`stats-service.service`，127.0.0.1:8004，网关 `/stats/*`；见 §1.10） | A |
 
 > 负责人按 [04-dev-handbook.md](04-dev-handbook.md) 第 1 节填的 A/B 代号，**请两位确认后替换成名字**。
@@ -77,7 +77,7 @@
 | WordNet / Tatoeba 例句与关系 | [17](17-WordNet数据装载.md)、[18](18-Tatoeba例句补充.md) | PR #33/#34；71,434 例句（覆盖 16,417 词）、21,723 关系 |
 | BAWF 词根 | [19](19-词根数据装载.md) | PR #35；3,713 词素、9,323 词有主词根 |
 
-> （2026-12-14 当时状态）服务代码后已补齐：srs/user/word/read/train 均已上线。2026-12-16 四服务主链路见 §1.9；生词本仍阻塞。该时点 stats 未开工，随后 P0 已于 §1.10 上线。
+> （2026-12-14 当时状态）服务代码后已补齐：srs/user/word/read/train 均已上线。2026-12-16 四服务主链路见 §1.9；生词本仍阻塞。该时点 stats 未开工，随后 P0 已于 §1.10 上线；生词本 501 后续已在 §1.13 解除。
 
 ### 1.5 进行中
 
@@ -136,12 +136,24 @@
 - **新发现缺陷（未在本次验收修复）**：**BUG-F1（user-service）** `GET/PUT /users/me/settings` 的 `updated_at` 把 `svc_user.user_settings.updated_at`（timestamp without time zone，Asia/Shanghai 本地墙钟）标成 `Z`；示例 API `2026-12-16T14:07:14.925Z`，同时 DB 真 UTC 为 06:07:14Z（+8h）。**BUG-F2（srs→train）** 上述首个新词首评 `degraded:true` 且 stability/difficulty=null；随后健康探活/手动 compute 200；再提交另一新词 `w_00005540` 返回 `degraded:false`、stability2.3065/difficulty2.118104；train 日志只有 14:11:00.965 JWKS GET 200、无 compute 完成，默认 timeout 300ms；重启后首条复习没有再复现，根因未确认，已入 §3 B-17/B-18。
 - **清理**：删除本次一次性用户的 auth accounts1/auth_sessions5、user_settings1、srs review_records43/user_words20/daily_draws1、read canvas1，stats 无行（daily_snapshots 始终 0）；复核 `svc_auth` accounts=0/auth_sessions=0/service_clients=3，`svc_user.user_settings=0`，`svc_srs` books=8 其余表 0，`svc_read` articles=55 画布/阅读日志=0，`svc_stats.daily_snapshots=0`；远程临时文件已删，保留 root-only 部署备份。
 
-### 1.12 srs-service 生词本 501 设计稿（待评审，尚未实现，2026-12-16）
+### 1.12 srs-service 生词本 501 设计稿（已批准并实现，见 §1.13）
+
+> 以下为设计 PR 时点记录。owner 随后已批准并通过 [已批准设计稿](../services/srs-service/design/srs-notebook-设计稿.md) 实施，当前状态与验收见 §1.13。
 
 - **要解的阻塞**：全链路验收中 `POST /read/articles/a_000037/notebook` 返回 HTTP 200 包络但 `added:[]`、`failed:[{word_id:"w_00000545",code:90003,message:"srs-service responded 501"}]`，`GET /srs/notebook` 直接 501/90001。`notebook_entries` 未获批，四个路由 handler 全部是占位；v2 设计只剩「一用户+词一行、软删、可重加」建议，没字段/约束/索引/回滚；`docs/03` §3.7 还是 v1 bigint 字段；v1 docs09 的 40004 与 v2 不兼容；read 现状仍用用户 token 调公开 add。
 - **只出设计，尚未写实现**：新增 [srs-notebook-设计稿](../services/srs-service/design/srs-notebook-设计稿.md)（状态待评审），冻结 D1–D9：只加 `svc_srs.public.notebook_entries`，一 `(user_id, word_uid)` 一行，`removed_at` 软删，再 add 复用；每次 add 覆盖最近 `source` 并刷新 `added_at`（持续 active 重加也刷新）；公开 source=`srs|reading|manual`，内部只接受 `reading`；删除对不存在/已删也 200 `removed:true`（v1 40004 作废）；不创建 `user_words`/`review_records`/`daily_draws`、不调 train、不查 word-service/无跨库 FK。
-- **目标表与接口**：设计目标 DDL 见 [docs/03 §3.7](03-db-schema.md#37-notebook_entriesv2-生词本扩展位设计待评审尚未建表) 与设计稿 §2.2：`user_id bigint`、`word_uid varchar(32)`、`source varchar(16) CHECK`、`added_at/removed_at timestamp without time zone`，UTC 表达式 `now() AT TIME ZONE 'UTC'`，唯一 `(user_id,word_uid)`，两个 active 部分索引，属主 `svc_srs`。目标契约见 [docs/02 §4.2](02-api-contract.md#42-生词本目标契约待评审当前仍-501)：用户 `GET /srs/notebook?source=&page=&page_size=`（active、`added_at DESC, word_uid DESC`、含 total）、`POST /srs/notebook/add`（原子 upsert，返回 word_id/source/added_at）、`DELETE /srs/notebook/{word_id}`（幂等软删）；内部 `POST /srs/internal/notebook/add` 仅 service token `srs:notebook:write`，body `{user_id:<number>,word_id,source:"reading"}`。read 实现时改用 `ServiceTokenProvider` 调 internal，不再透传用户 Authorization，响应形状不变。
-- **审批与验收（未完成）**：设计稿 Q1–Q3 请 owner 明确批准 D1–D9、新表/DDL、给 read-service 的 service client 增 `srs:notebook:write` 并改走 internal；批准并合并设计 PR 后，才另开实现 PR 同交 migration + baseline、临时库回放、srs/read 测试、真实网关联调与清理（A1–A9）。本 PR 只改文档，**无代码、无 migration/baseline、无部署、没有可宣称通过的实现验收**；批准前 4 条路由仍 501，实施阻断登记 B-19。
+- **目标表与接口**：设计目标 DDL 见 [docs/03 §3.7](03-db-schema.md#37-notebook_entriesv2-生词本扩展表已建表并部署) 与设计稿 §2.2：`user_id bigint`、`word_uid varchar(32)`、`source varchar(16) CHECK`、`added_at/removed_at timestamp without time zone`，UTC 表达式 `now() AT TIME ZONE 'UTC'`，唯一 `(user_id,word_uid)`，两个 active 部分索引，属主 `svc_srs`。目标契约见 [docs/02 §4.2](02-api-contract.md#42-生词本已实现并部署)：用户 `GET /srs/notebook?source=&page=&page_size=`（active、`added_at DESC, word_uid DESC`、含 total）、`POST /srs/notebook/add`（原子 upsert，返回 word_id/source/added_at）、`DELETE /srs/notebook/{word_id}`（幂等软删）；内部 `POST /srs/internal/notebook/add` 仅 service token `srs:notebook:write`，body `{user_id:<number>,word_id,source:"reading"}`。read 实现时改用 `ServiceTokenProvider` 调 internal，不再透传用户 Authorization，响应形状不变。
+- **审批与验收（设计时点记录；后续见 §1.13）**：设计稿 Q1–Q3 请 owner 明确批准 D1–D9、新表/DDL、给 read-service 的 service client 增 `srs:notebook:write` 并改走 internal；批准并合并设计 PR 后，才另开实现 PR 同交 migration + baseline、临时库回放、srs/read 测试、真实网关联调与清理（A1–A9）。本 PR 只改文档，**无代码、无 migration/baseline、无部署、没有可宣称通过的实现验收**；批准前 4 条路由仍 501，实施阻断登记 B-19。
+
+### 1.13 srs-service 生词本实现、上线与真实数据验收（2026-12-16）
+
+- **依据与批准**：owner 于 2026-12-16 明确批准 [srs-notebook 设计稿](../services/srs-service/design/srs-notebook-设计稿.md) 的 D1–D9/Q1–Q3（并同意不必等待设计 PR 合并先实现）；设计 PR #66 已合并到 `b1368db`。实现分支 `feat/srs-notebook` 把 4 条既有路由从 501 占位替换为真实读写：`GET /srs/notebook`、`POST /srs/notebook/add`、`DELETE /srs/notebook/{word_id}` 与内部 `POST /srs/internal/notebook/add`；路径不变，未加自动收集/批量加入复习/历史事件。
+- **数据层**：新增 `svc_srs.public.notebook_entries`（owner `svc_srs`；`id` identity、`(user_id,word_uid)` 唯一、`source` CHECK、`added_at` UTC 默认、`removed_at` 软删；两个 active partial index），[migration](../db/migrations/202612161540__srs__add_notebook_entries.sql) 与 [03-svc_srs baseline](../db/baseline/03-svc_srs.sql) 同步（4→5 表）。用空临时库分别回放 old baseline→migration 与 new baseline，均得同构 5 表；临时库已删。B 机迁移前有 `pg_dump` schema 快照，未手改其他库/表。
+- **语义**：一用户一词一行；重复 add（包括仍 active）覆盖最近 `source`、刷新 `added_at`、清 `removed_at`；DELETE 只软删 active，重复/不存在均 200 `{word_id,removed:true}`（v1 40004 作废）。公开可写 source=`srs|reading|manual`，内部只接受 `reading`；身份只取已验签 token 数值 `sub`，公开 body 的 user_id 被忽略。**按已批准 D2/D6，生词本不创建 `user_words`/`review_records`/`daily_draws`、不调 train，也不因此进入复习队列；原 P0 第 2 条「加入生词本→次日复习」仍未实现/未通过，需另行设计验收。**
+- **鉴权与 read 改造**：read 的 `SrsPort.addNotebook` 不再透传用户 Authorization，改用自身 `ServiceTokenProvider` 的 service token 调内部 add；auth 的 read-service client 仅新增 `srs:notebook:write`，其他服务没有该 scope。网关对 `/srs/internal/*` 仍是 403/30001；read 用户响应仍 `{added,failed,total,succeeded}`，部分失败不丢整包。负例：用户 token 打 internal、service token 打 public、缺 scope 的 service token 均 403/30001；无 token 401/20001；非法 page/source/word/user_id、内部 source 非 reading 为 400/10001。
+- **测试与部署**：srs `go test -count=1 ./...` 本地 **31 passed / 1 skipped**（需 `SRS_TEST_DATABASE_URL` 的真库集成用例，真实库由 A1–A9 验收覆盖），0 fail；read `npm test` **86 passed / 6 skipped（92）**，typecheck/build 通过。B 机更新 `/opt/srs-service/srsd`（sha256 `2c5160a59e9c6c6283ce08932e328a82461132701b952b753b4915176aef5419`）与 read dist 并重启；生词本 migration 已应用，8 unit active/running、`NRestarts=0`，仅 gateway `0.0.0.0:80`，服务端口仍全回环。
+- **真实网关验收（08:34–08:45Z，一次性用户 u_000012 与 u_000013）**：**69/69 断言通过**，脱敏证据在 ignored `.local/notebook-acceptance-evidence.json`（sha256 `31ea16850d00c19510614aac82827adb343c3fc97ae8b93fb7c89298ea616abd`，不入库）。覆盖 A1 schema/migration；A2 空列表、排序、分页、过滤及非法 query；A3 add/重加（一行、source/added_at 刷新、UTC 时间，学习三表仍 0）；A4 软删幂等、重加复用同 id；A5 两用户隔离与鉴权/scope/gateway 负例；A6 经网关 `POST /read/articles/a_000037/notebook` 加 `w_00000545` 得 `added:[w_00000545], failed:[], total:1, succeeded:1`，`GET /srs/notebook?source=reading` 与 DB 可读、无 501；A7 internal 非法参数 400；A8 8 并发 add 得单一 active 行且 UTC 不随 X-User-TZ；并发/DB session 非 UTC 下时间仍正确。
+- **清理/收尾**：删除两个一次性用户的 auth accounts/sessions、user_settings、srs 全部测试数据与 read 残余后，复核 accounts=0/auth_sessions=0/service_clients=3，user_settings=0，`svc_srs` books=8 / user_words=0 / review_records=0 / daily_draws=0 / notebook_entries=0，read articles=55 / canvas=0 / logs=0，stats.daily_snapshots=0；8 服务 active，监听与基线与验收前一致。远程 staging/临时文件已删，仅留 root-only 部署备份。该 69/69 是生词本范围，不代表原始四服务 P0 全绿。
 
 ## 2. 交汇接口（改动必须双方确认）
 
@@ -150,7 +162,7 @@
 | X1 | srs → word | 取词详情 / 批量简版 | 契约已写 | 无 |
 | X2 | read → srs | 批量查学习状态（判定生词） | 契约已写，已按 `POST /srs/internal/states/batch` 实现并经真实阅读请求联通；旧 GET 端点 deprecated | 无 |
 | X3 | trainer → srs | 导出复习记录（P2 训练入口） | ✅ 参数与字段白名单已定义（[02](02-api-contract.md) §4.1） | 无 |
-| X4 | read → srs | 生词本内部写入（`POST /srs/internal/notebook/add`，`srs:notebook:write`） | 🟡 待评审设计（§1.12）；当前仍 501，read 仍用用户 token 调公开 add | owner 批准 D1–D9 与新增 `notebook_entries`（B-19） |
+| X4 | read → srs | 生词本内部写入（`POST /srs/internal/notebook/add`，`srs:notebook:write`） | ✅ 2026-12-16 已实现并经网关验收（§1.13）：read 改自身 service token，不再透传用户 token | 无（D2/D6：不写学习记录、不进入复习队列） |
 
 ## 3. 阻塞项
 
@@ -174,20 +186,20 @@
 | B-16 | stats-service 旧快照没有时区键，`study_minutes`/`reading_count`/`avg_new_word_rate` 无可信数据源；read 不写 `reading_logs`，SRS 无 `degraded`；`/stats/reading`、`/stats/model/effect` 无法交付 | stats P0 设计 | A 线（设计 PR #63 已合并） | 🟡 P0 已实现并部署（2026-12-16，§1.10）：today/learning curve 实时聚合（[stats 设计稿](../services/stats-service/design/stats-service-设计稿.md)），`daily_snapshots` 不读不写、无 DDL；P1 forecast 仅冻字段未实现，reading/model effect 仍阻塞，另找上游补齐后再立契约 |
 | B-17 | user-service 设置响应的 `updated_at` 把 Asia/Shanghai 本地墙钟标成 UTC（示例 API 2026-12-16T14:07:14.925Z = 真 UTC 06:07:14Z，快 8 小时） | 前端显示/比较用户设置时间 | A 线修复 | ⛔ 2026-12-16 全链路验收发现，详见 §1.11 |
 | B-18 | 首评偶发 `degraded:true`：`w_00000892` 首评 200 但 stability/difficulty=null，随后同用户其他首评、手动 compute 与重启后首次复习均正常未复现；根因待查 | srs 首评质量/统计 | A 线排查 | ⛔ 2026-12-16 全链路验收发现，详见 §1.11 |
-| B-19 | srs 生词本 4 条路由当前全部 501：`notebook_entries` 未获批/未建表；v1 docs09 的 40004 与 v2 冲突；read 仍用用户 token 调公开 add | srs/read P0 第 2 条验收 | A 线 owner（数据层 + service scope） | 🟡 设计稿待评审：[srs-notebook-设计稿.md](../services/srs-service/design/srs-notebook-设计稿.md)（§1.12）；目标新增 1 表 + 2 partial index，read 改 service token；**未获批准前不写 SQL/代码**，当前仍 501 |
+| B-19 | srs 生词本 4 条路由原为 501：`notebook_entries` 未建表；v1 40004 与 v2 冲突；read 仍用用户 token 调公开 add | srs/read P0 第 2 条验收 | A 线 owner（数据层 + service scope） | ✅ 2026-12-16 已解决：owner 批准 [srs-notebook-设计稿](../services/srs-service/design/srs-notebook-设计稿.md)；加 1 表 + 2 partial index、4 路由与 read internal service token 上线，69/69 真实验收（§1.13）。D2/D6 明确不创建学习记录/不进复习队列，原 P0「次日复习」另有缺口 |
 
 ## 4. 基础设施
 
 | 项 | 状态 | 证据 |
 |---|---|---|
 | 库 + 服务角色 | ✅ | 7 库 7 角色已建（`svc_auth` 于 2026-12-15 建库/建表）；已分别验证跨库连接被拒；口令在 `.local/db-credentials.tsv`（gitignore） |
-| 表结构版本化 | ✅ | [db/baseline/](../db/baseline/) 7 份快照 + 角色创建脚本（含 `07-svc_auth.sql`，2026-12-15 B 机建库）；`svc_word` 4 表 / `svc_srs` 4 表；`svc_user` 于 2026-12-16 清理为仅 `user_settings` 1 张空表，旧 `users`/`current_book_id`/FK 已删除 |
+| 表结构版本化 | ✅ | [db/baseline/](../db/baseline/) 7 份快照 + 角色创建脚本（含 `07-svc_auth.sql`，2026-12-15 B 机建库）；`svc_word` 4 表 / `svc_srs` 5 表（2026-12-16 加 `notebook_entries`：migration + baseline 同步）；`svc_user` 于 2026-12-16 清理为仅 `user_settings` 1 张空表，旧 `users`/`current_book_id`/FK 已删除 |
 | FSRS 冷参数 | ✅ | `svc_train` 以自己角色执行 [seeds/01](../seeds/01_fsrs_params_universal.sql)，重复执行仍为 1 行 |
 | 词表分档 | ✅ | v2 装载 17,178 词，`freq_band` 按 `freq_rank` 分档（rank≤3000 / ≤5000 / 其余），见 [16](16-数据装载决策.md) §1.5；旧 6000 词重切 SQL（[seeds/02](../seeds/02_word_freq_band.sql)）保留为历史 |
 | 技术栈（**按服务定**） | ✅ | 全部定稿：Python（train / trainer / stats）、Go（auth / user / srs）、TypeScript（word / read）；见 [技术栈选定.md](../技术栈选定.md) 与 §4.1 |
 | 训练部署形态 | ⬜ | 计划：离线 trainer 跑 GPU 机，P2 落地；B 机不跑训练（内存不够） |
 | B 机容器 | ⬜ | `docker ps` 为空 |
-| 代码部署 | ✅ | auth/user/srs/word/read/train/stats 七个服务已部署 B 机（systemd + 回环 `8001`/`8002`/`8003`/`3002`/`3003`/`8005`/`8004`）；开发期网关 `retain-gateway` 已上线（`:80`，`/auth/*`→8001、`/users/*`→8002、`/srs/*`→8003、`/words/*`→3002、`/read/*`→3003、`/stats/*`→8004；各 `/internal/*` 与 `/auth/healthz`、`/words/healthz|readyz` 为 403；train 仅回环不暴露；其余 → gift-web 8090）。stats P0 验收见 §1.10。 |
+| 代码部署 | ✅ | auth/user/srs/word/read/train/stats 七个服务已部署 B 机（systemd + 回环 `8001`/`8002`/`8003`/`3002`/`3003`/`8005`/`8004`）；开发期网关 `retain-gateway` 已上线（`:80`，`/auth/*`→8001、`/users/*`→8002、`/srs/*`→8003、`/words/*`→3002、`/read/*`→3003、`/stats/*`→8004；各 `/internal/*` 与 `/auth/healthz`、`/words/healthz|readyz` 为 403；train 仅回环不暴露；其余 → gift-web 8090）。stats P0 验收见 §1.10；2026-12-16 生词本 migration 与 srs/read 新版已上线，见 §1.13。 |
 | 迁移工具 | 🟡 | 已随技术栈定：Python→Alembic、Go→goose、TypeScript→node-pg-migrate；当前仍手写 SQL + 定期 squash，流程见 [db/README.md](../db/README.md) |
 
 ### 4.1 各服务技术栈
@@ -201,8 +213,8 @@
 | trainer（离线，GPU 机） | Python（PyTorch） | ✅ 已定 |
 | user-service | Go（chi + pgx） | ✅ v2 已部署 B 机（旧 Python 已删；见 §1.8） |
 | word-service | TypeScript（Node.js + Fastify + zod + Kysely） | ✅ 已部署 B 机（见 §1.9） |
-| srs-service | Go（chi + pgx） | 🚧 v2 Go 已部署 B 机；生词本 501 阻塞（见 §1.11） |
-| read-service | TypeScript（Node.js 22 + Fastify + zod + Kysely） | 🚧 已部署 B 机（7/8 P0；notebook 阻塞，见 §1.11） |
+| srs-service | Go（chi + pgx） | ✅ v2 Go 已部署 B 机；生词本已实现上线（§1.13） |
+| read-service | TypeScript（Node.js 22 + Fastify + zod + Kysely） | ✅ 已部署 B 机；生词本已接 srs internal add（§1.13；D2/D6 不进入复习队列） |
 | stats-service | Python（FastAPI + asyncpg） | ✅ P0 已实现并部署 B 机（127.0.0.1:8004，网关 `/stats/*`；109 passed；见 §1.10） |
 | auth-service | Go（chi + pgx/sqlc） | ✅ 已定（Go 核心已实现，sqlc/goose 待接） |
 

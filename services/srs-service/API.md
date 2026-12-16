@@ -2,10 +2,10 @@
 
 > 给**调用方**看的：从哪儿取、传什么、拿回什么。字段与当前分支实现同步。
 > 实现依据：[srs-service v2 重写设计稿](design/srs-service-v2重写设计稿.md)；跨服务契约权威为 [docs/02-api-contract.md](../../docs/02-api-contract.md) §4，冲突时以契约为准并提 issue。
-> 本文对应当前 Go v2 实现（[PR #58](https://github.com/Taler97/retain-the-word/pull/58) 已合并）；2026-12-16 已在 B 机部署（`127.0.0.1:8003`，网关 `/srs/*`）。旧 Python 实现已删除。
+> 本文对应当前 Go v2 实现（[PR #58](https://github.com/Taler97/retain-the-word/pull/58) 已合并）；2026-12-16 已在 B 机部署（`127.0.0.1:8003`，网关 `/srs/*`），同日生词本按获批设计实现上线（[docs/05 §1.13](../../docs/05-progress.md)）。旧 Python 实现已删除。
 
 - 前缀：`/srs`；默认监听 `:8003`（`SRS_LISTEN_ADDR` 可改；2026-12-16 已把冲突的 :8002 改为 :8003）。健康检查在根路径，不加 `/srs`。
-- 内容：词书、今日任务、抽词、新词/复习会话、跳过、单词状态、连续天数，以及内部状态/训练导出。
+- 内容：词书、今日任务、抽词、新词/复习会话、跳过、单词状态、连续天数、生词本，以及内部状态/训练导出。
 
 ## 0. 快速上手
 
@@ -46,7 +46,7 @@ curl -s -X POST "http://127.0.0.1:8003/srs/internal/states/batch" \
 - 请求头：`Authorization: Bearer <token>`（Bearer 不区分大小写）。不接受 `X-User-Id`、`X-Internal-Token` 等旁路身份头。
 - 缺 token / 非法 / 验签失败 → `401` + `20001`；token 过期 → `401` + `20002`；用错 token 类型或缺 scope → `403` + `30001`。
 - 用户路由可带 `X-User-TZ: Asia/Shanghai`（IANA 时区名），影响本地日期、日界和新词/复习的次日时间；缺失或非法时回退服务默认时区（`SRS_DEFAULT_TZ`，默认 `Asia/Shanghai`）。内部路由不使用该头。
-- scope：状态批量与旧分页要 `srs:states:read`；训练导出要 `srs:reviews:export`；生词本内部写入预留 `srs:notebook:write`。
+- scope：状态批量与旧分页要 `srs:states:read`；训练导出要 `srs:reviews:export`；生词本内部写入要 `srs:notebook:write`（仅授予 read-service）。
 
 ### 1.2 格式约定
 
@@ -75,11 +75,11 @@ curl -s -X POST "http://127.0.0.1:8003/srs/internal/states/batch" \
 | POST | `/skip/{word_id}` | 跳过当前新词 | 用户 |
 | GET | `/state/{word_id}` | 单词状态 | 用户 |
 | GET | `/streak` | 学习连续天数 | 用户 |
-| GET / POST / DELETE | `/notebook`、`/notebook/add`、`/notebook/{word_id}` | 生词本（当前均 501） | 用户 |
+| GET / POST / DELETE | `/notebook`、`/notebook/add`、`/notebook/{word_id}` | 生词本列表 / 添加 / 软删（已实现） | 用户 |
 | POST | `/internal/states/batch` | 批量查学习状态 | 服务 `srs:states:read` |
 | GET | `/internal/states/{user_id}` | 旧状态分页（已弃用） | 服务 `srs:states:read` |
 | GET | `/internal/reviews/export` | 训练数据导出 | 服务 `srs:reviews:export` |
-| POST | `/internal/notebook/add` | 生词本内部写入（当前 501） | 服务 `srs:notebook:write` |
+| POST | `/internal/notebook/add` | 生词本内部写入（仅 read-service） | 服务 `srs:notebook:write` |
 | GET | `/healthz`、`/readyz`（无 `/srs` 前缀） | 存活 / 数据库就绪 | 无 |
 
 ## 3. 词书、今日与抽词
@@ -513,20 +513,36 @@ curl -s -X POST "http://127.0.0.1:8003/srs/internal/states/batch" \
 - `longest`：全部历史里最长连续天数。
 - `active_today`：今天（本地日界）是否至少有一条评分记录。
 
-## 6. 生词本（当前 501；目标契约待评审）
+## 6. 生词本（已实现并部署）
 
-> 2026-12-16 已提交待评审设计 [srs-notebook-设计稿](design/srs-notebook-设计稿.md)：目标 GET 列表（`source`/分页/total）、POST upsert、DELETE 幂等（旧 40004 作废）、内部 add 只给 read-service 的 service token `srs:notebook:write`。**在 owner 批准并实现前，本节以下 501 仍是实际行为，不可按设计联调。**
-
-以下路由存在且**已验证鉴权**，但 `notebook_entries` 扩展表尚未获批，当前一律 `501`：
+按已批准的 [srs-notebook-设计稿](design/srs-notebook-设计稿.md) 实现；2026-12-16 经网关真实用户验收 69/69 通过，见 [docs/05 §1.13](../../docs/05-progress.md)。接口字段以 [docs/02 §4.2](../../docs/02-api-contract.md#42-生词本已实现并部署) 为准，本节是调用速查。
 
 | 方法 | 路径 | 鉴权 |
 |---|---|---|
-| GET | `/srs/notebook` | 用户 token |
+| GET | `/srs/notebook?source=&page=&page_size=` | 用户 token |
 | POST | `/srs/notebook/add` | 用户 token |
 | DELETE | `/srs/notebook/{word_id}` | 用户 token |
-| POST | `/srs/internal/notebook/add` | 服务 token + `srs:notebook:write` |
+| POST | `/srs/internal/notebook/add` | 服务 token + `srs:notebook:write`（仅 read-service） |
 
-错误体：HTTP `501`，`{"code":90001,"message":"生词本暂不可用：notebook_entries 扩展表尚未获批","data":null}`。路由在鉴权通过后立即返回，不解析请求体，因此没有可用的请求字段约定。在数据层审批并实现前，调用方不要依赖这些接口。
+**GET `/srs/notebook`**：`source` 可选，仅接受 `srs` / `reading` / `manual`；`page` 默认 1、须为正整数；`page_size` 默认 20、范围 1–100。不合法的参数 → 400 + 10001。只返回 `removed_at IS NULL` 的当前收藏，`total` 是应用 source 过滤后的总数，不受当前页影响；超出末尾的页返回 200 + `items: []`（total 不变）。排序固定 `added_at DESC, word_uid DESC`。
+
+```json
+{ "items": [ { "word_id": "w_00000001", "source": "srs", "added_at": "2026-12-16T08:36:23.517Z" } ], "page": 1, "page_size": 20, "total": 1 }
+```
+
+**POST `/srs/notebook/add`**：body 必填 `word_id`（`^w_[0-9]{8}$`）和 `source`（`srs` / `reading` / `manual`）；非法 → 400 + 10001。身份只取已验签 token 的数值 `sub`，body 自报 `user_id` 被忽略。同一用户同一词只有一行：重复 add 无论原行是否已软删，都执行原子 upsert，更新 `source` 与 `added_at`、清空 `removed_at` 并返回同一行；因此重复 add 会刷新时间和来源（最后一次写入为准，不是严格幂等）。响应 `data`:
+
+```json
+{ "word_id": "w_00000001", "source": "srs", "added_at": "2026-12-16T08:36:23.517Z" }
+```
+
+**DELETE `/srs/notebook/{word_id}`**：软删除（只置 `removed_at`，不删行），响应 `{"word_id":"w_00000001","removed":true}`。合法 ID 即使原本未收藏或已删也返回 HTTP 200 + code 0（幂等成功；重复删除不会刷新原 `removed_at`）；路径 ID 非法 → 400 + 10001。v1 的“未收藏 40004”已作废。
+
+**POST `/srs/internal/notebook/add`**（read-service 专用）：body 为 `{"user_id": 12, "word_id": "w_00000001", "source": "reading"}`；`user_id` 必须是正整数 JSON number（不是字符串），`word_id` 同上，`source` 只允许 `reading`，否则 400 + 10001。它执行与公开 add 相同的 upsert 并返回同一 shape。用户 token 调内部路由、服务 token 调公开路由、或 service token 无 `srs:notebook:write` → 403 + 30001。网关对 `/srs/internal/*` 保持 403/30001；内部调用走回环。read-service 已改用自身 ServiceTokenProvider 调此路由，响应仍为 `{added,failed,total,succeeded}`（部分失败保留），不再透传用户 Authorization。
+
+**边界（D2/D6）**：生词本只做收藏；list/add/delete 都不会创建 `user_words` / `review_records` / `daily_draws`，不调 train，也不改变复习资格、连续天数或统计。不实现自动收集、批量送入复习或历史来源多行；原 P0 判定中“加入生词本→次日复习队列”的队列段仍未实现，需另立设计验收。
+
+错误：无/非法 token → 401 + 20001；过期 → 401 + 20002；service token 用于用户路由或用户 token 用于内部路由/缺 scope → 403 + 30001；参数或 JSON 非法 → 400 + 10001；数据库失败 → 500 + 90001（不泄露 SQL）。响应永不返回自增 `id`、`user_id` 或 `removed_at`。
 
 ## 7. 内部接口
 
@@ -642,7 +658,7 @@ curl -s -X POST "http://127.0.0.1:8003/srs/internal/states/batch" \
 
 ## 8. 当前联调前提与已知阻塞
 
-- **已部署 B 机；2026-12-16 四服务真实链路验收 7/8，通过除外均正常、生词本阻断**：PR #58 的 Go 实现自 2026-12-16 起以 systemd `srs-service.service` 运行在回环 `127.0.0.1:8003`，经网关 `/srs/*` 暴露用户路由；`/srs/internal/*` 在网关返回 403/30001（可直接回环并带相应 service token 调用）。同日 word-service / train-service 已上线并接入真实复习、抽词、查词链路；通过证据与仍开放的 501 生词本、降级导出缺口见 [docs/05 §1.9](../../docs/05-progress.md)。
+- **已部署 B 机（2026-12-16）**：PR #58 的 Go 实现以 systemd `srs-service.service` 运行在回环 `127.0.0.1:8003`，经网关 `/srs/*` 暴露用户路由；`/srs/internal/*` 在网关返回 403/30001。同日 word-service / train-service 上线并接入真实复习、抽词、查词链路。早期四服务真实链路验收见 [docs/05 §1.9](../../docs/05-progress.md)（当时生词本阻断）；生词本随后按获批设计实现、部署并经真实网关验收 69/69，见 [docs/05 §1.13](../../docs/05-progress.md)。按 D2/D6，生词本不进入复习队列，原 P0 第 2 条整条仍不能算通过。
 - **user-service v2 已对齐并部署（2026-12-16）**：Go 设置服务接收 auth-service 签发、EdDSA/JWKS 验签的用户 token，读写 `current_book_uid`；旧 `users`、`current_book_id`、外键已按获批 migration 删除，SRS 仍不直连 `svc_user`。B 机经网关的 `POST /srs/books/b_cet4/join` 已用真实用户 token 写入，user-service 内部 service token 读回一致，同一用户 `GET /users/me/settings` 看到 `current_book_uid=b_cet4`；临时账号/会话/设置已清理。
-- **生词本未实现**：见 §6，等表结构审批；[生词本设计稿](design/srs-notebook-设计稿.md) 待评审，当前仍 501。
+- **生词本已实现但仅收藏**：见 §6 与 [生词本设计稿](design/srs-notebook-设计稿.md)；4 条路由不再 501，2026-12-16 网关验收 69/69 通过。D2/D6 的复习队列边界见 [docs/05 §1.13](../../docs/05-progress.md)。
 - **降级样本导出缺口**与 `fsrs_version` 恒 null：见 §7.3，等数据层确认。
