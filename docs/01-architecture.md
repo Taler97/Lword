@@ -55,7 +55,7 @@
 - `srs-service` → `word-service`（抽词后取详情）、`train-service`（评分后算下次间隔）
 - `read-service` → `word-service`（词元归一、取词义）、`srs-service`（查学习状态判定生词）
 - `trainer`（离线，GPU 机）→ `srs-service`（只读导出复习记录）、`train-service`（回传 `model.json`）
-- `stats-service` → `srs-service` / `read-service` / `train-service`（聚合）
+- `stats-service` → `srs-service`（P0 只读 `reviews/export` + `states/batch` 做实时聚合）；对 read/train 的聚合在 P1/P2 尚未立契约，见 [stats 设计稿](../services/stats-service/design/stats-service-设计稿.md)
 - 所有资源服务 → `auth-service`（JWKS 验签公钥 / 用 service client 凭证换 service token）
 - `srs-service` → `user-service`（读设置、写 `current_book_uid`；用户路由透传用户 token，内部读取走 service token）
 
@@ -71,7 +71,7 @@
 | srs-service | svc_srs | 词书绑定、学习状态、复习记录、会话、生词本 | 16 |
 | train-service | svc_train | 参数、compute、模型启用 | 7 |
 | read-service | svc_read | 文章、词元索引、画布标注 | 11 |
-| stats-service | svc_stats | 每日快照、模型效果对比 | 5 |
+| stats-service | svc_stats | P0 不落库（旧 `daily_snapshots` 预留不读不写），设计待评审 | 2（P0 设计） |
 
 ## 5. 边界红线（死规定）
 

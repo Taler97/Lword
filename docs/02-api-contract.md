@@ -658,17 +658,98 @@ word-service 不可用或超时 → `502` + `90003`（**本端点不降级**：�
 |---|---|---|
 | `GET /healthz` | `{"status":"ok","service":"read-service"}` | 进程不在即无响应 |
 | `GET /readyz` | `{"status":"ready","db":"up"}`，含一次 DB `SELECT 1` | `503` + `90002` |
+
 ## 7. stats-service（前缀 `/stats`）
 
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| GET | `/today` | 今日概览 |
-| GET | `/learning/curve` | 长期学习曲线 + 掌握度分布 |
-| GET | `/review/forecast` | 未来 7 天到期量 |
-| GET | `/reading` | 阅读数据 |
-| GET | `/model/effect` | 模型效果对比（P2） |
+> 2026-12-16 设计待评审（[设计稿](../services/stats-service/design/stats-service-设计稿.md)）；尚未实现。P0 先冻结 `/today` 与 `/learning/curve`；P1 `/review/forecast` 一并定字段但不在 P0 交付。
 
-`stats-service` 只通过内部接口拉数据聚合，不写业务库。
+| 方法 | 路径 | 阶段 | 说明 |
+|---|---|---|---|
+| GET | `/today` | P0 | 今日概览，字段见 §7.2 |
+| GET | `/learning/curve` | P0 | 长期学习曲线 + 当前掌握度分布，见 §7.3 |
+| GET | `/review/forecast` | P1 | 未来 7 天到期量，见 §7.4；P0 不实现 |
+| GET | `/reading` | P1，⛔阻塞 | 数据源未就绪，**未冻结字段、不注册路由**，见 §7.5 |
+| GET | `/model/effect` | P2，⛔阻塞 | 无可用标识与模型，**未冻结字段、不注册路由**，见 §7.5 |
+
+`stats-service` 只通过内部接口拉数据聚合，不写业务库；P0 也不读写自己的 `svc_stats.daily_snapshots`，现算不落快照（见 [DB §6](03-db-schema.md#6-svc_stats统计服务库)）。未实现的保留路径不返回 HTTP 200 的空壳，路由不注册（按 §6.8 的 404 处理）。
+
+### 7.1 鉴权、时区与错误
+
+- 全部需 `Authorization: Bearer <user access token>`；用户 id 只取验签后正十进制 `sub` 对应的数字（`token_use=user`）。不接受 `X-User-Id`、query/body 的 `user_id`。无 token / 非法 → `401` `20001`，过期 → `401` `20002`。
+- 可选 `X-User-TZ` 是 IANA 时区名；缺失或非法回落 `STATS_DEFAULT_TZ`（默认 `Asia/Shanghai`），与 SRS 的回落一致；响应 `timezone` 是实际解析结果。`date/from/to` 均为该时区的本地日期，日界用 IANA 时区把本地零点换 UTC，不用固定 +8。
+- 响应统一信封，时间戳 `computed_at` 是 UTC RFC3339 毫秒。未知/多余 query、非法 `days` → `400` `10001`。SRS 超时、非 2xx 或不符合契约 → `502` `90003`，**不得**降级返回 0 或旧数据；真实空数据才返回 0 / `null`。
+- `streak_days` 与 SRS `/srs/streak.current` 同口径：按上述时区把 `reviewed_at` 分日去重；今天活跃则从今天往前数连续日，否则昨天活跃则从昨天往前数，都不活跃为 0。首次评分也算活跃，跳过不产生 review 记录。
+
+### 7.2 GET `/stats/today`
+
+无 query（仅通用头和可选 `X-User-TZ`）。`date` 是 `computed_at` 的本地日期。`data`：
+
+```json
+{
+  "date": "2026-12-16",
+  "timezone": "Asia/Shanghai",
+  "new_learned": 20,
+  "reviewed_count": 3,
+  "correct_rate": 0.6667,
+  "streak_days": 4,
+  "mastered_count": 31,
+  "computed_at": "2026-12-16T12:20:00.000Z"
+}
+```
+
+| 字段 | 类型 | 定义 |
+|---|---|---|
+| `date` | string | 本次响应对应的本地日期 `YYYY-MM-DD` |
+| `timezone` | string | 解析后的 IANA 时区 |
+| `new_learned` | integer | 当日 `state_before == null` 的 review 记录覆盖的不同 `word_id` 数（首次学习、按词去重） |
+| `reviewed_count` | integer | 当日 `state_before != null` 的 review 记录数（非首次复习，**不含**首次自评；每条提交计一次，含带 hint 和 `again`） |
+| `correct_rate` | number\|null | `reviewed_count == 0` 时 `null`；否则 `rating ∈ {hard,good,easy}` 的 `reviewed_count` 占比，四舍五入（ROUND_HALF_UP）到 4 位小数；`again` 不算对，首次自评不进分子分母 |
+| `streak_days` | integer | §7.1 的当前连续天数（全部历史，按该时区） |
+| `mastered_count` | integer | 当前 SRS states 中 `mastery == "mastered"` 的已学词数（全史当前状态，不随当日窗口变） |
+| `computed_at` | string | 本次实时计算时刻，UTC RFC3339 毫秒 |
+
+没有 `study_minutes` / `completion` / `memory_retention`：无计时打点或公式，不以 0 或别名代替。SRS 的 `reviews/export` 当前没有 `degraded` 字段，降级提交也按上面规则计数（不能用 interval 是否相等猜）。
+
+### 7.3 GET `/stats/learning/curve`
+
+Query：`days` 可选整数，默认 `30`，范围 `1–365`；越界或非法 → `400/10001`。`to` 是 `computed_at` 的本地日期，`from = to - (days-1)` 天。`data`（示例取 `days=2`；默认 30 时 `points` 有 30 项）：
+
+```json
+{
+  "from": "2026-12-15",
+  "to": "2026-12-16",
+  "timezone": "Asia/Shanghai",
+  "points": [
+    {"date":"2026-12-15","new_learned":0,"reviewed_count":0,"correct_rate":null},
+    {"date":"2026-12-16","new_learned":5,"reviewed_count":2,"correct_rate":0.5}
+  ],
+  "mastery_distribution": {"learning":12,"familiar":4,"mastered":1,"unknown":0,"total":17},
+  "computed_at": "2026-12-16T12:20:00.000Z"
+}
+```
+
+- `points` 恰有 `days` 项，含首尾、按日期升序、连续每个本地日期；没有记录的日期也为 `new_learned:0, reviewed_count:0, correct_rate:null`。每项日指标与 §7.2 同口径。
+- `mastery_distribution` 是 `computed_at` 时的**当前**状态（不是历史求和，也不随 `days` 缩小范围），只含 SRS `states/batch` 返回的已学词（`fsrs_state != null`）：`learning`/`familiar`/`mastered` 直接取 `mastery`；`unknown` 收 `mastery == null` 或未知值；`total` 为四者之和。未学的 `new` 不在 states 里，不能凑进分布。
+- 取数走现成内部接口：`GET /srs/internal/reviews/export`（scope `srs:reviews:export`，固定 `until=computed_at`，从 `1970-01-01T00:00:00Z` 起分页收齐记录）供日指标和 streak；取其全历史不同 `word_id`，用 `POST /srs/internal/states/batch`（scope `srs:states:read`，每次 ≤2000 个，数字 user_id）取当前状态。**不用**已 deprecated 的 `GET /srs/internal/states/{user_id}`，也不跨库。
+- 两次上游调用之间可能发生并发复习：export 固定 `until`，states 是调用时的当前快照；响应不承诺跨服务事务，`computed_at` 只标生成时刻。P0 每次全历史读取是早期方案的已知代价；大规模后应由 SRS 设计聚合接口，不在 stats 保存错误时区的快照。
+
+### 7.4 P1 GET `/stats/review/forecast`
+
+P0 不实现；无 query，鉴权/时区同 §7.1。由当前 SRS states 的 `next_review_at` 实时算，不建表。`data`：`timezone`、`today`（本地日期）、`computed_at`、`overdue_count`、`buckets`（恰 7 项，按本地日期从今天到第 6 天，含首尾升序，每项 `{date,due_count}`）。
+
+- `due_count` 是当前已学词中 `next_review_at` 落在该本地日窗口（本地 00:00 含至次日 00:00 不含）的数量。
+- `overdue_count` 是 `next_review_at < 今天本地零点` 的数量（昨天及更早）；不算进任何 bucket。今天已过期但仍在今天窗口内的仍算今天 bucket。`next_review_at == null` 不计；第 8 天及以后不返回。
+
+```json
+{ "timezone":"Asia/Shanghai", "today":"2026-12-16", "overdue_count":2,
+  "buckets":[{"date":"2026-12-16","due_count":5},{"date":"2026-12-17","due_count":0},{"date":"2026-12-18","due_count":1},{"date":"2026-12-19","due_count":0},{"date":"2026-12-20","due_count":0},{"date":"2026-12-21","due_count":0},{"date":"2026-12-22","due_count":0}],
+  "computed_at":"2026-12-16T12:20:00.000Z" }
+```
+
+### 7.5 未冻结的保留路径（不交付）
+
+- `GET /stats/reading`（P1，⛔）：read 当前不写 `reading_logs`，无 read 内部聚合接口和统计用 scope；文章 `estimated_minutes` 只是估算，不是实际阅读数据。字段与错误待 read 埋点及内部契约立好后另设计，不调用、不返回空壳。
+- `GET /stats/model/effect`（P2，⛔）：SRS export 无 `degraded` 标识、`fsrs_version` 恒 null，个性化模型未启用，无法隔离降级和版本；等 SRS 样本标识、train 真实 active 模型版本、足够样本后再设计。无表。
 
 ## 8. 核心调用链路
 
