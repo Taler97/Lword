@@ -2,14 +2,15 @@
 
 > 7 个服务 = 7 个独立库。无跨库外键、无跨库 JOIN。服务间数据关联靠 `user_id` / `word_id` 等业务 ID，通过接口传递。
 >
-> 身份域以本文 §1 为准（`svc_auth` + `svc_user`）；词/学习/阅读/统计域的 v2 变更以 [14-数据库设计v2.md](14-数据库设计v2.md)、[15-v2-跨库改造.md](15-v2-跨库改造.md) 与各服务 baseline 为准。
+> 身份域以本文 §1 为准（`svc_auth` + `svc_user`）；词/学习/阅读/统计域以本文对应各节、[db/baseline/](../db/baseline/) 与 [db/migrations/](../db/migrations/) 为准。[14-数据库设计v2.md](14-数据库设计v2.md)、[15-v2-跨库改造.md](15-v2-跨库改造.md) 已标为历史设计稿，仅供追溯；冲突时以本文和实际 baseline/migration 为准。
 
 ## 0. 全局约定
 
-- 主键全部 `bigint` 自增（内部用），对外暴露 `string_id`（如 `w_00000042`），防枚举爬虫
-- 所有表带 `created_at`、`updated_at`（`timestamp`）
-- 软删除用 `deleted_at`（`timestamp`，可空），唯一索引带 `deleted_at IS NULL` 条件
-- 时间列统一存 UTC
+- 以下为通用设计约定，**不是对现有每张表的逐列断言**；具体列、主键与索引以各节 DDL 和 [db/baseline/](../db/baseline/) 为准。
+- 内部主键以各节为准（多为 `bigint` identity）；对外只暴露带前缀的字符串 ID（如 `w_00000042`、`b_…`、`u_…`），防枚举。
+- 并非所有表都有 `created_at`/`updated_at`（例如 `svc_srs.notebook_entries` 用 `added_at`/`removed_at`）；新表在各自小节列明。
+- 软删除只在显式声明处使用（通常是可空 `removed_at`/`deleted_at`）；不要假定所有表都有软删列。
+- 时间列按各处声明存 UTC；`timestamp without time zone` 要靠应用写 UTC（如 `now() AT TIME ZONE 'UTC'`），不要依赖数据库 session 时区。
 
 ---
 

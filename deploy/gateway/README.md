@@ -2,18 +2,30 @@
 
 > 状态：开发期方案（HTTP + 服务器地址/路由，无域名/证书）。
 > 正式环境需要替换为 HTTPS（域名 + 证书）后再对外开放。
+>
+> **前端联调提醒（2026-12-16 文档对齐）**：当前 nginx 没有 CORS 响应头/OPTIONS 处理，浏览器不同源请求不能直接联调——前端开发走同源代理（B-20）；`client_max_body_size 64k` 低于 read 画布契约的 256KB 上限，大画布可能在网关层 413（B-21，未修）。见 [docs/05 §3](../../docs/05-progress.md#3-阻塞项)。
 
-## 路由
+## 路由（与 [nginx.conf](nginx.conf) 同步）
 
-- `/auth/*` → `127.0.0.1:8001`（auth-service）
-  - 对外只开放用户接口与 `/.well-known/jwks.json`
-  - `service-token`、`introspect`、`healthz` 在网关层 403，不暴露到公网
-  - `/auth/login`、`/auth/register` 在网关按 IP 限流（超出返回 JSON `429/20005`）
-- `/users/*` → `127.0.0.1:8002`（user-service；用户设置与模型状态）
-  - `/users/internal/*` 在网关 403/30001，不对外（服务自身仍校验 service token）
-- `/srs/*` → `127.0.0.1:8003`（srs-service；用户接口）
-  - `/srs/internal/*` 在网关 403/30001，不对外（服务自身仍按 scope 鉴权）
-- `/` → `127.0.0.1:8090`（gift-web 静态站；由原来的 `0.0.0.0:80` 迁到回环 8090，不直接对外）
+| 前缀 | upstream | 用途 |
+|---|---|---|
+| `/auth/*` | `127.0.0.1:8001` auth-service | 用户认证接口、JWKS；`service-token`/`introspect`/`healthz` 网关 403。`/auth/login`、`/auth/register` 按 IP 限流（429/20005） |
+| `/users/*` | `127.0.0.1:8002` user-service | 用户设置、模型状态占位接口 |
+| `/srs/*` | `127.0.0.1:8003` srs-service | 词书、今日计划、会话、生词本等用户接口 |
+| `/words/*` | `127.0.0.1:3002` word-service | 词条详情、搜索等用户读接口 |
+| `/read/*` | `127.0.0.1:3003` read-service | 文章、报告、画布、划词、生词本等用户接口 |
+| `/stats/*` | `127.0.0.1:8004` stats-service | P0 只读统计（today / learning curve） |
+| `/` | `127.0.0.1:8090` gift-web | 静态站（回环，不直接对外） |
+
+- `^/(users|srs|words|read|stats)/internal(/|$)` 在网关统一 403/30001；`/auth/service-token`、`/auth/introspect`、`/auth/healthz`、`/words/healthz|readyz` 也 403。服务自身仍校验 token/scope；网关不是唯一防线。
+- **train-service（8005）没有网关路由**，只供内网服务调用；不要尝试把前端接到 `/train/*`。
+- 当前配置**没有** CORS 白名单/响应头，也无 HTTPS 监听；它不能直接被不同源的浏览器前端调用。请求体上限见下方『已知限制』。
+
+## 已知限制（2026-12-16 对齐时记录，未在文档变更中修改配置）
+
+- **B-20，跨域与 TLS**：只监听 HTTP `:80`，无域名/证书，无 CORS 响应头；开发期请用同源反向代理，正式上线需配置域名、HTTPS 和明确的 CORS 策略。
+- **B-21，请求体上限**：`client_max_body_size 64k`，但 [docs/02 §6.5](../../docs/02-api-contract.md) 允许 read 画布序列化 ≤256KB（≤2000 项）。当前较大的画布经网关保存可能被 nginx 413 拒绝（非服务 JSON 信封）。需单独评审并验证网关上限，不要假定契约的 256KB 已可通过网关。
+- 登录/注册限流：网关按 IP 记 `429/20005`；接口自身错误码仍以 [docs/02](../../docs/02-api-contract.md) 为准。
 
 ## B 机部署（2026-12-15）
 
@@ -43,4 +55,5 @@
 
 - gift-web 的配置改动在其自己的文件 `/www/server/nginx/conf/gift-web.conf`（备份 `gift-web.conf.bak-20261215`），不在本仓库；
 - 开发期无 TLS/域名，仅用于联调；正式上线前必须启用 443 + 证书，并考虑把 80 重定向到 HTTPS；
-- 限流与鉴权在网关/服务两侧都保留，不要把网关当成唯一防线。
+- 限流与鉴权在网关/服务两侧都保留，不要把网关当成唯一防线；
+- 同步修 B-20（CORS/TLS）和 B-21（64k 请求体上限与画布 256KB 契约冲突）后再对外提供前端入口。

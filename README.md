@@ -39,27 +39,17 @@
 | [docs/05-progress.md](docs/05-progress.md) | **进度看板**：谁做到哪了、交汇接口状态、阻塞项 |
 | [docs/06-fsrs.md](docs/06-fsrs.md) | FSRS 调度规格：参数集、公式、评分映射、黄金用例 |
 | [docs/07-fsrs-architecture.md](docs/07-fsrs-architecture.md) | **FSRS 架构决策**：训练/ compute 分离、单一写者、降级策略 |
+| [docs/09-前端接口冻结清单.md](docs/09-前端接口冻结清单.md) | **前端接入索引**：当前可用接口、未交付项与联调限制 |
+| [docs/api/README.md](docs/api/README.md) | OpenAPI 快照索引：哪些现行、哪些已归档（字段仍以 docs/02 为准） |
 | [db/README.md](db/README.md) | 数据库基线、角色与迁移流程 |
 
 ## 快速开始
 
-```bash
-# 克隆
-git clone https://github.com/Taler97/retain-the-word.git
-cd retain-the-word
+当前后端 7 个服务与开发期网关已部署；状态和验收证据看 [docs/05-progress.md](docs/05-progress.md)，字段契约看 [docs/02-api-contract.md](docs/02-api-contract.md)，各服务本地启动见 [services/](services/) 下各自的 README。
 
-# 各服务独立实现，见 services/<service>/README.md
-```
+前端开发从 [docs/09-前端接口冻结清单.md](docs/09-前端接口冻结清单.md) 开始：其中列了已上线接口、缺口，以及当前网关的同源/CORS/请求体限制。机器可读快照的覆盖范围见 [docs/api/README.md](docs/api/README.md)。
 
-**本机一键起 srs + train（连真库，Windows）**：
-
-```powershell
-# 前置：PostgreSQL 已建 svc_srs / svc_train，灌过 db/baseline 与 seeds（步骤见 docs/08 本机落地实录）
-powershell -ExecutionPolicy Bypass -File scripts/dev-up.ps1
-
-# 跑一遍完整流程（抽词→学新词→次日到期→复习→记录），会自动建一个干净用户
-python scripts/smoke_srs.py --base http://127.0.0.1:8003
-```
+> `scripts/dev-up.ps1` 与 `scripts/smoke_srs.py` 是 v1 Python 过渡期的本地脚本，不再代表当前 Go v2 的启动或冒烟方式；不要按旧脚本判断当前服务能否启动。
 
 ## 协作
 

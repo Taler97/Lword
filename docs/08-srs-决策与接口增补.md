@@ -1,6 +1,7 @@
 # 08 · srs-service 决策冻结与接口增补（ADR）
 
-> 状态：**已冻结**，实现按此执行。任何一条要改，改这里 + 同步 `02-接口契约.md`，不要在代码里偷偷改。
+> **历史文档（v1 决策增补，原文保留，不作现行实施依据）。** 2026-12-15 srs Go v2 重写及之后实现已取代旧会话/字段口径；旧 `DELETE /srs/notebook/{word_id}` 的 40004 等已作废。现行字段只认 [docs/02-api-contract.md](02-api-contract.md)，前端接入见 [09-前端接口索引](09-前端接口冻结清单.md)，当前状态见 [docs/05-progress.md](05-progress.md)。保留本文用于追溯当时决策；与现行文档冲突时以现行文档为准。
+> 原状态（2026-12-11）：已冻结，实现按此执行。任何一条要改，改这里 + 同步 02，不要在代码里偷偷改。
 > 作者：srs 线（记单词）｜日期：2026-12-11
 
 本文件解决 `docs/00-总览.md` 里挂着的 B-1/B-2/B-6/B-9/X2 五个阻塞项，并把 PRD 里"看起来能做多种解释"的地方钉死成一种。
@@ -267,8 +268,10 @@ python -m pytest -q          # 177 passed（含 2 条真库用例）
 5. srs 读设置的三个字段固定为 `daily_new_words` / `hint_enabled` / `fsrs_model_kind`，失败回默认（20 / true / universal）。
 6. 未做（有明确归属）：refresh token、邮箱验证、找回密码（契约未定义）；`fsrs-model-status` 的训练进度占位 `not_started`（P2 接 `training_tasks`）。
 
-### 接口冻结（v1，2026-12-12）
+### 接口冻结（v1，2026-12-12；已作废，仅历史）
 
-- 前端可直接照抄的字段文档：**`docs/09-前端接口冻结清单.md`**（全部示例来自真实调用）。
-- 机器可读快照：`docs/api/srs-service.openapi.json`、`docs/api/train-service.openapi.json`，更新命令 `python scripts/dump_openapi.py`。
-- 冻结规矩：改路径/字段 → 先改 `docs/02` + 本文件 → bump 版本 → 同步 `docs/09` 与快照；B 线接口（word/user/read）也必须按同样包络与 ID 前缀出 openapi 后再联调。
+> **以下为当时做法，不再执行。** docs/09 已于 2026-12-16 重写为[现行前端接入索引](09-前端接口冻结清单.md)；旧 SRS OpenAPI 已归档为 [docs/api/archive/srs-service-v1.openapi.json](api/archive/srs-service-v1.openapi.json)，`scripts/dump_openapi.py` 不适用于当前 Go 服务。现行契约与机器可读规格状态见 [docs/02](02-api-contract.md) 与 [docs/api/README.md](api/README.md)。
+
+- 原记录：前端可直接照抄的字段文档是 v1 docs/09（其中 v1 示例已作废）。
+- 原记录：机器可读快照为 v1 srs 与 train；当前 srs 没有现行 OpenAPI 快照。
+- 原记录：改路径/字段 → 先改 docs/02 + 本文件 → bump 版本 → 同步 docs/09 与快照。

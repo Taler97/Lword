@@ -1,7 +1,7 @@
 # 05 · 进度看板
 
 > **唯一事实来源。** 每次 PR 顺手改自己那一行，review 时进度自动同步，不用开会问"你做到哪了"。
-> 最后更新：2026-12-16 16:50 CST（srs 生词本实现、上线与真实数据验收 §1.13；§1.12 为已批准设计历史）｜维护：两人共同
+> 最后更新：2026-12-16 17:08 CST（文档对齐：现行前端接入索引 §1.14；生词本实现验收见 §1.13，§1.12 为设计历史）｜维护：两人共同
 
 ## 0. 图例与"完成"的判定标准
 
@@ -37,7 +37,7 @@
 | FSRS-6 公式（唯一实现点） | [train/app/fsrs.py](../services/train-service/app/fsrs.py) | 25 个黄金用例，逐条对 [06](06-fsrs.md) §12 |
 | train HTTP（compute / curve / params / import / switch） | [train/app/main.py](../services/train-service/app/main.py) | 16 接口用例 + 4 真库用例 |
 | srs 编排（抽词 / 会话 / 提交 / 生词本 / 打卡 / 内部导出） | 原 `srs/app/`（已删除，历史 Python 实现） | 17 HTTP + 8 下游 + 5 真库 + 4 联调开关用例 |
-| 接口冻结 | [09-前端接口冻结清单.md](09-前端接口冻结清单.md) | 路径/字段/示例/错误码/鉴权，逐条标注 |
+| 接口冻结（v1 历史） | [09-前端接口冻结清单.md](09-前端接口冻结清单.md) | v1 路径/字段/示例已废弃；该文件已于 2026-12-16 重写为现行接入索引，见 §1.14 |
 | 决策冻结 | [08-srs-决策与接口增补.md](08-srs-决策与接口增补.md) | D-1..D-14（含时区、降级、事务、进度口径、word_id 契约化、参数状态机） |
 | 本地拉起 | [scripts/dev-up.ps1](../scripts/dev-up.ps1) | 一条命令起 PG + 两服务 + 冒烟 |
 
@@ -154,6 +154,13 @@
 - **测试与部署**：srs `go test -count=1 ./...` 本地 **31 passed / 1 skipped**（需 `SRS_TEST_DATABASE_URL` 的真库集成用例，真实库由 A1–A9 验收覆盖），0 fail；read `npm test` **86 passed / 6 skipped（92）**，typecheck/build 通过。B 机更新 `/opt/srs-service/srsd`（sha256 `2c5160a59e9c6c6283ce08932e328a82461132701b952b753b4915176aef5419`）与 read dist 并重启；生词本 migration 已应用，8 unit active/running、`NRestarts=0`，仅 gateway `0.0.0.0:80`，服务端口仍全回环。
 - **真实网关验收（08:34–08:45Z，一次性用户 u_000012 与 u_000013）**：**69/69 断言通过**，脱敏证据在 ignored `.local/notebook-acceptance-evidence.json`（sha256 `31ea16850d00c19510614aac82827adb343c3fc97ae8b93fb7c89298ea616abd`，不入库）。覆盖 A1 schema/migration；A2 空列表、排序、分页、过滤及非法 query；A3 add/重加（一行、source/added_at 刷新、UTC 时间，学习三表仍 0）；A4 软删幂等、重加复用同 id；A5 两用户隔离与鉴权/scope/gateway 负例；A6 经网关 `POST /read/articles/a_000037/notebook` 加 `w_00000545` 得 `added:[w_00000545], failed:[], total:1, succeeded:1`，`GET /srs/notebook?source=reading` 与 DB 可读、无 501；A7 internal 非法参数 400；A8 8 并发 add 得单一 active 行且 UTC 不随 X-User-TZ；并发/DB session 非 UTC 下时间仍正确。
 - **清理/收尾**：删除两个一次性用户的 auth accounts/sessions、user_settings、srs 全部测试数据与 read 残余后，复核 accounts=0/auth_sessions=0/service_clients=3，user_settings=0，`svc_srs` books=8 / user_words=0 / review_records=0 / daily_draws=0 / notebook_entries=0，read articles=55 / canvas=0 / logs=0，stats.daily_snapshots=0；8 服务 active，监听与基线与验收前一致。远程 staging/临时文件已删，仅留 root-only 部署备份。该 69/69 是生词本范围，不代表原始四服务 P0 全绿。
+### 1.14 文档对齐现行后端与前端接入索引（2026-12-16，仅文档）
+
+- **触发/范围**：前端开工前对照现行实现、契约和真实验收审计文档。本轮只改文档，**不改代码、配置、DDL 或部署**；字段仍以 [docs/02](02-api-contract.md) 为唯一权威。
+- **现行前端入口**：[09-前端接口冻结清单.md](09-前端接口冻结清单.md) 原 v1 冻结清单（`session_id`、`expires_at`、数字 `book_id`、旧字段及生词本 40004 等）已整体重写为《前端接入索引（当前后端）》；保留原路径、无旧 anchor 依赖。写明已上线/未交付项、鉴权与时区、生词本不进入复习队列（D2/D6）、`degraded` 处理和依赖。根 [README](../README.md) 的旧 `dev-up.ps1`/`smoke_srs.py` 快速开始与过时索引同步更新。
+- **历史与现状分层**：[docs/14](14-数据库设计v2.md)、[docs/08](08-srs-决策与接口增补.md)、[docs/10](10-记单词代码导读.md) 加历史文档横幅（原文保留，不当现行契约）；[docs/03](03-db-schema.md) 抬头与全局约定改为以实际 baseline/migration 为准，不再把通用约定写成每张表逐列事实。[网关 README](../deploy/gateway/README.md) 路由表补齐 words/read/stats 与拒绝规则。
+- **机器可读规格**：旧 srs v1 OpenAPI 移至 [docs/api/archive/srs-service-v1.openapi.json](api/archive/srs-service-v1.openapi.json)（内容原样归档，校验 sha256 不变）；新增 [docs/api/README.md](api/README.md) 说明 user/stats 为现行快照、train 仅内部，**当前无可信的 srs/auth/word/read OpenAPI**；`scripts/dump_openapi.py` 是旧 FastAPI 导出法，不适用于当前 Go 服务。
+- **新登记阻塞，均未修**：**B-20** 开发期网关 HTTP `:80` 且无 CORS 响应头/OPTIONS，浏览器跨域不能直接联调（本地同源代理，正式上线需域名/HTTPS/CORS）；**B-21** 网关 `client_max_body_size 64k` 与 read 画布序列化上限 256KB（docs/02 §6.5）冲突，大画布经网关可能被 nginx 413，尚未实测 413、需评审配置并回归。事实来自 tracked [nginx.conf](../deploy/gateway/nginx.conf)，本轮不改配置。
 
 ## 2. 交汇接口（改动必须双方确认）
 
@@ -187,6 +194,8 @@
 | B-17 | user-service 设置响应的 `updated_at` 把 Asia/Shanghai 本地墙钟标成 UTC（示例 API 2026-12-16T14:07:14.925Z = 真 UTC 06:07:14Z，快 8 小时） | 前端显示/比较用户设置时间 | A 线修复 | ⛔ 2026-12-16 全链路验收发现，详见 §1.11 |
 | B-18 | 首评偶发 `degraded:true`：`w_00000892` 首评 200 但 stability/difficulty=null，随后同用户其他首评、手动 compute 与重启后首次复习均正常未复现；根因待查 | srs 首评质量/统计 | A 线排查 | ⛔ 2026-12-16 全链路验收发现，详见 §1.11 |
 | B-19 | srs 生词本 4 条路由原为 501：`notebook_entries` 未建表；v1 40004 与 v2 冲突；read 仍用用户 token 调公开 add | srs/read P0 第 2 条验收 | A 线 owner（数据层 + service scope） | ✅ 2026-12-16 已解决：owner 批准 [srs-notebook-设计稿](../services/srs-service/design/srs-notebook-设计稿.md)；加 1 表 + 2 partial index、4 路由与 read internal service token 上线，69/69 真实验收（§1.13）。D2/D6 明确不创建学习记录/不进复习队列，原 P0「次日复习」另有缺口 |
+| B-20 | 开发期网关只监听 HTTP `:80`，nginx 未配置 CORS 响应头/OPTIONS；不同源的浏览器前端不能直接联调 | 前端远程联调、正式上线 | owner（域名、HTTPS、CORS 白名单） | ⛔ 2026-12-16 文档对齐发现，详见 §1.14；开发期走同源代理，上线前补 |
+| B-21 | 网关 `client_max_body_size 64k` 低于 read 画布契约 256KB 序列化上限，大画布经网关可能先被 nginx 413（非 JSON 信封） | 前端画布保存 | A 线网关配置 / owner | ⛔ 2026-12-16 文档对齐发现，详见 §1.14；未改配置，未实测 413 |
 
 ## 4. 基础设施
 
