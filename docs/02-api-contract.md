@@ -178,7 +178,7 @@
 | POST | `/skip/{word_id}` | 只能跳过当前 cursor 指向的新词；插入 only-skipped 的 `user_words` 行并推进 cursor，不写评分记录 |
 | GET | `/state/{word_id}` | 无记录/仅跳过也返 200（`mastery:new` 可带 `skipped_at`）；已学带 `fsrs_state` 等状态 |
 | GET | `/streak` | 当前/最长连续天数、今日是否活跃；仅按 `review_records.reviewed_at` 与用户本地日界算 |
-| GET / POST / DELETE | `/notebook`、`/notebook/add`、`/notebook/{word_id}` | 生词本；**当前仍 501**（`notebook_entries` 未获批）。待评审目标契约见 §4.2 与[生词本设计稿](../services/srs-service/design/srs-notebook-设计稿.md)；获批并实现前不可调用 |
+| GET / POST / DELETE | `/notebook`、`/notebook/add`、`/notebook/{word_id}` | 生词本；2026-12-16 已实现并部署，见 §4.2 与[生词本设计稿](../services/srs-service/design/srs-notebook-设计稿.md) |
 
 ### 内部接口
 | 方法 | 路径 | 鉴权 / 说明 |
@@ -186,7 +186,7 @@
 | POST | `/internal/states/batch` | 服务 token `srs:states:read`；请求 `{user_id, word_ids[]}`，1–2000 条去重保序，只返存在学习状态的词 |
 | GET | `/internal/states/{user_id}` | 服务 token `srs:states:read`；旧分页端点，deprecated；请勿再用来无界拉全量 |
 | GET | `/internal/reviews/export` | 服务 token `srs:reviews:export`；训练导出，见 4.1 |
-| POST | `/internal/notebook/add` | 服务 token `srs:notebook:write`；**当前仍 501**。待评审设计见 §4.2 / [生词本设计稿](../services/srs-service/design/srs-notebook-设计稿.md)，获批并实现前 read 不切该路径 |
+| POST | `/internal/notebook/add` | 服务 token `srs:notebook:write`；已实现并部署，read 现在走该路径。见 §4.2 / [生词本设计稿](../services/srs-service/design/srs-notebook-设计稿.md) |
 
 - 用户路由只收 auth-service 用户 access token（按已验签的数值 `sub` 定位 `user_id`，`uid` 只是公开用户号）；内部路由只收带 scope 的 service token；不信任旧身份头。`X-User-TZ` 可带，缺省/非法回退服务默认时区。
 - 对外 ID 一律字符串（`w_…` / `b_…` / `u_…`）；只有内部协议约定的 `user_id` 可数字。错误用统一信封；游标/状态/非到期冲突 409，参数 400，缺鉴权 401，无权 403，上游不可用 502 且不泄露内部 URL/凭据。
@@ -229,9 +229,9 @@
 
 `interval_after` 来自 `scheduled_days`；首评的 `state_before` 为 null。导出只读 v2 `review_records`，不跨库。**已知缺口**：当前 baseline 的 `review_records` 无 `degraded` 列，导出也无该字段，因此训练侧目前无法从导出区分降级样本；补充字段/列属数据层变更，待登记与明确同意，不在本次实现内私自改表。
 
-#### 4.2 生词本（目标契约，待评审；当前仍 501）
+#### 4.2 生词本（已实现并部署）
 
-> 2026-12-16 [srs 生词本设计稿](../services/srs-service/design/srs-notebook-设计稿.md) §2.2–§2.5 冻结以下目标合同，**尚未获批/未实现**。在 `docs/05` B-19 获批、设计 PR 合并并另交实现 PR 之前，4 条路由仍全部返回 HTTP 501 / code 90001，不能用于联调。目标表结构见设计稿 §2.2 与 [03](03-db-schema.md) §3.7。
+> 2026-12-16 owner 批准 [srs 生词本设计稿](../services/srs-service/design/srs-notebook-设计稿.md)（D1–D9），4 条生词本路由已实现、部署并通过 69 项真实验收（[docs/05 §1.13](05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)）；此前 501 状态已解除。表结构见设计稿 §2.2 与 [03](03-db-schema.md) §3.7。注意：按 D2/D6，加入生词本**不创建**学习记录，也**不会**自动出现在复习队列。
 
 用户路由（auth-service 用户 access token，`token_use=user`；`user_id` 只取已验签的数值 `sub`，body 自报 `user_id` 无效）：
 
@@ -380,7 +380,7 @@
 | GET | `/articles/{article_uid}/canvas` | 取画布状态 | P0 | ✅ |
 | PUT | `/articles/{article_uid}/canvas` | 保存画布（整包覆盖，`base_version` 乐观锁） | P0 | ✅ |
 | POST | `/articles/{article_uid}/lookup` | 划词查询（返 word-service 简版对象） | P0 | ✅ |
-| POST | `/articles/{article_uid}/notebook` | 一键加生词本（逐条调 srs） | P0 | ⚠️ read 可用但 srs 501（阻断；设计稿待评审，见 §4.2） |
+| POST | `/articles/{article_uid}/notebook` | 一键加生词本（逐条调 srs） | P0 | ✅（2026-12-16 srs 生词本实现上线，见 §4.2） |
 | GET | `/healthz` | 探活，不查库 | 运维 | ✅ |
 | GET | `/readyz` | 就绪，含一次 DB ping | 运维 | ✅ |
 | POST | `/articles/import` | 粘贴文本导入 | P1 | ⬜ |
@@ -641,9 +641,8 @@ word-service 不可用或超时 → `502` + `90003`（**本端点不降级**：�
 请求体：`{ "word_ids": ["w_00000123", "w_00000124"] }`
 
 - `word_ids` 1–20 条，重复项自动去重；格式必须是 `w_` + 8 位数字；超过 20 条 → `400` + `10002`。
-- 逐条调 srs-service 的加生词本接口，**部分失败不影响整体**：整包仍返回 `200`。
-- **当前阻断（2026-12-16）**：srs 的 `notebook_entries` 未获批，用户生词本接口均返回 501；read 真实调用得到 `added: []`、`failed:[{word_id, code:90003, message:"srs-service responded 501"}]`。在 srs 可用前，本端点不能作为已通过能力。
- - **待评审目标**：2026-12-16 的 [srs 生词本设计稿](../services/srs-service/design/srs-notebook-设计稿.md) §2.4–§2.5 计划把 read 改为用自身 `ServiceTokenProvider` 的服务 token 调 SRS internal add（只增 `srs:notebook:write` scope），不再透传用户 Authorization；本端点响应形状不变。设计获批并实现前，本节现状（501 的 `failed[]`）仍然有效。
+- 逐条用 read 自己的 `ServiceTokenProvider` 服务 token 调 srs internal add（scope `srs:notebook:write`，不再透传用户 Authorization），**部分失败不影响整体**：整包仍返回 `200`。
+- 2026-12-16 srs 生词本表与 4 条路由已实现上线（§4.2、[docs/05 §1.13](05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)），501 阻塞已解除；当前失败项由 srs 返回真实错误。按 D2/D6，加入生词本不创建 `user_words`/`review_records`，不会自动进入复习队列。
 
 响应 `data`：
 
@@ -786,7 +785,7 @@ P0 不实现；无 query，鉴权/时区同 §7.1。由当前 SRS states 的 `ne
   read → word-service 词元归一
   read → srs 批量查学习状态判定生词
 划词：read → word-service 取词详情
-加生词本：read → srs/notebook/add（当前 501；待评审设计改为 service token → /srs/internal/notebook/add，不直写库）
+ 加生词本：read → srs/internal/notebook/add（read 的 service token + srs:notebook:write；不直写库）
 ```
 
 ## 9. P0 最低落地接口清单（开工前必须跑通）

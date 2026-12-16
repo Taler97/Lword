@@ -978,16 +978,6 @@ func (s *Service) Streak(ctx context.Context, userID int64) (StreakResponse, err
 	return StreakResponse{Current: current, Longest: longest, ActiveToday: domain.IsActiveToday(days, today)}, nil
 }
 
-// ---------- notebook (blocked on data-layer approval) ----------
-
-var ErrNotebookUnavailable = errs.New(errs.Internal, 501, "生词本暂不可用：notebook_entries 扩展表尚未获批")
-
-func (s *Service) NotebookUnavailable() error { return ErrNotebookUnavailable }
-
-func validNotebookSource(source string) bool {
-	return source == "srs" || source == "reading" || source == "manual"
-}
-
 // ---------- internal reads ----------
 
 type StateItem struct {

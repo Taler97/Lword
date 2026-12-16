@@ -196,13 +196,46 @@ func (a *API) streak(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) notebookList(w http.ResponseWriter, r *http.Request) {
-	a.fail(w, r, a.Svc.NotebookUnavailable())
+	page, err := queryInt(r, "page", 1)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	pageSize, err := queryInt(r, "page_size", 20)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	out, err := a.Svc.NotebookList(r.Context(), currentUserID(r), r.URL.Query().Get("source"), page, pageSize)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeOK(w, out)
 }
 func (a *API) notebookAdd(w http.ResponseWriter, r *http.Request) {
-	a.fail(w, r, a.Svc.NotebookUnavailable())
+	var req struct {
+		WordID string `json:"word_id"`
+		Source string `json:"source"`
+	}
+	if err := decodeJSON(w, r, &req, false); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	out, err := a.Svc.NotebookAdd(r.Context(), currentUserID(r), req.WordID, req.Source)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeOK(w, out)
 }
 func (a *API) notebookRemove(w http.ResponseWriter, r *http.Request) {
-	a.fail(w, r, a.Svc.NotebookUnavailable())
+	out, err := a.Svc.NotebookRemove(r.Context(), currentUserID(r), chi.URLParam(r, "word_id"))
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeOK(w, out)
 }
 
 func parsePathUserID(r *http.Request) (int64, error) {
@@ -317,5 +350,18 @@ func (a *API) internalNotebookAdd(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, err)
 		return
 	}
-	a.fail(w, r, a.Svc.NotebookUnavailable())
+	if req.UserID <= 0 {
+		a.fail(w, r, errs.Paramf("user_id 必须是正整数"))
+		return
+	}
+	if req.Source != "reading" {
+		a.fail(w, r, errs.Paramf("source 只能为 reading"))
+		return
+	}
+	out, err := a.Svc.NotebookAdd(r.Context(), req.UserID, req.WordID, req.Source)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeOK(w, out)
 }

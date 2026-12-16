@@ -35,8 +35,8 @@ function toLastResult(value: unknown): StateEntry['last_result'] {
 export interface SrsPort {
   /** 用 read-service 的 service token 取用户状态；失败由服务层降级为全空。 */
   statesBatch(userId: bigint, wordUids: string[]): Promise<StatesView>;
-  /** 生词本公共接口只认用户自己的 Bearer token，不能用 service token 或 x-user-id。 */
-  addNotebook(userId: bigint, wordUid: string, userAuthorization: string): Promise<void>;
+  /** 用 read-service 的 service token 调 srs 内部生词本接口；只传数值用户 ID。 */
+  addNotebook(userId: bigint, wordUid: string): Promise<void>;
 }
 
 /** srs states/batch 的入参上限（服务端约定 2000）。 */
@@ -78,8 +78,11 @@ export class HttpSrsClient implements SrsPort {
     return view;
   }
 
-  async addNotebook(_userId: bigint, wordUid: string, userAuthorization: string): Promise<void> {
-    await this.post('/srs/notebook/add', { word_id: wordUid, source: 'reading' }, userAuthorization);
+  async addNotebook(userId: bigint, wordUid: string): Promise<void> {
+    const authorization = await this.serviceAuthorization();
+    // srs 内部契约要求 user_id 是 JSON number；不能用 JSON.stringify(bigint)。
+    const body = `{"user_id":${userId.toString()},"word_id":${JSON.stringify(wordUid)},"source":"reading"}`;
+    await this.post('/srs/internal/notebook/add', body, authorization);
   }
 
   private async post<T = unknown>(path: string, body: unknown, authorization: string): Promise<T> {

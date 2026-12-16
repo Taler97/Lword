@@ -59,7 +59,7 @@
 - 所有资源服务 → `auth-service`（JWKS 验签公钥 / 用 service client 凭证换 service token）
 - `srs-service` → `user-service`（读设置、写 `current_book_uid`；用户路由透传用户 token，内部读取走 service token）
 
-**反向依赖一律禁止**：`word-service` 不调 `srs-service`；`train-service` 不写 `srs-service`；`read-service` 不写 `srs-service` 的表（生词本只调 `srs-service` 的接口；当前仍 501，待评审设计改为 service token 调 internal 路由，见[生词本设计稿](../services/srs-service/design/srs-notebook-设计稿.md)）。
+**反向依赖一律禁止**：`word-service` 不调 `srs-service`；`train-service` 不写 `srs-service`；`read-service` 不写 `srs-service` 的表（生词本只调 `srs-service` 的接口；2026-12-16 起 read 用自身 service token 调 internal add，见[生词本设计稿](../services/srs-service/design/srs-notebook-设计稿.md)）。
 
 ## 4. 服务总览
 
@@ -78,7 +78,7 @@
 - `auth-service`：**账号与 token 的唯一权威**；其他服务不自行签发 token、不复制另一份解码实现；`X-User-Id`、`X-Service`、`X-Internal-Token` 不再作为凭证。
 - `srs-service`：**绝对不能**实现 FSRS 公式；必须调 `train-service.compute`，不可用时**降级**（不推进间隔），见 [07](07-fsrs-architecture.md) §7。
 - `word-service`：**绝对不能**存任何用户级数据（学习状态、生词本、复习记录）。
-- `read-service`：**绝对不能**直接写 `srs-service` 的表；加生词本只调 `srs-service` 的接口（当前 501；待评审设计为 read 用 service token 调 internal add，见[生词本设计稿](../services/srs-service/design/srs-notebook-设计稿.md)）。
+- `read-service`：**绝对不能**直接写 `srs-service` 的表；加生词本只调 `srs-service` 的接口（2026-12-16 已实现并部署：read 用自身 service token 调 internal add，scope `srs:notebook:write`，不再透传用户 Authorization，见[生词本设计稿](../services/srs-service/design/srs-notebook-设计稿.md)）。
 - `train-service`：**绝对不能**写学习记录或复习记录；它是纯计算服务，且是 `svc_train` 的唯一写者。
 - `trainer`（离线训练程序）：**绝对不能**连数据库；只能产出 `model.json`，经 `train-service` 落库。
 - `stats-service`：**绝对不能**产生可写数据、不能触发业务动作。

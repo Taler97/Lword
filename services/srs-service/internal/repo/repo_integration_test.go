@@ -38,12 +38,100 @@ func TestRepoAgainstRealPostgres(t *testing.T) {
 	cleanup := func() {
 		cctx, ccancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer ccancel()
+		_, _ = r.Pool.Exec(cctx, `DELETE FROM notebook_entries WHERE user_id=$1`, userID)
 		_, _ = r.Pool.Exec(cctx, `DELETE FROM review_records WHERE user_id=$1`, userID)
 		_, _ = r.Pool.Exec(cctx, `DELETE FROM user_words WHERE user_id=$1`, userID)
 		_, _ = r.Pool.Exec(cctx, `DELETE FROM daily_draws WHERE user_id=$1`, userID)
 		_, _ = r.Pool.Exec(cctx, `DELETE FROM books WHERE book_uid=$1`, bookUID)
 	}
 	defer cleanup()
+	// Notebook is independent of learning rows: add/re-add/delete/list must only
+	// touch notebook_entries, never user_words/review_records/daily_draws.
+	notebookStart := time.Now().UTC()
+	nb1, err := r.UpsertNotebook(ctx, r.Pool, userID, word1, "manual")
+	if err != nil || nb1.WordUID != word1 || nb1.Source != "manual" || nb1.AddedAt.UTC().Before(notebookStart.Add(-5*time.Second)) || nb1.AddedAt.UTC().After(time.Now().UTC().Add(time.Second)) {
+		t.Fatalf("UpsertNotebook first=%+v err=%v", nb1, err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	if _, err := r.UpsertNotebook(ctx, r.Pool, userID, word2, "reading"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	if _, err := r.UpsertNotebook(ctx, r.Pool, userID, word3, "manual"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	nb1Again, err := r.UpsertNotebook(ctx, r.Pool, userID, word1, "reading")
+	if err != nil || nb1Again.WordUID != word1 || nb1Again.Source != "reading" || nb1Again.AddedAt.Before(nb1.AddedAt) {
+		t.Fatalf("UpsertNotebook reactivate=%+v err=%v", nb1Again, err)
+	}
+	var notebookRows int
+	if err := r.Pool.QueryRow(ctx, `SELECT count(*) FROM notebook_entries WHERE user_id=$1`, userID).Scan(&notebookRows); err != nil || notebookRows != 3 {
+		t.Fatalf("notebook row count=%d err=%v", notebookRows, err)
+	}
+	var activeID int64
+	if err := r.Pool.QueryRow(ctx, `SELECT id FROM notebook_entries WHERE user_id=$1 AND word_uid=$2 AND removed_at IS NULL`, userID, word2).Scan(&activeID); err != nil {
+		t.Fatal(err)
+	}
+	notebook, total, err := r.ListNotebook(ctx, r.Pool, userID, "", 10, 0)
+	if err != nil || total != 3 || len(notebook) != 3 || notebook[0].WordUID != word1 || notebook[1].WordUID != word3 || notebook[2].WordUID != word2 {
+		t.Fatalf("ListNotebook default=%+v total=%d err=%v", notebook, total, err)
+	}
+	if notebook[0].Source != "reading" || notebook[1].Source != "manual" || notebook[2].Source != "reading" {
+		t.Fatalf("ListNotebook sources=%+v", notebook)
+	}
+	reading, total, err := r.ListNotebook(ctx, r.Pool, userID, "reading", 10, 0)
+	if err != nil || total != 2 || len(reading) != 2 || reading[0].WordUID != word1 || reading[1].WordUID != word2 {
+		t.Fatalf("ListNotebook reading=%+v total=%d err=%v", reading, total, err)
+	}
+	pageItems, total, err := r.ListNotebook(ctx, r.Pool, userID, "", 2, 1)
+	if err != nil || total != 3 || len(pageItems) != 2 || pageItems[0].WordUID != word3 || pageItems[1].WordUID != word2 {
+		t.Fatalf("ListNotebook page=%+v total=%d err=%v", pageItems, total, err)
+	}
+	empty, total, err := r.ListNotebook(ctx, r.Pool, userID, "", 10, 500)
+	if err != nil || total != 3 || len(empty) != 0 {
+		t.Fatalf("ListNotebook out of range=%+v total=%d err=%v", empty, total, err)
+	}
+	for _, table := range []string{"user_words", "review_records", "daily_draws"} {
+		var count int
+		if err := r.Pool.QueryRow(ctx, "SELECT count(*) FROM "+table+" WHERE user_id=$1", userID).Scan(&count); err != nil || count != 0 {
+			t.Fatalf("notebook changed %s count=%d err=%v", table, count, err)
+		}
+	}
+	if err := r.RemoveNotebook(ctx, r.Pool, userID, word2); err != nil {
+		t.Fatal(err)
+	}
+	var removedAt time.Time
+	if err := r.Pool.QueryRow(ctx, `SELECT removed_at FROM notebook_entries WHERE user_id=$1 AND word_uid=$2`, userID, word2).Scan(&removedAt); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	if err := r.RemoveNotebook(ctx, r.Pool, userID, word2); err != nil {
+		t.Fatal(err)
+	}
+	var removedAtAgain time.Time
+	if err := r.Pool.QueryRow(ctx, `SELECT removed_at FROM notebook_entries WHERE user_id=$1 AND word_uid=$2`, userID, word2).Scan(&removedAtAgain); err != nil || !removedAtAgain.Equal(removedAt) {
+		t.Fatalf("repeat RemoveNotebook changed removed_at=%v->%v err=%v", removedAt, removedAtAgain, err)
+	}
+	if err := r.RemoveNotebook(ctx, r.Pool, userID, "w_test_never"); err != nil {
+		t.Fatalf("RemoveNotebook absent err=%v", err)
+	}
+	notebook, total, err = r.ListNotebook(ctx, r.Pool, userID, "", 10, 0)
+	if err != nil || total != 2 || len(notebook) != 2 || notebook[0].WordUID != word1 || notebook[1].WordUID != word3 {
+		t.Fatalf("ListNotebook after remove=%+v total=%d err=%v", notebook, total, err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	if _, err := r.UpsertNotebook(ctx, r.Pool, userID, word2, "manual"); err != nil {
+		t.Fatal(err)
+	}
+	var reactivatedID int64
+	if err := r.Pool.QueryRow(ctx, `SELECT id FROM notebook_entries WHERE user_id=$1 AND word_uid=$2 AND removed_at IS NULL AND source='manual'`, userID, word2).Scan(&reactivatedID); err != nil || reactivatedID != activeID {
+		t.Fatalf("reactivated id=%d want %d err=%v", reactivatedID, activeID, err)
+	}
+	notebook, total, err = r.ListNotebook(ctx, r.Pool, userID, "manual", 10, 0)
+	if err != nil || total != 2 || len(notebook) != 2 || notebook[0].WordUID != word2 || notebook[1].WordUID != word3 {
+		t.Fatalf("ListNotebook manual after reactivate=%+v total=%d err=%v", notebook, total, err)
+	}
 	book, ok, err := r.GetBook(ctx, userID, bookUID)
 	if err != nil || !ok || len(book.WordUIDs) != 3 || book.LearnedCount != 0 {
 		t.Fatalf("GetBook=%+v ok=%v err=%v", book, ok, err)
@@ -142,7 +230,7 @@ func TestRepoAgainstRealPostgres(t *testing.T) {
 	if err != nil || len(learnedBooks) != 1 || learnedBooks[0].LearnedCount != 1 {
 		t.Fatalf("ListBooks after learning=%v err=%v", learnedBooks, err)
 	}
-	_, total, err := r.StatesPage(ctx, userID, 10, 0)
+	_, total, err = r.StatesPage(ctx, userID, 10, 0)
 	if err != nil || total != 1 {
 		t.Fatalf("StatesPage total=%d err=%v", total, err)
 	}
