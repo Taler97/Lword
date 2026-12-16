@@ -1,8 +1,8 @@
 # srs-service
 
-间隔复习服务。v2 实现为 Go（chi + pgx），只读写本服务的 v2 四表，并向 user / word / train-service 发 HTTP 请求。设计依据：[srs-service v2 重写设计稿](design/srs-service-v2重写设计稿.md)（[PR #57](https://github.com/Taler97/retain-the-word/pull/57) 已合并）。
+间隔复习服务。v2 实现为 Go（chi + pgx），只读写本服务的 v2 四表，并向 user / word / train-service 发 HTTP 请求。设计依据：[srs-service v2 重写设计稿](design/srs-service-v2重写设计稿.md)（[PR #57](https://github.com/Taler97/retain-the-word/pull/57) 已合并）。调用方接口见 [API.md](API.md)。
 
-> 状态：本分支实现待提交 PR 评审，**尚未部署**。当前 Python 过渡实现仍留在仓库，冻结不新增功能；本目录的 `cmd/`、`internal/` 是 v2 Go 实现。真实跨服务联调受下方「已知阻塞」影响。
+> 状态：已提交 [PR #58](https://github.com/Taler97/retain-the-word/pull/58) 评审，**尚未部署**。当前 Python 过渡实现仍留在仓库，冻结不新增功能；本目录的 `cmd/`、`internal/` 是 v2 Go 实现。真实跨服务联调受下方「已知阻塞」影响。
 
 ## 结构
 
@@ -41,7 +41,7 @@ go run ./cmd/srsd
 
 ## 鉴权与调用
 
-- 用户路由：`Authorization: Bearer <auth-service 用户 access token>`，按 EdDSA/JWKS 本地验签 `iss/aud/exp/token_use/sub/uid`；按 claim 的 `uid` 定位用户，不信任自报用户 ID。`X-User-TZ` 可选，用于本地日界。
+- 用户路由：`Authorization: Bearer <auth-service 用户 access token>`，按 EdDSA/JWKS 本地验签 `iss/aud/exp/token_use/sub/uid`；用户身份取已验签的数值 `sub`（不是 `uid`），不信任自报用户 ID。`X-User-TZ` 可选，用于本地日界。
 - 内部路由：service token；`srs:states:read` 用于状态批量与旧分页，`srs:reviews:export` 用于导出，`srs:notebook:write` 预留给生词本写入（表未获批，当前都是 501）。
 - 出站：user/word 走 service token；user 的 `PUT /users/me/settings` 用当前请求的用户 token 透传。train `compute` 走 service token，超时/重试后仍失败就**降级不本地计算 FSRS**。
 - word 的 `POST /words/internal/batch` 依本 PR 扩展携带 `freq_band` / `freq_rank`；缺失词回落 band 2 并打 warning。
@@ -77,7 +77,7 @@ service token：
 
 | 方法 | 路径 | scope |
 |---|---|---|
-| POST | `/internal/states/batch` | `srs:states:read`；请求 `{word_ids:[]}`，按请求顺序仅返已有学习状态的词 |
+| POST | `/internal/states/batch` | `srs:states:read`；请求 `{user_id, word_ids:[]}`，ID 去重保序，按请求顺序仅返已有学习状态的词 |
 | GET | `/internal/states/{user_id}` | `srs:states:read`；旧分页端点，已标 deprecated，请改用 batch |
 | GET | `/internal/reviews/export` | `srs:reviews:export`；`user_id/since/until/page/page_size`，含 v2 训练导出追加字段 |
 | POST | `/internal/notebook/add` | `srs:notebook:write`；当前 501 |
