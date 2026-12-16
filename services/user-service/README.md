@@ -2,7 +2,7 @@
 
 用户设置与 FSRS 模型状态展示（A 线）。v2 实现为 Go（chi + pgx），只读写 `svc_user.user_settings`；账号、登录、口令和 token 签发全部归 `auth-service`。设计依据：[user-service v2 对齐重写设计稿](design/user-service-v2重写设计稿.md)；字段契约以 [docs/02 §2.2](../../docs/02-api-contract.md#22-user-service) 为准，机器可读契约见 [user-service.openapi.json](../../docs/api/user-service.openapi.json)。
 
-> 状态：v2 Go 代码与清理 migration 已完成（本 PR）；B 机 `svc_user` 已按获批 migration 清掉旧 `users`、`current_book_id`、旧 FK 与占位行，旧 Python（`app/`、`tests/`、`pyproject.toml`）已删除。**服务尚未部署**（B 机 8002 没有 user-service 进程）。
+> 状态：v2 Go 已在 B 机部署（2026-12-16，systemd `user-service.service`，`/opt/user-service/userd`，回环 `127.0.0.1:8002`，网关 `/users/*`）。B 机 `svc_user` 已按获批 migration 清掉旧 `users`、`current_book_id`、旧 FK 与占位行；旧 Python（`app/`、`tests/`、`pyproject.toml`）已删除。部署与冒烟证据见 [docs/05 §1.8](../../docs/05-progress.md)。
 
 ## 结构
 
@@ -45,7 +45,7 @@
 |---|---|---|
 | GET | `/users/internal/settings/{user_id}` | 读完整设置；缺行懒建默认行 |
 
-运维（无鉴权）：`GET /healthz` 返回 `{"status":"ok","service":"user-service"}`，不查库；`GET /readyz` 做最多 2 秒的 `SELECT 1`，成功 `{"status":"ready"}`，失败 HTTP 503 / code `90002`。
+运维（无鉴权）：`GET /healthz` 不查库，返回统一信封 `{"code":0,"message":"ok","data":{"status":"ok","service":"user-service"}}`；`GET /readyz` 做最多 2 秒的 `SELECT 1`，成功返回 `{"code":0,"message":"ok","data":{"status":"ready"}}`，失败 HTTP 503 / code `90002`、`data:null`。
 
 成功统一信封 `{"code":0,"message":"ok","data":...}`；错误 `data:null`。设置 `data`：
 
@@ -76,7 +76,15 @@
 - `user_settings` 由本服务独占；首次读写在同一短事务里 `INSERT ... ON CONFLICT (user_id) DO NOTHING` 后 `SELECT`，并发首次请求最多一行，已有行不会被重置。目标表已无旧 FK、`current_book_id` 或 `users` 表，清理后为 0 行空表；设置行按用户首次读写懒建。
 - 不存时区字段。日界/时区由 SRS 按 `X-User-TZ` / 默认时区处理。用户 token 为本地验签，登出或禁用后的 access token 在过期前（默认 15 分钟）仍可能被接受；需要即时失效时另议 introspect。
 
+## B 机部署（2026-12-16 已执行）
+
+- 从合并后 `main` 的 `0c4177e` 以 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0` 静态构建；安装 `/opt/user-service/userd`（11,223,202 字节，sha256 `d3f2694c9da28e2daa013356ade38878ac40915b219ad753a9a06628c6b898fd`）。
+- systemd `user-service.service` 以专用 `user-service` 账户运行，读 `/etc/user-service/user-service.env`（root:root 0600，不入库）。模板见 [deploy/user-service.service](deploy/user-service.service) 与 [deploy/user-service.env.example](deploy/user-service.env.example)。
+- 只监听回环 `127.0.0.1:8002`；对外入口是网关 `/users/*`。`/users/internal/*` 在网关直接 403/30001，服务自身仍要求带 `users:settings:read` 的 service token。
+- 上线冒烟：`systemctl is-active user-service` active；经网关无 token `/users/me/settings` 为 401/20001；真实 auth-service 用户 token 首次 `GET /users/me/settings` 返回默认并懒建行；SRS `POST /srs/books/b_cet4/join` 后设置回读 `current_book_uid=b_cet4`，service token 直连内部读回一致；`GET /users/me/fsrs-model-status` 返回 P2 占位；旧字段 `current_book_id` 的 PUT 返回 400/10001。测试账号/会话/设置行已清理，证据见 [docs/05 §1.8](../../docs/05-progress.md)。
+
 ## 本机启动
+
 
 先按 `db/README.md` 建库并起 auth-service（默认 8001），然后：
 

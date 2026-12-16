@@ -32,7 +32,7 @@
 第 7 步：stats-service 起（聚合，最后做）
 ```
 
-当前约定端口：auth-service `8001`（已部署）、user-service `8002`、srs-service `8003`；srs 默认调用 word-service `3002`、train-service `8005`。user / srs 的 v2 Go 实现已落地但**尚未部署**；user-service 的旧 Python 已删除，srs-service 的旧 Python 仍冻结留库但不能连 v2 库，不再是启动入口。各服务环境变量和启动命令以该服务 README 为准。
+当前约定端口：auth-service `8001`、user-service `8002`、srs-service `8003` 已在 B 机部署（systemd + 回环，网关 `/auth/*`、`/users/*`、`/srs/*`）；srs 默认调用 word-service `3002`、train-service `8005`，两者尚未部署。user-service 与 srs-service 的 v2 Go 已上线，旧 Python 均已删除，Go 是唯一启动入口。各服务环境变量和启动命令以该服务 README 为准。
 
 **交汇接口先 mock 后替换**：B 的 word 接口先用假数据返回，A 的 srs 不阻塞；反之亦然。
 

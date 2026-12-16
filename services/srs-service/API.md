@@ -2,7 +2,7 @@
 
 > 给**调用方**看的：从哪儿取、传什么、拿回什么。字段与当前分支实现同步。
 > 实现依据：[srs-service v2 重写设计稿](design/srs-service-v2重写设计稿.md)；跨服务契约权威为 [docs/02-api-contract.md](../../docs/02-api-contract.md) §4，冲突时以契约为准并提 issue。
-> 本文对应当前 Go v2 实现（[PR #58](https://github.com/Taler97/retain-the-word/pull/58) 已合并）；**尚未部署**。旧 Python 实现不在本文范围。
+> 本文对应当前 Go v2 实现（[PR #58](https://github.com/Taler97/retain-the-word/pull/58) 已合并）；2026-12-16 已在 B 机部署（`127.0.0.1:8003`，网关 `/srs/*`）。旧 Python 实现已删除。
 
 - 前缀：`/srs`；默认监听 `:8003`（`SRS_LISTEN_ADDR` 可改；2026-12-16 已把冲突的 :8002 改为 :8003）。健康检查在根路径，不加 `/srs`。
 - 内容：词书、今日任务、抽词、新词/复习会话、跳过、单词状态、连续天数，以及内部状态/训练导出。
@@ -640,7 +640,7 @@ curl -s -X POST "http://127.0.0.1:8003/srs/internal/states/batch" \
 
 ## 8. 当前联调前提与已知阻塞
 
-- **尚未部署，不是线上可用承诺**。PR #58 的 Go 实现已合并且已接真实 HTTP 客户端。2026-12-16 的临时环境用真实 auth-service 用户 token 与 SRS 选书跑通 user-service 设置读写；尚未在 B 机部署四个服务和做完整四服务验收，单测/仓储测试通过不等于可切换。
-- **user-service v2 已对齐（2026-12-16）**：Go 设置服务已落地 auth EdDSA/JWKS 验签与 `current_book_uid` 读写；旧的 `users`、`current_book_id`、外键已按获批 migration 删除，SRS 仍不直连 `svc_user`。临时环境的 SRS `join` 已用真实用户 token 写入并由 service token 读回；部署前 `join` 仍可能因链路不可用返回 502，不能把 502 当写成功。完整四服务上线验收见 [docs/05 §1.7](../../docs/05-progress.md)。
+- **已部署 B 机，但四服务完整验收未完成**：PR #58 的 Go 实现自 2026-12-16 起以 systemd `srs-service.service` 运行在回环 `127.0.0.1:8003`，经网关 `/srs/*` 暴露用户路由；`/srs/internal/*` 在网关返回 403/30001（可直接回环并带相应 service token 调用）。word-service / train-service 尚未部署，单测、仓储测试或本地冒烟不等于四服务端到端验收；部署证据见 [docs/05 §1.8](../../docs/05-progress.md)。
+- **user-service v2 已对齐并部署（2026-12-16）**：Go 设置服务接收 auth-service 签发、EdDSA/JWKS 验签的用户 token，读写 `current_book_uid`；旧 `users`、`current_book_id`、外键已按获批 migration 删除，SRS 仍不直连 `svc_user`。B 机经网关的 `POST /srs/books/b_cet4/join` 已用真实用户 token 写入，user-service 内部 service token 读回一致，同一用户 `GET /users/me/settings` 看到 `current_book_uid=b_cet4`；临时账号/会话/设置已清理。
 - **生词本未实现**：见 §6，等表结构审批。
 - **降级样本导出缺口**与 `fsrs_version` 恒 null：见 §7.3，等数据层确认。
