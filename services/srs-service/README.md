@@ -49,13 +49,13 @@ go run ./cmd/srsd
 
 
 - 用户路由：`Authorization: Bearer <auth-service 用户 access token>`，按 EdDSA/JWKS 本地验签 `iss/aud/exp/token_use/sub/uid`；用户身份取已验签的数值 `sub`（不是 `uid`），不信任自报用户 ID。`X-User-TZ` 可选，用于本地日界。
-- 内部路由：service token；`srs:states:read` 用于状态批量与旧分页，`srs:reviews:export` 用于导出，`srs:notebook:write` 预留给生词本写入（表未获批，当前都是 501）。
+- 内部路由：service token；`srs:states:read` 用于状态批量与旧分页，`srs:reviews:export` 用于导出，`srs:notebook:write` 预留给生词本写入（表未获批，当前都是 501；待评审设计见 [srs-notebook-设计稿](design/srs-notebook-设计稿.md)）。
 - 出站：user/word 走 service token；user 的 `PUT /users/me/settings` 用当前请求的用户 token 透传。train `compute` 走 service token，超时/重试后仍失败就**降级不本地计算 FSRS**。
 - word 的 `POST /words/internal/batch` 依本 PR 扩展携带 `freq_band` / `freq_rank`；缺失词回落 band 2 并打 warning。
 
 已知阻塞（需相关 owner 处理，不是 srs 可自行绕过）：
 
-1. 生词本扩展表（`notebook_entries`）没有获批，所有生词本接口返回 501；未改 baseline，也不越权建表。
+1. 生词本扩展表（`notebook_entries`）没有获批，所有生词本接口返回 501；未改 baseline，也不越权建表。2026-12-16 已出待评审设计 [srs-notebook-设计稿](design/srs-notebook-设计稿.md)（D1–D9、目标 DDL、接口/验收/回滚）；批准并合并前仍不写实现或 SQL。
 2. **四服务验收仍差生词本**：2026-12-16 已用真实用户 token 经网关验收选书、抽 20 新词、首评、到期复习、评分后 train 推进间隔，以及 word 停机仍可复习、train 停机降级；结果与清理见 [docs/05 §1.9](../../docs/05-progress.md)。word/read/train 已上线。生词本因 `notebook_entries` 未获批而 501，read 的一键加入只能返回 `failed[]`，因此“加入生词本→次日复习”未通过。user-service 旧 Python/旧表/FK 已清理，SRS 不直连 `svc_user`。
 3. **降级样本不可识别**：baseline 的 `review_records` 没有 degraded 列，导出字段也不含 degraded；成功与降级写出的记录只能在运行时响应区分，训练数据过滤降级样本尚缺数据层方案。没有获准改表前不写迁移。
 
