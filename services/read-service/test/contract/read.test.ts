@@ -390,5 +390,6 @@ describe('生词本 notebook', () => {
       payload: { word_ids: ['w_00000001', 'w_00000001'] },
     });
     expect(deduped.json().data).toMatchObject({ total: 1, succeeded: 1 });
+    expect(srs.notebookAuth).toEqual(['Bearer good']);
   });
 });

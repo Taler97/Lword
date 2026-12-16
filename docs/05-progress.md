@@ -1,7 +1,7 @@
 # 05 · 进度看板
 
 > **唯一事实来源。** 每次 PR 顺手改自己那一行，review 时进度自动同步，不用开会问"你做到哪了"。
-> 最后更新：2026-12-16 10:25 CST（user-service / srs-service v2 部署与上线冒烟；见 §1.8）｜维护：两人共同
+> 最后更新：2026-12-16 12:05 CST（word-service / read-service / train-service 上线与四服务验收；见 §1.9）｜维护：两人共同
 
 ## 0. 图例与"完成"的判定标准
 
@@ -22,10 +22,10 @@
 |---|---|---|---|---|---|---|---|---|
 | auth-service | A | ✅ | ✅ 3 表（`svc_auth` 于 2026-12-15 建库/建表，baseline 07 已导出） | — | 🚧 Go 核心（register/login/refresh/logout/改密/me/service-token/JWKS/authctl）+ 单测/HTTP/真库 store 用例通过；sqlc/goose 待接 | 🚧 核心接口已实现，资源服务未切 | ✅ B 机 systemd（127.0.0.1:8001）+ 开发期网关 `:80` `/auth/*` | A |
 | user-service | A | ✅ v2 Go 重写设计已合并（PR #59） | ✅ 只余 1 表 `user_settings`（已清空；旧 `users`/`current_book_id`/FK 已删除） | — 无真实数据（`u_local` 占位设置已按 owner 决定清除） | ✅ Go v2（chi+pgx）：EdDSA/JWKS、设置读写、模型状态占位；单测与真 PG/auth 集成用例通过 | ✅ 设置/内部接口真实读写，SRS 选书联调通过；模型状态为 P2 占位；旧认证路由已退役 | ✅ B 机 systemd（`user-service.service`，127.0.0.1:8002，网关 `/users/*`；见 §1.8） | A |
-| word-service | B | ✅ | ✅ 4 表（v2 重建） | ✅ 17,178 词 / 8 词书 / 71,434 例句 / 21,723 关系 / 3,713 词素 | 🚧 TS/Fastify/Kysely 已落地：详情/搜索/4 个内部接口 + 鉴权 + 统一信封，67 用例（含 8 例真库）；未接迁移与部署 | ⬜ | ⬜ | B |
-| srs-service | A | ✅ | ✅ 4 表（v2：books/user_words/review_records/daily_draws） | ✅ 8 本书（v2 装载） | ✅ v2 Go 已合并 PR #58：只读写 4 张 v2 表，领域/仓储测试与真实 PostgreSQL 用例通过；旧 Python 已删除 | 🚧 用户/内部路由已上线；user-service 已对齐并部署；word/train 未部署，四服务完整验收未完成；生词本表未获批、降级样本标识待决策 | ✅ B 机 systemd（`srs-service.service`，127.0.0.1:8003，网关 `/srs/*`；见 §1.8） | A |
-| train-service | A | ✅ | ✅ 3 表 | ✅ `fsrs_params_universal` v1（FSRS-6 / 21 权重） | 🚧 FSRS-6 + compute/params、switch/import，45 用例（无库 41 passed / 4 skipped） | 🚧 同上 | ⬜ | A |
-| read-service | B | ✅ | ✅ 4 表（`articles` 加 `author`/`source_url`/`license`） | ✅ 55 篇公版文章（4 级） | 🚧 TS/Fastify/Kysely 已落地：8 接口 + 鉴权/信封/降级，73 用例（无真库，等本机库属主修复） | 🚧 8 条 P0 已实现，待 word/srs 联调 | ⬜ | B |
+| word-service | B | ✅ | ✅ 4 表（v2 重建） | ✅ 17,178 词 / 8 词书 / 71,434 例句 / 21,723 关系 / 3,713 词素 | ✅ TS/Fastify/Kysely：详情/搜索/内部接口 + EdDSA/JWKS + service scope + 统一信封；59 passed / 8 skipped（67 用例） | ✅ 已部署并与 srs 真实抽词/查词联通；网关 `/words/*` | ✅ B 机 systemd（`word-service.service`，127.0.0.1:3002，网关 `/words/*`；见 §1.9） | B |
+| srs-service | A | ✅ | ✅ 4 表（v2：books/user_words/review_records/daily_draws） | ✅ 8 本书（v2 装载） | ✅ v2 Go 已合并 PR #58：只读写 4 张 v2 表，领域/仓储测试与真实 PostgreSQL 用例通过；旧 Python 已删除 | 🚧 真实验收：选书→抽 20 词→首评→到期复习→评分→train 推进间隔；word 停机仍可复习、train 停机降级不推进；生词本表未获批（501），降级样本标识待决策 | ✅ B 机 systemd（`srs-service.service`，127.0.0.1:8003，网关 `/srs/*`；见 §1.8/§1.9） | A |
+| train-service | A | ✅ | ✅ 3 表 | ✅ `fsrs_params_universal` v1（FSRS-6 / 21 权重） | ✅ FSRS-6 + compute/params、switch/import + EdDSA 服务鉴权；54 passed / 4 skipped（无库） | ✅ 真实复习提交触发 compute 并推进间隔；写入接口生产已关闭（403/40005） | ✅ B 机 systemd（`train-service.service`，127.0.0.1:8005；仅回环，不经网关；见 §1.9） | A |
+| read-service | B | ✅ | ✅ 4 表（`articles` 加 `author`/`source_url`/`license`） | ✅ 55 篇公版文章（4 级） | ✅ TS/Fastify/Kysely：8 接口 + EdDSA/JWKS + service token 自取 + 统一信封/降级；85 passed / 6 skipped（91 用例），typecheck/build 通过 | 🚧 7/8 真实可用；notebook 因 srs 501 逐条进入 `failed[]`，待生词本获批 | ✅ B 机 systemd（`read-service.service`，127.0.0.1:3003，网关 `/read/*`；旧 8010 实例已替换；见 §1.9） | B |
 | stats-service | A | ✅ | ✅ 1 表 | — | ⬜ | ⬜ | ⬜ | A |
 
 > 负责人按 [04-dev-handbook.md](04-dev-handbook.md) 第 1 节填的 A/B 代号，**请两位确认后替换成名字**。
@@ -77,11 +77,11 @@
 | WordNet / Tatoeba 例句与关系 | [17](17-WordNet数据装载.md)、[18](18-Tatoeba例句补充.md) | PR #33/#34；71,434 例句（覆盖 16,417 词）、21,723 关系 |
 | BAWF 词根 | [19](19-词根数据装载.md) | PR #35；3,713 词素、9,323 词有主词根 |
 
-> （2026-12-14 当时状态）服务代码尚未跟上 v2；2026-12-16 已由 srs-service PR #58 和 user-service v2 Go 重写关闭，user/srs 已在 B 机部署（见 §1.8），四服务完整验收仍未完成。
+> （2026-12-14 当时状态）服务代码后已补齐：srs/user/word/read/train 均已上线。2026-12-16 四服务主链路见 §1.9；生词本仍阻塞，stats 未开工。
 
 ### 1.5 进行中
 
-- 独立鉴权与资源服务切换：`auth-service`（Go、独立库 `svc_auth`）已实现并部署；`user-service` 只保留设置/模型状态，`srs-service`/`user-service` v2 Go 已按 EdDSA/JWKS 与 service token 对齐并部署到 B 机（2026-12-16，见 §1.8），其余资源服务切换仍在进行；见 [services/auth-service/README.md](../services/auth-service/README.md)。
+- 独立鉴权与资源服务切换：`auth-service`（Go、独立库 `svc_auth`）已实现并部署；`user`/`srs`/`word`/`read`/`train` 已接入 EdDSA/JWKS 与 service token（2026-12-16 全部上线，见 §1.8/§1.9）；stats-service 未开工。见 [services/auth-service/README.md](../services/auth-service/README.md)。
 
 ### 1.6 阅读文章种子（2026-12-15）
 
@@ -97,19 +97,32 @@
 - **迁移**：[202612160930__user__drop_v1_legacy.sql](../db/migrations/202612160930__user__drop_v1_legacy.sql) 与 [01-svc_user.sql](../db/baseline/01-svc_user.sql)。迁移前只读审计为 `users=1`、`user_settings=1`、`svc_auth.accounts=0`、`current_book_id` 全 NULL、`current_book_uid=b_cet4`、`needs_remap=0`；临时库回放通过后在 B 机应用，`svc_user` 只剩空的 `user_settings`，旧 `users` / `current_book_id` / 外键均已删除。
 - **实现/验证**：Go v2（chi+pgx）已实现 EdDSA/JWKS 用户验签、service token scope、严格 PUT、懒建设置行和 P2 模型状态占位；单测、真 PostgreSQL 集成用例、真实 auth-service token 下的设置读写与 SRS 选书冒烟通过（临时资源已清理）。2026-12-16 已完成 B 机 systemd 部署与网关冒烟，见 §1.8。
 - **旧实现**：user-service 的 Python `app/`、`tests/`、`pyproject.toml` 已删除。当前字段与错误码以 [docs/02 §2.2](02-api-contract.md#22-user-service)、[OpenAPI](api/user-service.openapi.json) 和 [服务 README](../services/user-service/README.md) 为准。
+
 ### 1.8 user-service / srs-service v2 部署与上线验证（2026-12-16）
 
 - **部署**：从合并后 `origin/main`（`0c4177e`）静态编译 Linux amd64 Go 二进制，安装 `/opt/user-service/userd`、`/opt/srs-service/srsd`；systemd `user-service.service` / `srs-service.service` 以专用 `user-service` / `srs-service` 账户运行，EnvironmentFile 分别为 `/etc/user-service/user-service.env` / `/etc/srs-service/srs-service.env`（root:root 0600，模板与 unit 在各自 `deploy/`）。两者只监听回环 `127.0.0.1:8002`、`:8003`；auth-service 仍在 `127.0.0.1:8001`。
 - **网关与配置**：[nginx.conf](../deploy/gateway/nginx.conf) 增加 `/users/*` → 8002、`/srs/*` → 8003，先于 `/` 静态站；`/users/internal/*` 与 `/srs/internal/*` 在网关返回 403/30001（服务自身仍按用户 token 或 service token scope 鉴权）。`retain-gateway.service` 的 After/Wants 接入 user/srs；已 reload，`nginx -t` 通过。SRS 的 auth service client `srs` 按最低权限配三项 scope（users:settings:read、word:internal:read、train:compute），secret 只在受保护 env 文件。
 - **真实冒烟**：经网关注册一次性测试用户 → 首次 `GET /users/me/settings` 返回默认并懒建行 → `GET /srs/books` → `POST /srs/books/b_cet4/join` → 设置回读 `current_book_uid=b_cet4` 且内部 service token 读回一致 → `GET /users/me/fsrs-model-status` 为 P2 占位；旧 `current_book_id` PUT 被 400/10001 拒；无 token 的 `/users/me/settings`、`/srs/books` 为 401/20001。测试账号、会话、设置行已清理；结束后 `svc_auth.accounts`/`auth_sessions` 为 0（`service_clients` 1），`svc_user.user_settings` 为 0，`svc_srs` 为 8 本书且无学习数据。四个 systemd unit 均 active、`NRestarts=0`。
-- **清理与未完成**：旧 srs-service Python `app/`、`tests/`、`pyproject.toml` 已删除，Go 是唯一实现；user-service 旧 Python 已在 PR #60 删除。word-service / train-service 尚未部署，四服务完整验收未完成；srs 生词本（501）与降级样本标识、user-service 模型状态 P2 占位仍未决。
+- **清理与该时点未完成项**：旧 srs-service Python `app/`、`tests/`、`pyproject.toml` 已删除，Go 是唯一实现；user-service 旧 Python 已在 PR #60 删除。该时点 word-service / train-service 尚未部署（后续已由 §1.9 补齐）；四服务完整验收到 §1.9 才进行，其中生词本因 srs 501 仍未通过。srs 降级样本标识、user-service 模型状态 P2 占位仍未决。
+
+### 1.9 word/read/train 上线与四服务真实链路验收（2026-12-16）
+
+- **部署**：word-service（Node 22）与 read-service 从本分支构建的 `dist/` 部署为 `word-service.service`（127.0.0.1:3002）与 `read-service.service`（127.0.0.1:3003，替换旧 8010 实例）；旧 read 的 partial 环境变量与旧 dist 已替换。train-service 以 Python 3.11 + 独立目录安装依赖并由 `train-service.service` 运行在 127.0.0.1:8005。真实 env 放 `/etc/{word,read,train}-service/*.env`（root:root 0600），unit 与示例在各自 `deploy/`；三个服务使用专用账户、回环监听。连同 auth 8001、user 8002、srs 8003、gateway 80，七个 unit 均 active 且 `NRestarts=0`（验收时）。
+- **网关/鉴权**：`/words/*`→3002、`/read/*`→3003；`^/(users|srs|words|read)/internal(/|$)` 及 `/words/(healthz|readyz)` 由网关直接 403/30001。train 不暴露公网/网关路径，只接受本机回环。word/read/train 都校验 auth-service 的 EdDSA JWKS（iss=auth-service、aud=retain-the-word）；read 要求正数数值用户 `sub`，word 的 user token 只要求非空 `sub`（未按数值口径收紧），train 只接受 `svc:` 前缀的 service token；内部 scope 分别为 `word:internal:read`、`srs:states:read`、`train:compute`。read-service 用受保护的 client 凭证向 auth-service 换 service token（client `read-service`，scope word:internal:read、srs:states:read），不再接受 `SERVICE_TOKEN`/`SRS_INTERNAL_TOKEN`；train 生产 env 设 `TRAIN_PARAM_WRITE_ENABLED=false`。word/read 的 JWT 默认值已修为 auth-service / retain-the-word。
+- **测试**：word `npm test` 59 passed / 8 skipped（67），read `npm test` 85 passed / 6 skipped（91），read typecheck/build 通过；train `pytest` 54 passed / 4 skipped。新增 read 的 token-provider/HTTP clients 单测，及 train/word 的 JWT 验签测试；user/srs Go 回归保持通过。
+- **真实端到端（经网关注册临时用户 u_000008，全部调用真实服务/PG；结束后已按 user_id 清理）**：
+  1. 设置默认 `daily_new_words=20`，选 `b_zk` 后设置回读 `current_book_uid=b_zk`；`draw` 产出恰好 20 个新词（10/6/4 三档），`session/new` 逐个提交 20 词（known/known/vague/known/unknown→good/good/hard/good/again），全部 `degraded:false` 且排队到 2026-12-16T16:00:00.000Z；只因不能等待，将一次性 user8 的 `next_review_at` 改到当前 UTC 之前来模拟次日到期。复习队列出现该词，提交 good 返回 `interval_after:2`、`next_review_at` 2026-12-17T16:00:00Z、`stability:2.3065`、`degraded:false`，证明经训练服务计算并推进间隔。
+  2. 隔离：停 word-service 后 `/words/search` 为网关 502，但 srs 复习队列仍返回到期词并提交 easy 成功（`degraded:false`，隔日）；重启 word 后搜索恢复 200。停 train-service 后提交 again 返回 HTTP 200、`degraded:true`、`interval_before:0`/`interval_after:0`、`next_review_at` 2026-12-17T03:54:49.100Z、稳定性/难度保持不变、`model_kind:universal`，之后 train 已重启。
+  3. 阅读：列表 55 篇；`a_000037`（Socrates and his House）详情 4 段/5 句/131 token（130 带 word_uid）；report `new_word_count:86`、`new_word_rate:1`、预览 24 条均未降级；画布 PUT base_version0 得到 version1 的高亮+便签，GET 读回 2 条，旧版本再写返回 409/40901；lookup `once` 返回 found/词条简版。新词率调真实 word/srs 且 `degraded:false`（该临时用户所学未与本文词汇重叠，所以数值仍为 1）。
+  4. **未通过的 P0 项**：`POST /read/articles/a_000037/notebook` 返回 HTTP 200、`added:[]`、`failed:[{word_id:"w_00000545",code:90003,message:"srs-service responded 501"}]`、`succeeded:0`。原因是 srs `notebook_entries` 扩展表未获批、全部生词本接口当前 501；read 的逐条失败语义正确，但「加入生词本→次日复习」尚不能验收。
+- **清理与仍开放**：清理 `user_id=8` 的 auth 账号/会话、user 设置、srs 复习记录 23 / user_words 20 / daily_draws 1、read 画布 1 后，复核 `svc_auth` accounts=0、auth_sessions=0、service_clients=2（srs、read-service）；`svc_user.user_settings=0`；`svc_srs` books=8 其余 3 表=0；`svc_read.articles=55`、canvas=0。stats-service 仍只有设计/表，未实现未上线；生词本 501、降级样本导出标识、user/train 的 P2 模型占位仍是未决/后续项。
 
 ## 2. 交汇接口（改动必须双方确认）
 
 | 编号 | 方向 | 接口 | 现状 | 待定 |
 |---|---|---|---|---|
 | X1 | srs → word | 取词详情 / 批量简版 | 契约已写 | 无 |
-| X2 | read → srs | 批量查学习状态（判定生词） | 契约写法有歧义：`GET /internal/states/{user_id}` 装不下词表 | 建议改 `POST /srs/internal/states/batch`，body `{user_id, word_ids}` |
+| X2 | read → srs | 批量查学习状态（判定生词） | 契约已写，已按 `POST /srs/internal/states/batch` 实现并经真实阅读请求联通；旧 GET 端点 deprecated | 无 |
 | X3 | trainer → srs | 导出复习记录（P2 训练入口） | ✅ 参数与字段白名单已定义（[02](02-api-contract.md) §4.1） | 无 |
 
 ## 3. 阻塞项
@@ -127,7 +140,7 @@
 | B-9 | `user_fsrs_models` 缺 `training_task_id` / `algorithm_version`，模型与训练任务只能靠时间猜 | P2 模型追溯 | A 线 | ⛔ 需一次 migration |
 | B-10 | `srs-service` 代码仍按 v1 表（`user_books`/`learning_states`/`sessions`/`daily_draw_words`/`notebook_entries` 等）查询，v2 库已重建为 4 张表（books/user_words/review_records/daily_draws） | srs 联调/运行 | A 线 | ✅ v2 Go 已合并 PR #58，只读写 4 张 v2 表，真实 PostgreSQL 仓储用例通过；旧 Python 已删除；2026-12-16 已部署 B 机并做真实冒烟（§1.8） |
 | B-11 | `user-service` 设置接口仍读写 `current_book_id`；v2 已加 `current_book_uid`，[15](15-v2-跨库改造.md) 要求双读并优先新列 | user 设置 / srs 选书 | A 线 | ✅ owner 2026-12-16 确认无真实用户后直接切 Go：只读审计 `current_book_id` 全 NULL、`current_book_uid=b_cet4`、`needs_remap=0`；清理 migration 已应用，旧列/占位设置已删，v2 设置接口只用 `current_book_uid` |
-| B-12 | `user-service` / `srs-service` 技术栈定稿为 Go，现有 Python 实现（16 / 187 单测）需按 Go 重写；srs 重写时一并适配 v2 的 4 张表（B-10） | 两个服务的交付 | A 线 | ✅ srs Go 已合并 PR #58并部署，user-service Go v2 已实现并部署（[设计稿](../services/user-service/design/user-service-v2重写设计稿.md)）；旧 user/srs Python 已删除；word/train 未部署，四服务完整验收见 §1.8 |
+| B-12 | `user-service` / `srs-service` 技术栈定稿为 Go，现有 Python 实现（16 / 187 单测）需按 Go 重写；srs 重写时一并适配 v2 的 4 张表（B-10） | 两个服务的交付 | A 线 | ✅ srs Go 已合并 PR #58并部署，user-service Go v2 已实现并部署（[设计稿](../services/user-service/design/user-service-v2重写设计稿.md)）；旧 user/srs Python 已删除；word/read/train 已上线，四服务完整验收与生词本阻塞见 §1.9 |
 | B-13 | `svc_read.articles` 缺署名/出处/许可字段，外部阅读素材无法合规记录 | 阅读文章导入 | 双方（已同意） | ✅ 2026-12-15 加 `author`/`source_url`/`license` 三列（migration + baseline），并灌入 55 篇公版文章，见 §1.6 |
 | B-14 | 独立鉴权服务 `auth-service` 需要自有库/角色/表（`accounts`/`auth_sessions`/`service_clients`），当前 `svc_auth` 尚未建立，账号仍在 `svc_user.users` | `auth-service` 实现与切换 | A 线（2026-12-15 聊天中已明确同意建库/建表） | ✅ 2026-12-15 B 机建 `svc_auth` 库/角色，迁 migration（3 表/9 索引/2 触发器），baseline 07 由 pg_dump 导出；真库 store 用例通过；owner 2026-12-16 确认无真实用户，不迁移 `svc_user.users`，随 user-service 切换清理 |
 | B-15 | `user_settings.user_id` 仍外键引用旧 `svc_user.users(id)`，auth-service 新账号没有旧 users 行，首次懒建设置行会失败 | user-service 重写切换 | A 线 | ✅ owner 2026-12-16 确认直接切换并清理；[migration](../db/migrations/202612160930__user__drop_v1_legacy.sql) + [baseline](../db/baseline/01-svc_user.sql) 已落盘并临时库回放，B 机已应用，旧 FK/users 已删除，空 `user_settings` 可用；上线后真实用户首次读设置已跑通 |
@@ -143,7 +156,7 @@
 | 技术栈（**按服务定**） | ✅ | 全部定稿：Python（train / trainer / stats）、Go（auth / user / srs）、TypeScript（word / read）；见 [技术栈选定.md](../技术栈选定.md) 与 §4.1 |
 | 训练部署形态 | ⬜ | 计划：离线 trainer 跑 GPU 机，P2 落地；B 机不跑训练（内存不够） |
 | B 机容器 | ⬜ | `docker ps` 为空 |
-| 代码部署 | 🚧 | auth-service、user-service、srs-service 已部署 B 机（systemd + 回环 `8001`/`8002`/`8003`，见 §1.8）；开发期网关 `retain-gateway` 已上线（`:80`，`/auth/*` → 8001，`/users/*` → 8002，`/srs/*` → 8003，内部路由 403，其余 → gift-web 回环 8090）；word/train/read/stats 未部署 |
+| 代码部署 | ✅ | auth/user/srs/word/read/train 六个服务已部署 B 机（systemd + 回环 `8001`/`8002`/`8003`/`3002`/`3003`/`8005`）；开发期网关 `retain-gateway` 已上线（`:80`，`/auth/*`→8001、`/users/*`→8002、`/srs/*`→8003、`/words/*`→3002、`/read/*`→3003；各 `/internal/*` 与 `/auth/healthz`、`/words/healthz|readyz` 为 403；train 仅回环不暴露；其余 → gift-web 8090）；stats 未实现/未部署。见 §1.9 |
 | 迁移工具 | 🟡 | 已随技术栈定：Python→Alembic、Go→goose、TypeScript→node-pg-migrate；当前仍手写 SQL + 定期 squash，流程见 [db/README.md](../db/README.md) |
 
 ### 4.1 各服务技术栈
@@ -153,18 +166,18 @@
 
 | 服务 | 技术栈 | 状态 |
 |---|---|---|
-| train-service（compute） | Python（FastAPI） | ✅ 已定 |
+| train-service（compute） | Python（FastAPI） | ✅ 已部署 B 机（服务鉴权已接，写接口生产关闭；见 §1.9） |
 | trainer（离线，GPU 机） | Python（PyTorch） | ✅ 已定 |
 | user-service | Go（chi + pgx） | ✅ v2 已部署 B 机（旧 Python 已删；见 §1.8） |
-| word-service | TypeScript（Node.js + Fastify + zod + Kysely） | ✅ P0 已落地（未部署） |
-| srs-service | Go（chi + pgx） | ✅ v2 Go 已部署 B 机（旧 Python 已删；四服务验收未完成） |
-| read-service | TypeScript（Node.js 22 + Fastify + zod + Kysely） | ✅ 已落地（PR 待评审） |
+| word-service | B | ✅ | ✅ 4 表（v2 重建） | ✅ 17,178 词 / 8 词书 / 71,434 例句 / 21,723 关系 / 3,713 词素 | ✅ TS/Fastify/Kysely：详情/搜索/内部接口 + EdDSA/JWKS + service scope + 统一信封；59 passed / 8 skipped（67 用例） | ✅ 已部署并与 srs 真实抽词/查词联通；网关 `/words/*` | ✅ B 机 systemd（`word-service.service`，127.0.0.1:3002，网关 `/words/*`；见 §1.9） | B |
+| srs-service | A | ✅ | ✅ 4 表（v2：books/user_words/review_records/daily_draws） | ✅ 8 本书（v2 装载） | ✅ v2 Go 已合并 PR #58：只读写 4 张 v2 表，领域/仓储测试与真实 PostgreSQL 用例通过；旧 Python 已删除 | 🚧 真实验收：选书→抽 20 词→首评→到期复习→评分→train 推进间隔；word 停机仍可复习、train 停机降级不推进；生词本表未获批（501），降级样本标识待决策 | ✅ B 机 systemd（`srs-service.service`，127.0.0.1:8003，网关 `/srs/*`；见 §1.8/§1.9） | A |
+| read-service | B | ✅ | ✅ 4 表（`articles` 加 `author`/`source_url`/`license`） | ✅ 55 篇公版文章（4 级） | ✅ TS/Fastify/Kysely：8 接口 + EdDSA/JWKS + service token 自取 + 统一信封/降级；85 passed / 6 skipped（91 用例），typecheck/build 通过 | 🚧 7/8 真实可用；notebook 因 srs 501 逐条进入 `failed[]`，待生词本获批 | ✅ B 机 systemd（`read-service.service`，127.0.0.1:3003，网关 `/read/*`；旧 8010 实例已替换；见 §1.9） | B |
 | stats-service | Python（FastAPI + asyncpg） | ✅ 已定（未开工） |
 | auth-service | Go（chi + pgx/sqlc） | ✅ 已定（Go 核心已实现，sqlc/goose 待接） |
 
 **不要求全栈统一**：跨服务只走 HTTP，语言不一致不影响协作，但字段格式必须严格按 [02-api-contract.md](02-api-contract.md)。
 只有模型相关的 `train-service` 与离线 `trainer` 被绑在一起——它们共享同一份 FSRS 公式（[07](07-fsrs-architecture.md) §1），换语言等于公式写两遍；stats-service 用 Python 是数据分析场景的选择。
-独立鉴权方案已定并纳入 `auth-service`（Go）；`/auth/*` 契约、`svc_auth` DDL 已落 docs/02、docs/03、baseline；user/srs v2 Go 已接入，其余资源服务统一验签切换仍待完成。
+独立鉴权方案已定并纳入 `auth-service`（Go）；`/auth/*` 契约、`svc_auth` DDL 已落 docs/02、docs/03、baseline；user/srs/word/read/train 已统一接入 EdDSA/JWKS 与 service token（2026-12-16），stats 未开工。
 
 ## 5. 更新规则
 

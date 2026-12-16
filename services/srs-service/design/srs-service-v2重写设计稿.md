@@ -195,7 +195,7 @@
   2. user-service 能读/写 `current_book_uid`（已于 2026-12-16 实现并直接切换，旧列已删除），并通过用户 token 接受 `/users/me/settings`；srs 内部读设置的路径按当前完整前缀 `/users/internal/settings/{user_id}` 对齐，不能直读其库。
   3. word-service 内部批量接口返回频段（及可选 rank）；在它落地前新词 draw 不能宣称完成。read-service 改调新的内部生词本入口并去掉旧头/用户模拟。
   4. train-service 的管理/服务鉴权已可用，compute 契约与数值版本是否提供确定。
-- **切换步骤（2026-12-16 已部署）**：设计时的前置要求是 word/train 就绪且迁移审批完成；owner 当日要求先部署已合并的 user/srs v2 做真实链路，因此实际顺序为：真库/真 auth 测试 → 部署 Go `srsd` 并启动 systemd `srs-service.service`（回环 8003）→ 网关把 `/srs/*` 指向新服务 → 经网关跑真实 auth token 选书/设置回读 smoke → 删除旧 Python。只有 Go 是写者，**不双写、不双读用户请求**。word-service / train-service 仍未部署、四服务完整验收未完成，生词本扩展表未获批未建；见 [docs/05 §1.8](../../../docs/05-progress.md)。回滚窗口内保留上一 Go 版本或备份，不接受旧 Python 再写 v2。
+- **切换步骤（2026-12-16 已部署）**：设计时的前置要求是 word/train 就绪且迁移审批完成；owner 当日要求先部署已合并的 user/srs v2 做真实链路，因此实际顺序为：真库/真 auth 测试 → 部署 Go `srsd` 并启动 systemd `srs-service.service`（回环 8003）→ 网关把 `/srs/*` 指向新服务 → 经网关跑真实 auth token 选书/设置回读 smoke → 删除旧 Python。只有 Go 是写者，**不双写、不双读用户请求**。后续 word-service / train-service 已上线，主链路真实验收入 [docs/05 §1.9](../../../docs/05-progress.md)（除生词本 501 外通过）；生词本扩展表未获批未建。回滚窗口内保留上一 Go 版本或备份，不接受旧 Python 再写 v2。
 - **旧表/旧列**：v2 基线已不含 v1 六类表；新代码不得重建或引用。实现 PR 要删旧 repo/SQL 与 fixtures 中的旧表引用；旧 Python 实现已于 2026-12-16 部署切换后删除；旧会话的兼容层不保留“兼容 v1 表”的分支。旧 `current_book_id` 已由 user-service 直接切换的 migration 删除（2026-12-16），不归 srs。
 - **回滚**：见下节。任何数据快照/导出不得提交到仓库；执行环境凭据不写进文档/日志。
 
@@ -242,7 +242,7 @@
 | 已存数据 | v2 库目前无旧学习数据迁移（执行前复核）；已有新数据不回填、不覆盖；新增表从空开始；旧 Python 已删除，不可作为回滚写者 |
 | 文档 | §3.8 全部；进度看板 B-10/B-11/B-12 关闭证据 |
 | 依赖 / 配置 | 保留 Go/chi/pgx/sqlc；移除自签/旁路/fake env；新增 JWKS/issuer/aud/service client secret 等 env；服务账户/scope 运维配置 |
-| 部署 | 2026-12-16 已部署 B 机 systemd `srs-service.service`：回环 `127.0.0.1:8003`，网关 `/srs/*`，内部路径网关 403/30001；只保留 Go 一个写入者。word/train 未部署、四服务完整验收未完成（[docs/05 §1.8](../../../docs/05-progress.md)） |
+| 部署 | 2026-12-16 已部署 B 机 systemd `srs-service.service`：回环 `127.0.0.1:8003`，网关 `/srs/*`，内部路径网关 403/30001；只保留 Go 一个写入者。word/train 后续已上线；真实全链路验收除生词本 501 之外通过（[docs/05 §1.9](../../../docs/05-progress.md)） |
 
 ## 5. 回滚方式
 

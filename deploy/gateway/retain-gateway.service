@@ -1,7 +1,7 @@
 [Unit]
 Description=Retain the Word API Gateway (Nginx on port 80)
-After=network-online.target auth-service.service user-service.service srs-service.service
-Wants=network-online.target user-service.service srs-service.service
+After=network-online.target auth-service.service user-service.service srs-service.service word-service.service read-service.service
+Wants=network-online.target user-service.service srs-service.service word-service.service read-service.service
 
 [Service]
 Type=simple

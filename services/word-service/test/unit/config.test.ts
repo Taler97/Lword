@@ -15,6 +15,8 @@ describe('loadConfig', () => {
     expect(config.port).toBe(3002);
     expect(config.host).toBe('0.0.0.0');
     expect(config.jwksUrl).toBeNull();
+    expect(config.jwtIssuer).toBe('auth-service');
+    expect(config.jwtAudience).toBe('retain-the-word');
     expect(config.databasePoolMax).toBe(10);
     expect(config.dbStatementTimeoutMs).toBe(2000);
     expect(config.requestTimeoutMs).toBe(3000);

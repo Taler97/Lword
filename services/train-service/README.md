@@ -9,7 +9,7 @@ FSRS-6 计算与个性化参数。**全系统只有这里实现 FSRS 公式**，
 - 与离线 `trainer` 同语言——二者共享同一份 FSRS 公式实现，换语言等于公式写两遍（见 [07](../../docs/07-fsrs-architecture.md) §1）
 - `compute` 是纯算术，**不依赖 PyTorch**；torch 只出现在离线 trainer 侧
 - 部署在 B 机，与 srs 同机回环
-- **鉴权**：内部接口按独立鉴权方案校验 service token + scope（`train:compute` / `train:model:import`）；`srs-service` 调 compute，离线 `trainer` 调 import
+- **鉴权**：除 `/`、`/healthz`、`/docs` 等公开入口外，所有 `/train/*` 路由要求 auth-service 签发的 EdDSA service token（远端 JWKS；校验 iss/aud/exp/iat/sub/jti/token_use，sub 以 svc: 开头，过期 401/20002）。compute/curve/GET params 要 train:compute；import/switch/PUT·DELETE params 要 train:model:import；角色或 scope 不符 403/30001。鉴权实现见 app/auth.py，TRAIN_AUTH_DISABLED 仅测试用。
 
 ## 职责
 - `POST /train/fsrs/compute`：给定当前 `(S, D)`、距上次复习天数、评分（again/hard/good/easy），返回 `(S', D', 下次间隔)`
@@ -27,20 +27,22 @@ FSRS-6 计算与个性化参数。**全系统只有这里实现 FSRS 公式**，
 
 | 路径 | 职责 | 备注 |
 |---|---|---|
-| `app/main.py` | API 层 | 路由、请求校验、统一信封；`_grade_of` 把 `again/hard/good/easy` 或 1..4 归一；`_user_id` 接受 `u000007`/`7` |
+| `app/main.py` | API 层 | 路由、请求校验、统一信封；`_grade_of` 把 `again/hard/good/easy` 或 1..4 归一；`_user_id` 接受 `u_000007`/`7` |
+| `app/auth.py` | service token 鉴权 | EdDSA/JWKS、iss/aud/exp/iat/jti/token_use、svc: sub、路由 scope、20001/20002/30001/90002 错误 |
 | `app/fsrs.py` | **公式内核（纯函数，21 权重）** | `retrievability`、`initial_stability`、`initial_difficulty_raw`、`initial_difficulty`、`next_difficulty`、`next_stability`、`next_interval`、`compute`、`compute_curve`；`Params` / `ComputeResult` / `Interval` / `FSRSInputError` |
 | `app/store.py` | 参数存储抽象 | `ParamStore` 协议、`MemoryParamStore`（默认，进程内）、`DbParamStore`（`svc_train`）；`get_store()` 按 `TRAIN_DATABASE_URL` 选择；`UserParam` 是行记录 |
 | `app/db.py` | 数据库访问 | `init_pool` / `close_pool` / `is_ready` / `fetch_one` / `fetch_all` / `fetch_val` / `execute`，只有 store 用 |
 | `tests/test_fsrs_golden.py` | 黄金数值 25 例 | 逐条对 docs/06 §12 的 S0/D0/R/成功/遗忘/夹取 |
-| `tests/test_api.py` | 接口契约 13 例 | compute/curve/params 生命周期 + 错误信封 |
-| `tests/test_store_db.py` | 真库 3 例 | 读通用参数 / 个性化写读停用 / 非法权重拒绝（无库则 skip） |
+| `tests/test_api.py` | 接口契约 16 例 | compute/curve/params 生命周期 + 错误信封 |
+| `tests/test_auth.py` | 鉴权 13 例 | JWKS 缓存、scope/路由矩阵、过期/非法 token、service 角色 |
+| `tests/test_store_db.py` | 真库 4 例 | 读通用参数 / 个性化写读停用 / 非法权重拒绝（无库则 skip） |
 
 ## 数据流
 
 ```mermaid
 flowchart TB
     SRS[srs-service<br/>唯一 compute 调用方]
-    FE[前端<br/>四种评分预演]
+    FE[前端预演（设计；当前生产不直调）]
     CLI[离线 trainer（P2）]
     subgraph train-service
         API[app/main.py<br/>路由·校验·信封]
@@ -127,7 +129,7 @@ sequenceDiagram
 - `POST /train/fsrs/model/switch` → `{"kind":"personalized"}` 才把候选置为启用，`{"kind":"universal"}` 回退通用；没有候选时切换 personal 返回 404；
 - `DELETE /train/params/{user_id}` → 删掉该用户的模型行（回退通用请用 switch）。
 
-**写入总开关（生产锁）**：`TRAIN_PARAM_WRITE_ENABLED`（默认 `true`）。设为 `false` 后 PUT / switch / DELETE / import 一律返回 403 `40005`——生产部署时显式关掉，避免误写库。
+**写入总开关（生产锁）**：`TRAIN_PARAM_WRITE_ENABLED`（默认 `true`）。设为 `false` 后 PUT / switch / DELETE / import 一律返回 403 `40005`——B 机 2026-12-16 上线时已显式设为 `false`。
 
 - 接口：`GET /train/fsrs/params`、`GET /train/fsrs/compute`… 同前，新增 `POST /train/fsrs/model/switch`。
 - `compute` 仍是纯函数：参数由 store 取好再传进去（docs/07 §1），同输入必同输出。
@@ -141,6 +143,14 @@ TRAIN_DATABASE_URL=postgresql://svc_train:<pwd>@127.0.0.1:5432/svc_train uvicorn
 TRAIN_TEST_DATABASE_URL=... pytest -q
 ```
 
+## B 机部署（2026-12-16 已执行）
+
+- `/opt/train-service/app` + 3.11 site-packages；专用账户 `train-service`，systemd `train-service.service`，只监听 `127.0.0.1:8005`（不接网关，前端不直调；srs 用 service token 调 compute）。
+- `/etc/train-service/train-service.env`（root:root 0600）含 svc_train DSN、`TRAIN_AUTH_JWKS_URL=http://127.0.0.1:8001/auth/.well-known/jwks.json`、`TRAIN_AUTH_ISSUER=auth-service`、`TRAIN_AUTH_AUDIENCE=retain-the-word`、`TRAIN_PARAM_WRITE_ENABLED=false`。
+- 鉴权环境：`TRAIN_AUTH_JWKS_URL`（生产必填；缺失拒绝启动）、`TRAIN_AUTH_ISSUER`（默认 auth-service）、`TRAIN_AUTH_AUDIENCE`（默认 retain-the-word）。`TRAIN_AUTH_DISABLED=1` 只供测试。
+- 上线验收：srs 真实调用 compute 成功（新词首评和到期评分均 degraded=false，间隔 0→2）；停 train-service 后 srs 200 返回 degraded=true，S 与 D 不变、区间不前进，重启后恢复。`/healthz` 公开；文档无 `/readyz` 路由。
+- 生产写锁已开 false，import/switch/param 写接口返回 403/40005。模板见 [deploy/train-service.env.example](deploy/train-service.env.example) 与 [deploy/train-service.service](deploy/train-service.service)。
+
 ## 跑起来
 
 ```bash
@@ -150,10 +160,11 @@ pytest -q
 uvicorn app.main:app --port 8005
 ```
 
-依赖：`fastapi`、`uvicorn`、`pydantic`。无数据库、无外部调用，是最容易先跑通的一环。
+依赖：`fastapi`、`uvicorn`、`pydantic`、`asyncpg`、`httpx`、`PyJWT[crypto]`（JWT EdDSA 验签）。有库时使用 svc_train；没有库可用进程内参数。
 
 ## 测试现状
 - `tests/test_fsrs_golden.py`：25 例，逐条对 docs/06 §12 的黄金数值（S0/D0/R/成功/遗忘/夹取/护栏）
 - `tests/test_api.py`：16 例，接口契约、候选不启用、switch 启停、写入开关 403
+- `tests/test_auth.py`：13 例，等 JWKS、scope 路由矩阵、过期/非法 token、service 角色
 - `tests/test_store_db.py`：4 例真实 svc_train（读通用参数 / 候选+training_tasks 同事务 / switch 启停 / 非法权重），无 `TRAIN_TEST_DATABASE_URL` 则 skip
-- 合计 **41 passed**（有库 41；无库 38 passed / 3 skipped）
+- 合计 **54 passed / 4 skipped（58 collected，未设真库环境变量）**

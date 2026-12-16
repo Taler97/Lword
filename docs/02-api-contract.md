@@ -236,9 +236,9 @@
 | GET | `/fsrs/params` | 取当前通用冷参数 | 服务间 | P0 |
 | POST | `/fsrs/compute` | 算下次间隔（入参：稳定度、间隔、评分、hint） | 服务间 | P0 |
 | POST | `/fsrs/curve` | 12 档到期曲线（入参同 `compute`，响应 `by_rating`） | 服务间 | P1 |
-| GET | `/fsrs/params/{user_id}` | 取用户个性化参数（无则通用 `v1`） | 服务间 | P2 |
-| PUT | `/fsrs/params/{user_id}` | 保存用户个性化参数（`weights` 必须 21 个，版本 +1） | 服务间 | P2 |
-| DELETE | `/fsrs/params/{user_id}` | 删除个性化参数，回退通用 | 服务间 | P2 |
+| GET | `/params/{user_id}` | 取用户个性化参数（无则通用 `v1`） | 服务间 | P2 |
+| PUT | `/params/{user_id}` | 保存用户个性化参数（`weights` 必须 21 个，版本 +1） | 服务间 | P2 |
+| DELETE | `/params/{user_id}` | 删除个性化参数，回退通用 | 服务间 | P2 |
 | GET | `/fsrs/readiness/{user_id}` | 数据准备度 0–100% + 预计天数 | 服务间 | P1 |
 | POST | `/fsrs/train` | 触发训练，立即返回 `202 + task_id`（异步） | 服务间 | P2 |
 | GET | `/fsrs/train/status/{user_id}` | 训练进度 / 结果 | 服务间 | P2 |
@@ -247,6 +247,8 @@
 
 `srs-service` 每次评分后必须调 `compute`；冷启动期 `compute` 用 `svc_train.fsrs_params_universal`
 里的通用参数（**参数是数据，不是代码常量**）。
+
+> 2026-12-16 实际实现：`/train/fsrs/compute`、`/train/fsrs/curve`、`/train/fsrs/params`、`/train/params/{user_id}`（GET/PUT/DELETE）、`/train/fsrs/model/switch`、`/train/internal/models/import`、根 `/healthz` 与 `/`；表中其余 P1/P2 仍是设计，无路由。除根 `/healthz`、`/`、docs 外全部要 auth-service 的 EdDSA service token：compute/curve/GET 参数要 `train:compute`，import/switch/写参数要 `train:model:import`。过期 401/20002、无效 401/20001、scope 或 token_use/role 不符 403/30001。B 机生产 `TRAIN_PARAM_WRITE_ENABLED=false`（写路由 403/40005）。
 
 ### 5.1 `POST /train/fsrs/compute` 字段定义
 
@@ -362,15 +364,15 @@
 | GET | `/articles/{article_uid}/canvas` | 取画布状态 | P0 | ✅ |
 | PUT | `/articles/{article_uid}/canvas` | 保存画布（整包覆盖，`base_version` 乐观锁） | P0 | ✅ |
 | POST | `/articles/{article_uid}/lookup` | 划词查询（返 word-service 简版对象） | P0 | ✅ |
-| POST | `/articles/{article_uid}/notebook` | 一键加生词本（逐条调 srs） | P0 | ✅ |
+| POST | `/articles/{article_uid}/notebook` | 一键加生词本（逐条调 srs） | P0 | ⚠️ read 可用但 srs 501（阻断） |
 | GET | `/healthz` | 探活，不查库 | 运维 | ✅ |
 | GET | `/readyz` | 就绪，含一次 DB ping | 运维 | ✅ |
 | POST | `/articles/import` | 粘贴文本导入 | P1 | ⬜ |
 | POST | `/articles/{article_uid}/sentences/{idx}/parse` | LLM 语法拆分 | P2 | ⬜ |
 
 **鉴权**：除 `/healthz`、`/readyz` 外全部要求 `Authorization: Bearer <user access token>`
-（`token_use=user`，`sub` 为用户 id，`u_00000042` 与 `42` 两种写法都接受）。
-缺头 / 格式错 / 验签失败 → `401` + `20001`；带 service token 调用户接口 → `403` + `30001`。
+（`token_use=user`；`sub` 必须是正纯数字 user id，不接受 `u_` 前缀或旧 `access` token_use）。
+缺头 / 格式错 / 验签失败 → `401` + `20001`；过期 → `401` + `20002`；带 service token 调用户接口 → `403` + `30001`。
 
 **通用约定**：
 
@@ -384,6 +386,7 @@
 | `10001` | 400 | 参数 / 载荷不合法 |
 | `10002` | 400（画布超 256KB 时 413） | 批量或体积超限 |
 | `20001` | 401 | 未认证 / token 无效 |
+| `20002` | 401 | access token 已过期 |
 | `20005` | 429 | 限流 |
 | `30001` | 403 | 权限不足（如非 user token） |
 | `40401` | 404 | 资源不存在 |
@@ -611,8 +614,8 @@
 |---|---|---|
 | `form` | string | 回显归一化后的查询词 |
 | `word` | object \| null | word-service 简版对象（字段见 §1 `WordRef`）；查不到为 `null` |
-| `matched` | string \| null | 命中的词元；未命中为 `null` |
-| `ambiguous` | string[] | 多义/多词元候选（上游给什么传什么，可能为空数组） |
+| `matched` | object[] | word normalize 的候选数组（可能为 `[]`）：每项 `{word_id, lemma, hit: "lemma"|"form", form_type: string|null, freq_band: string|null, freq_rank: number|null, is_lemma: boolean}` |
+| `ambiguous` | boolean | word normalize 的歧义标记 |
 | `found` | bool | 等价于 `word !== null` |
 
 word-service 不可用或超时 → `502` + `90003`（**本端点不降级**：划词拿不到释义就该失败，不要返回空壳）。
@@ -623,6 +626,7 @@ word-service 不可用或超时 → `502` + `90003`（**本端点不降级**：�
 
 - `word_ids` 1–20 条，重复项自动去重；格式必须是 `w_` + 8 位数字；超过 20 条 → `400` + `10002`。
 - 逐条调 srs-service 的加生词本接口，**部分失败不影响整体**：整包仍返回 `200`。
+- **当前阻断（2026-12-16）**：srs 的 `notebook_entries` 未获批，用户生词本接口均返回 501；read 真实调用得到 `added: []`、`failed:[{word_id, code:90003, message:"srs-service responded 501"}]`。在 srs 可用前，本端点不能作为已通过能力。
 
 响应 `data`：
 
@@ -642,7 +646,7 @@ word-service 不可用或超时 → `502` + `90003`（**本端点不降级**：�
 
 - **分母**：文章去重后的 lemma 数，**包含词库查不到的 OOV**（用 `lemma_index` 当分母会系统性低估）。
 - **分子**：用户没有学习状态的词元 + 状态为 `last_result=again` 的词元；`hard` / `good` / `easy` 都算「已学」。
-- 状态来自 srs-service `GET /srs/internal/states/{user_id}`（service token 调用），结果缓存 60s（`RATE_CACHE_TTL_MS`）。
+- 状态来自 srs-service `POST /srs/internal/states/batch`（service token `srs:states:read`，按 user_id + word_ids 批量取），结果缓存 60s（`RATE_CACHE_TTL_MS`）。
 - **降级**：srs 不可用时按上界口径（全部算生词）返回，并置 `degraded: true, degraded_reason: "srs_unavailable"`；
   `/new-word-rate` 同样降级，不报错。
 - **分级**（边界右闭，PRD §4.3）：`≤3%` easy、`≤7%` moderate、`≤12%` challenging、`>12%` hard；`new_word_rate` 为 `null` 时分级为 `null`。

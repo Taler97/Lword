@@ -5,14 +5,14 @@ const EnvSchema = z.object({
   HOST: z.string().min(1).default('0.0.0.0'),
   DATABASE_URL: z.string().min(1),
   AUTH_JWKS_URL: z.string().url().optional(),
-  JWT_ISSUER: z.string().min(1).default('retain'),
-  JWT_AUDIENCE: z.string().min(1).default('retain-api'),
+  JWT_ISSUER: z.string().min(1).default('auth-service'),
+  JWT_AUDIENCE: z.string().min(1).default('retain-the-word'),
   WORD_SERVICE_URL: z.string().url().default('http://127.0.0.1:3002'),
   SRS_SERVICE_URL: z.string().url().default('http://127.0.0.1:8003'),
-  /** P0：预签发的 service token（scope 见设计稿 §2.2）。auth-service 的 client-credentials 换 token 尚未落地。 */
-  SERVICE_TOKEN: z.string().min(1).optional(),
-  /** 过渡：A 线 srs 现实现仍认 X-Internal-Token（docs/02 §0.1 已弃用，见设计稿 §2.2 ⚠）。 */
-  SRS_INTERNAL_TOKEN: z.string().min(1).optional(),
+  /** 用 auth-service 的 client-credentials 换 service token；不要静态预签发 token。 */
+  AUTH_SERVICE_URL: z.string().url().default('http://127.0.0.1:8001'),
+  SERVICE_CLIENT_ID: z.string().min(1).optional(),
+  SERVICE_CLIENT_SECRET: z.string().min(1).optional(),
   WORD_TIMEOUT_MS: z.coerce.number().int().min(100).default(2000),
   SRS_TIMEOUT_MS: z.coerce.number().int().min(100).default(3000),
   READING_WPM: z.coerce.number().int().min(50).max(400).default(130),
@@ -34,8 +34,9 @@ export type Config = {
   jwtAudience: string;
   wordServiceUrl: string;
   srsServiceUrl: string;
-  serviceToken: string | null;
-  srsInternalToken: string | null;
+  authServiceUrl: string;
+  serviceClientId: string | null;
+  serviceClientSecret: string | null;
   wordTimeoutMs: number;
   srsTimeoutMs: number;
   readingWpm: number;
@@ -67,8 +68,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     jwtAudience: e.JWT_AUDIENCE,
     wordServiceUrl: e.WORD_SERVICE_URL,
     srsServiceUrl: e.SRS_SERVICE_URL,
-    serviceToken: e.SERVICE_TOKEN ?? null,
-    srsInternalToken: e.SRS_INTERNAL_TOKEN ?? null,
+    authServiceUrl: e.AUTH_SERVICE_URL,
+    serviceClientId: e.SERVICE_CLIENT_ID ?? null,
+    serviceClientSecret: e.SERVICE_CLIENT_SECRET ?? null,
     wordTimeoutMs: e.WORD_TIMEOUT_MS,
     srsTimeoutMs: e.SRS_TIMEOUT_MS,
     readingWpm: e.READING_WPM,

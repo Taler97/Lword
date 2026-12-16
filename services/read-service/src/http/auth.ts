@@ -1,4 +1,4 @@
-import { createRemoteJWKSet, jwtVerify, type JWTPayload } from 'jose';
+import { createRemoteJWKSet, errors as joseErrors, jwtVerify, type JWTPayload } from 'jose';
 import type { FastifyRequest, preHandlerAsyncHookHandler } from 'fastify';
 import { AppError, Codes, forbidden, unauthorized } from './errors.js';
 
@@ -20,13 +20,17 @@ declare module 'fastify' {
   }
 }
 
-/** `u_00000042` / `42` → 42n；其它形态一律 400。 */
+/** auth-service 的 access token `sub` 是正int64的十进制字符串；其它形态一律 401。 */
 export function parseUserId(sub: string): bigint {
-  const match = /^(?:u_)?(\d{1,19})$/.exec(sub.trim());
+  const match = /^(\d{1,19})$/.exec(sub);
   if (!match) {
     throw unauthorized('token sub is not a user id');
   }
-  return BigInt(match[1]);
+  const value = BigInt(match[1]);
+  if (value <= 0n || value > 9223372036854775807n) {
+    throw unauthorized('token sub is not a user id');
+  }
+  return value;
 }
 
 /** 从 Authorization 头取 Bearer token；缺失或格式错一律 401/20001。 */
@@ -42,20 +46,19 @@ export function bearerToken(header: string | undefined): string {
   return token;
 }
 
-/**
- * JWT payload → 本服务声明。契约 §0.1 只有 user / service 两种值；
- * 少数字段（`access`）来自旧文档，按 user 处理避免上线即 401。
- */
+/** JWT payload → 本服务声明。契约 §0.1 只有 user / service 两种值。 */
 export function toClaims(payload: JWTPayload): TokenClaims {
   const sub = typeof payload.sub === 'string' ? payload.sub : '';
   if (sub.length === 0) {
     throw unauthorized('token missing sub');
   }
   const rawUse = payload.token_use;
-  const tokenUse: TokenUse | null =
-    rawUse === 'service' ? 'service' : rawUse === 'user' || rawUse === 'access' ? 'user' : null;
+  const tokenUse: TokenUse | null = rawUse === 'service' ? 'service' : rawUse === 'user' ? 'user' : null;
   if (tokenUse === null) {
     throw unauthorized('token_use must be user or service');
+  }
+  if (tokenUse === 'service' && !sub.startsWith('svc:')) {
+    throw unauthorized('service token sub must start with svc:');
   }
   const rawScope = payload.scope;
   const scope = Array.isArray(rawScope)
@@ -74,11 +77,16 @@ export function createJwksVerifier(opts: { jwksUrl: string; issuer: string; audi
       const { payload } = await jwtVerify(token, jwks, {
         issuer: opts.issuer,
         audience: opts.audience,
+        algorithms: ['EdDSA'],
+        requiredClaims: ['exp', 'iat', 'sub', 'jti', 'token_use'],
       });
       return toClaims(payload);
     } catch (err) {
       if (err instanceof AppError) {
         throw err;
+      }
+      if (err instanceof joseErrors.JWTExpired) {
+        throw new AppError(401, Codes.TOKEN_EXPIRED, 'access token expired');
       }
       throw unauthorized('invalid token');
     }
