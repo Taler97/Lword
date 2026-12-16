@@ -1,6 +1,6 @@
 # srs-service v2 重写设计稿
 
-> 状态：**设计已合并；Go 实现 PR #58 已合并（未部署，2026-12-16）**。本文保留设计时的依据与提案；实际实现、最终契约与已知限制以 [README](../README.md)、[API](../API.md)、[进度看板 §1.7](../../../docs/05-progress.md) 为准。文中“草案/待评审/尚未落地/双读”等是设计时状态；user-service 已按 owner 决定直接切换并清理旧列（[user-service v2 设计稿](../../user-service/design/user-service-v2重写设计稿.md)）。
+> 状态：**设计已合并；Go 实现 PR #58 已合并并于 2026-12-16 在 B 机部署**。本文保留设计时的依据与提案；实际实现、最终契约与已知限制以 [README](../README.md)、[API](../API.md)、[进度看板 §1.8](../../../docs/05-progress.md) 为准。文中“草案/待评审/尚未落地/双读”等是设计时状态；user-service 已按 owner 决定直接切换并清理旧列（[user-service v2 设计稿](../../user-service/design/user-service-v2重写设计稿.md)）。
 >
 > 依据：[服务重写设计稿模板](../../../docs/_模板-服务重写设计稿.md)、[v2 跨库改造](../../../docs/15-v2-跨库改造.md)、[数据库设计 v2](../../../docs/14-数据库设计v2.md)、[API 契约](../../../docs/02-api-contract.md)、[SRS 决策与接口增补](../../../docs/08-srs-决策与接口增补.md)、[前端接口冻结清单](../../../docs/09-前端接口冻结清单.md)。文中的新表、新路径、新字段是设计时提案；已生效口径以 [docs/02](../../../docs/02-api-contract.md) 和 [SRS API](../API.md) 为准。
 >
@@ -28,8 +28,8 @@
 
 ## 1. 背景与旧实现盘点
 
-- **旧实现**：`services/srs-service/app` 下的 Python 过渡服务，入口 `app/main.py`，路由在 `app/api.py`，领域逻辑在 `app/domain`，数据访问在 `app/repo.py`。`docs/05-progress.md` 记录 187 条单测（其中 7 条真库），并明确是过渡，不是目标 Go 栈。[服务 README](../README.md) 是介绍入口。
-- **表已换、代码未换**：`app/repo.py:37-39` 及后续查询 JOIN/读写的是 `user_books`、`book_words`、`learning_states`、`daily_draw_words`、`sessions`、`notebook_entries`；全服务没有 `user_words` 查询。v2 baseline 只有 `books`、`user_words`、`review_records`、`daily_draws` 四张学习核心表（`db/baseline/03-svc_srs.sql`）。
+- **旧实现（2026-12-16 已删除）**：原 `services/srs-service/app` 下的 Python 过渡服务，入口 `app/main.py`，路由在 `app/api.py`，领域逻辑在 `app/domain`，数据访问在 `app/repo.py`。`docs/05-progress.md` 记录 187 条单测（其中 7 条真库），并明确是过渡，不是目标 Go 栈。[服务 README](../README.md) 是介绍入口。
+- **设计时表/代码不一致（旧代码已删除）**：原 `app/repo.py:37-39` 及后续查询 JOIN/读写的是 `user_books`、`book_words`、`learning_states`、`daily_draw_words`、`sessions`、`notebook_entries`；全服务没有 `user_words` 查询。v2 baseline 只有 `books`、`user_words`、`review_records`、`daily_draws` 四张学习核心表（`db/baseline/03-svc_srs.sql`）。
 - **核心问题清单**：
   - 键还是 bigint 自增 ID，跨服务只保留整数；v2 要求对外只暴露 `w_…` / `b_…` / `u_…` 字符串 ID，内部外键为 `word_uid`/`user_id`。
   - 单词和“书–词”关系存在 srs 自己的 `book_words`；v2 的 `books.word_uids` 是唯一书单，词性和频段来自 word-service。
@@ -75,7 +75,7 @@
 
 | 维度 | 旧实现 | 新实现（提案） | 备注 |
 |---|---|---|---|
-| 代码 | Python 过渡，`app/*.py` | Go 入口 `cmd/srsd` + `internal/…` | 切换后删旧实现；不再双写 |
+| 代码 | Python 过渡（已删除） | Go 入口 `cmd/srsd` + `internal/…` | 已切换并删旧实现；不再双写 |
 | 表 | v1 六类学习/书/会话表 | `books`、`user_words`、`review_records`、`daily_draws` | 全部来自 v2 baseline；不重建 v1 表 |
 | 生词本 | srs 自有 `notebook_entries`（v1 DDL 已不存在） | 同名的 srs 自有 v2 扩展表，`user_id` + `word_uid` + `source` + `added_at` + `removed_at` | 仅扩展表另走数据层审批；不跨库 FK |
 | 键 | bigint 自增 id；阅读侧拼 `w_…` | 对外 `book_id`/`word_id` 是字符串 ID，库内 `word_uid` text、`user_id` bigint | 不再接受纯数字 ID |
@@ -195,13 +195,13 @@
   2. user-service 能读/写 `current_book_uid`（已于 2026-12-16 实现并直接切换，旧列已删除），并通过用户 token 接受 `/users/me/settings`；srs 内部读设置的路径按当前完整前缀 `/users/internal/settings/{user_id}` 对齐，不能直读其库。
   3. word-service 内部批量接口返回频段（及可选 rank）；在它落地前新词 draw 不能宣称完成。read-service 改调新的内部生词本入口并去掉旧头/用户模拟。
   4. train-service 的管理/服务鉴权已可用，compute 契约与数值版本是否提供确定。
-- **切换步骤**：选维护窗口 → 停止旧 Python 写流量（它已无法在 v2 schema 正常工作）→ 应用获批的扩展表 migration（如还没建）→ 部署新 Go；先跑 `go test ./...` 与合同 smoke → 网关把 `/srs` 全部指向新服务 → 先只读/内部 smoke，再放用户流量。只有新服务是写者，**不双写、不双读用户请求**。回滚窗口内保留上一 Go 镜像和备份，不接受旧 Python 再写 v2。
-- **旧表/旧列**：v2 基线已不含 v1 六类表；新代码不得重建或引用。实现 PR 要删旧 repo/SQL 与 fixtures 中的旧表引用；旧 Python 实现和旧会话的兼容层在验收后删除，不保留“兼容 v1 表”的分支。旧 `current_book_id` 已由 user-service 直接切换的 migration 删除（2026-12-16），不归 srs。
+- **切换步骤（2026-12-16 已部署）**：设计时的前置要求是 word/train 就绪且迁移审批完成；owner 当日要求先部署已合并的 user/srs v2 做真实链路，因此实际顺序为：真库/真 auth 测试 → 部署 Go `srsd` 并启动 systemd `srs-service.service`（回环 8003）→ 网关把 `/srs/*` 指向新服务 → 经网关跑真实 auth token 选书/设置回读 smoke → 删除旧 Python。只有 Go 是写者，**不双写、不双读用户请求**。word-service / train-service 仍未部署、四服务完整验收未完成，生词本扩展表未获批未建；见 [docs/05 §1.8](../../../docs/05-progress.md)。回滚窗口内保留上一 Go 版本或备份，不接受旧 Python 再写 v2。
+- **旧表/旧列**：v2 基线已不含 v1 六类表；新代码不得重建或引用。实现 PR 要删旧 repo/SQL 与 fixtures 中的旧表引用；旧 Python 实现已于 2026-12-16 部署切换后删除；旧会话的兼容层不保留“兼容 v1 表”的分支。旧 `current_book_id` 已由 user-service 直接切换的 migration 删除（2026-12-16），不归 srs。
 - **回滚**：见下节。任何数据快照/导出不得提交到仓库；执行环境凭据不写进文档/日志。
 
 ### 3.7 测试迁移
 
-当前现有测试位于 `services/srs-service/tests`：`test_draw.py`、`test_ordering.py`、`test_mapping.py`、`test_schedule.py`、`test_streak.py`、`test_clients.py`、`test_fake_compute.py`、`test_api.py`、`test_integration_pg.py`（另有 `conftest.py`、`fakes.py` 两个测试基础设施文件）。方案是保留用例语义，不照搬旧表 fixture 或 monkeypatch。按最新实现要求，测试不做 mock/fake 替身：只对无外部依赖的纯函数写单元测试；跨服务/接口验证使用真实运行的服务。
+设计时旧测试位于 `services/srs-service/tests`（已随旧 Python 删除）：`test_draw.py`、`test_ordering.py`、`test_mapping.py`、`test_schedule.py`、`test_streak.py`、`test_clients.py`、`test_fake_compute.py`、`test_api.py`、`test_integration_pg.py`（另有 `conftest.py`、`fakes.py` 两个测试基础设施文件）。方案是保留用例语义，不照搬旧表 fixture 或 monkeypatch。按最新实现要求，测试不做 mock/fake 替身：只对无外部依赖的纯函数写单元测试；跨服务/接口验证使用真实运行的服务。
 
 | 旧测试/用例 | 新测试位置（建议） | 覆盖点 | 状态 |
 |---|---|---|---|
@@ -239,10 +239,10 @@
 | 表 / 列 | 只依赖 v2 四表；建议新增 srs 自有 `notebook_entries`（必须先获批+基线/migration；没有授权不做 DDL）。不保留 sessions/user_books/book_words/learning_states/daily_draw_words 等旧表 |
 | 接口 | srs 公共 ID、session、draw、state、notebook 路径/字段按 §3.3 变；新增内部生词本入口，正式登记内部批量状态；export 增加字段需 trainer 同意 |
 | 服务 | user-service 前置（current_book_uid + settings HTTP）；word-service 前置（freq_band）；read-service 改内部调；train-service 版本/导出契约；auth-service 配 srs client、scope、JWKS；部署与网关改指 Go |
-| 已存数据 | v2 库目前无旧学习数据迁移（执行前复核）；已有新数据不回填、不覆盖；新增表从空开始；旧 Python 不可作为回滚写者 |
+| 已存数据 | v2 库目前无旧学习数据迁移（执行前复核）；已有新数据不回填、不覆盖；新增表从空开始；旧 Python 已删除，不可作为回滚写者 |
 | 文档 | §3.8 全部；进度看板 B-10/B-11/B-12 关闭证据 |
 | 依赖 / 配置 | 保留 Go/chi/pgx/sqlc；移除自签/旁路/fake env；新增 JWKS/issuer/aud/service client secret 等 env；服务账户/scope 运维配置 |
-| 部署 | auth-service 已部署不等于资源服务已切；srs 当前未部署（看板状态），可在前置满足后以新服务一次性上线；先备快照、只保留 Go 一个写入者；端口/网关地址由部署配置，不在文档里写主机名 |
+| 部署 | 2026-12-16 已部署 B 机 systemd `srs-service.service`：回环 `127.0.0.1:8003`，网关 `/srs/*`，内部路径网关 403/30001；只保留 Go 一个写入者。word/train 未部署、四服务完整验收未完成（[docs/05 §1.8](../../../docs/05-progress.md)） |
 
 ## 5. 回滚方式
 
@@ -256,7 +256,7 @@ DROP TABLE IF EXISTS notebook_entries;
 ```
 
   这条 SQL 只撤新增扩展表，**不动** v2 baseline 的四张表、不删学习数据。若已有应保留数据，不执行 DROP，改走快照恢复并导出白名单字段。
-- **代码/配置**：回滚到切换前最后一个 Go 镜像/提交及其环境配置（旧版本仍需同一个 v2 库）；重新分配网关指向。旧 Python 依赖已删除的 v1 表，不能作为运行时回退，必要时只能把整个 `svc_srs` 快照恢复到单独临时库调查。回滚后先做只读校验，不重放已写 `review_records`。
+- **代码/配置**：回滚到切换前最后一个 Go 镜像/提交及其环境配置（旧版本仍需同一个 v2 库）；重新分配网关指向。旧 Python 已于 2026-12-16 删除，不能作为运行时回退，必要时只能把整个 `svc_srs` 快照恢复到单独临时库调查。回滚后先做只读校验，不重放已写 `review_records`。
 - **已有新数据**：不回填 v1，不伪造 v1 记录；`review_records` 追加写、不 UPDATE/DELETE。若需导出，只导白名单学习字段，经 train/A 线同意；恢复快照会丢失切换后的学习写入，必须由负责人明确接受这一数据丢失窗口。
 
 ## 6. 验收标准

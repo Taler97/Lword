@@ -1,0 +1,27 @@
+[Unit]
+Description=Retain the Word srs-service
+Wants=network-online.target auth-service.service user-service.service
+After=network-online.target auth-service.service user-service.service
+
+[Service]
+Type=simple
+User=srs-service
+Group=srs-service
+WorkingDirectory=/opt/srs-service
+EnvironmentFile=/etc/srs-service/srs-service.env
+ExecStart=/opt/srs-service/srsd
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target
