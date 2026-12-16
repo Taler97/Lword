@@ -1,7 +1,7 @@
 # 05 · 进度看板
 
 > **唯一事实来源。** 每次 PR 顺手改自己那一行，review 时进度自动同步，不用开会问"你做到哪了"。
-> 最后更新：2026-12-16 15:45 CST（srs 生词本 501 的设计稿待评审；见 §1.12）｜维护：两人共同
+> 最后更新：2026-12-16 16:08 CST（srs 生词本 501 设计稿待评审，已并入 §1.11 全链路验收；见 §1.12）｜维护：两人共同
 
 ## 0. 图例与"完成"的判定标准
 
@@ -126,6 +126,16 @@
 - **真实端到端**（网关注册一次性用户 u_000009，真实 PG/服务；结束已清理）：空数据 today=`new_learned:0, reviewed_count:0, correct_rate:null, streak_days:0, mastered_count:0`，curve 3 天为连续零点。选 `b_zk` 并抽 20 词，仅提交前 4 个首次自评（known/vague/unknown/known→good/hard/again/good，全部 degraded:false）后 today=`4/0/null/1/0`，curve 最后一天 `4/0/null`，`mastery_distribution={learning:4,familiar:0,mastered:0,unknown:0,total:4}`。只对一次性用户 `next_review_at`（后期也调 `last_review_at`）改时间模拟到期后，真实提交 4 次复习 again/easy/good/hard 得 today=`4/4/0.75/1/0`，继续经真实 review submit 做额外 easy 并模拟经过 1 日后得到 `new_learned:4, reviewed_count:18, correct_rate:0.9444, streak_days:1, mastered_count:1`（17/18）、curve 30 天末点一致且 `mastery_distribution={learning:3,familiar:0,mastered:1,unknown:0,total:4}`；DB `review_records` 聚合（4 个首次学习、18 条非首次复习、17 条 rating 为 hard/good/easy）与 SRS states 的 3 learning / 1 mastered 一致。`daily_snapshots` 始终 0 行、无新表。
 - **时区与故障**：同一最终快照用 `X-User-TZ: America/Los_Angeles` 得本地日期 2026-12-15（值 4/18/.9444），无效时区回落 `Asia/Shanghai`，日期边界与 DST 由单测覆盖；30 天 curve 点数=30、连续升序、无记录日 0/0/null。临时停 srs-service 后 today/curve 均为 502/90003（`srs-service 暂不可用`），启动后恢复 200；service token 直调 stats 为 403/30001（必须用户 token）。临时用户清理后复核：`svc_auth` accounts=0、auth_sessions=0、service_clients=3（srs/read-service/stats-service），`svc_user.user_settings=0`，`svc_srs` books=8 其余学习表=0，`svc_read` canvas=0，`svc_stats.daily_snapshots=0`；八个 unit（auth/user/srs/word/read/train/stats/gateway）active、`NRestarts=0`。
 
+### 1.11 全链路联调验收（2026-12-16）
+
+- **范围与判定**：06:06–06:23Z 对本轮已上线 8 个 unit（auth/user/srs/word/read/train/stats/gateway）经网关 `:80` 做一次性用户 `u_000010`（数值 user_id=10）的真实 PostgreSQL/服务联调；110 条断言全部符合预期（脱敏逐条结果与请求摘录保存在本地 ignored `.local/fullchain-acceptance-evidence.json`，sha256 `9e11837e470aac7a4b1cd2647612f3cbd79ffe8008792cb0dbdd16b423173098`，不入库）。**“110/110 符合预期”不是“产品 P0 全部通过”**：read 生词本仍被 srs 501 阻塞，stats 的 P1/P2 仍未实现/阻塞，user 模型状态仍是 P2 占位；此外发现 2 个待修缺陷（见下）。
+- **鉴权与暴露面**：注册→me→登录/refresh 轮换→旧 refresh 重用触发 family 撤销→logout/撤销后拒绝；错密码、重复注册、篡改 token、无 token 均为契约错误码。网关对 users/srs/words/read/stats 的 `/internal/*`、`/auth/introspect`、`/auth/service-token`、`/auth/healthz`、`/words/healthz|readyz` 均返回 403/30001；`/train/*` 不经网关（404，仅 127.0.0.1:8005）；stats 的 `/stats/review/forecast`、`/stats/reading`、`/stats/model/effect` 为 404/40401。监听地址复核：仅 gateway `0.0.0.0:80`，其余 7 个服务端口均 `127.0.0.1`；8 unit active/running，`NRestarts=0`，健康探活 200（word/train 是测试中主动重启，PID 随之变化）。
+- **主链路与统计**：设置默认值和类型/枚举校验通过；选 `b_zk` 后 user 设置回读 `current_book_uid=b_zk`。当日计划抽 20 个新词（档位 10/6/4，`shortage=0`），重复 draw 保持同一计划。首评 20 个中 **19 个 `degraded:false`**；第一个 `w_00000892` known 返回 HTTP 200 `degraded:true`、stability/difficulty=null（BUG-F2）。全量首评后 stats today=`new_learned:20, reviewed_count:0, correct_rate:null, streak_days:1, mastered_count:0`，curve30 点末点一致，mastery=`{learning:20, total:20}`。只对一次性用户的 `next_review_at` 做 SQL 到点模拟（原值为 2026-12-16T16:00Z）：20 条到期复习全部 200/`degraded:false`，最终有效评级 good3/easy4/hard8/again5（其中8条带提示档），interval_after 为 1 或 2。`/stats/today`→`reviewed_count:20, correct_rate:0.75`，curve 末点同；mastery distribution `learning:15, familiar:5, mastered:0, unknown:0, total:20`，与 `review_records` 40 行（首评20+复习20，正确15）及 `user_words` 状态逐一相符；`/srs/streak` 与统计 streak 一致。
+- **时区/参数**：同一最终快照（加入故障两组后 reviewed_count=23、correct_rate=0.7391=17/23）用 `X-User-TZ: America/Los_Angeles` 得 2026-12-15，curve2 点滚动一致；无效时区回落 `Asia/Shanghai`。`/stats/today` 拒绝 `date=` 或额外 query，`days=0/366/abc/重复/未知 user_id` 均 400/10001；伪造 `X-User-Id:10` 无 Bearer 仍 401/20001。
+- **故障隔离**：停 word 后 `/words/search` 经网关 502；report 仍 200 并 `preview_degraded:true, preview:[]`（新词数从 86 到 85 因已学词重叠），SRS 复习队列/提交仍成功（good、interval 0→1、`degraded:false`）；重启 word 后搜索恢复 200。停 train 后 review 提交 200、`degraded:true`，`interval_before/after=0/0`、next_review 24h 后 2026-12-17T06:16:21.942Z、stability/difficulty 保持 2.3065/4.752859、`fsrs_state:relearning`、lapses/review_count 增加；DB 最后复习记录同步。重启 train 后第一次另词复习 `degraded:false`、interval 0→2，恢复正常。含降级提交的 43 条 review 汇总与 stats（new20/reviewed23/0.7391）及 DB 聚合同口径。
+- **新发现缺陷（未在本次验收修复）**：**BUG-F1（user-service）** `GET/PUT /users/me/settings` 的 `updated_at` 把 `svc_user.user_settings.updated_at`（timestamp without time zone，Asia/Shanghai 本地墙钟）标成 `Z`；示例 API `2026-12-16T14:07:14.925Z`，同时 DB 真 UTC 为 06:07:14Z（+8h）。**BUG-F2（srs→train）** 上述首个新词首评 `degraded:true` 且 stability/difficulty=null；随后健康探活/手动 compute 200；再提交另一新词 `w_00005540` 返回 `degraded:false`、stability2.3065/difficulty2.118104；train 日志只有 14:11:00.965 JWKS GET 200、无 compute 完成，默认 timeout 300ms；重启后首条复习没有再复现，根因未确认，已入 §3 B-17/B-18。
+- **清理**：删除本次一次性用户的 auth accounts1/auth_sessions5、user_settings1、srs review_records43/user_words20/daily_draws1、read canvas1，stats 无行（daily_snapshots 始终 0）；复核 `svc_auth` accounts=0/auth_sessions=0/service_clients=3，`svc_user.user_settings=0`，`svc_srs` books=8 其余表 0，`svc_read` articles=55 画布/阅读日志=0，`svc_stats.daily_snapshots=0`；远程临时文件已删，保留 root-only 部署备份。
+
 ### 1.12 srs-service 生词本 501 设计稿（待评审，尚未实现，2026-12-16）
 
 - **要解的阻塞**：全链路验收中 `POST /read/articles/a_000037/notebook` 返回 HTTP 200 包络但 `added:[]`、`failed:[{word_id:"w_00000545",code:90003,message:"srs-service responded 501"}]`，`GET /srs/notebook` 直接 501/90001。`notebook_entries` 未获批，四个路由 handler 全部是占位；v2 设计只剩「一用户+词一行、软删、可重加」建议，没字段/约束/索引/回滚；`docs/03` §3.7 还是 v1 bigint 字段；v1 docs09 的 40004 与 v2 不兼容；read 现状仍用用户 token 调公开 add。
@@ -162,6 +172,8 @@
 | B-14 | 独立鉴权服务 `auth-service` 需要自有库/角色/表（`accounts`/`auth_sessions`/`service_clients`），当前 `svc_auth` 尚未建立，账号仍在 `svc_user.users` | `auth-service` 实现与切换 | A 线（2026-12-15 聊天中已明确同意建库/建表） | ✅ 2026-12-15 B 机建 `svc_auth` 库/角色，迁 migration（3 表/9 索引/2 触发器），baseline 07 由 pg_dump 导出；真库 store 用例通过；owner 2026-12-16 确认无真实用户，不迁移 `svc_user.users`，随 user-service 切换清理 |
 | B-15 | `user_settings.user_id` 仍外键引用旧 `svc_user.users(id)`，auth-service 新账号没有旧 users 行，首次懒建设置行会失败 | user-service 重写切换 | A 线 | ✅ owner 2026-12-16 确认直接切换并清理；[migration](../db/migrations/202612160930__user__drop_v1_legacy.sql) + [baseline](../db/baseline/01-svc_user.sql) 已落盘并临时库回放，B 机已应用，旧 FK/users 已删除，空 `user_settings` 可用；上线后真实用户首次读设置已跑通 |
 | B-16 | stats-service 旧快照没有时区键，`study_minutes`/`reading_count`/`avg_new_word_rate` 无可信数据源；read 不写 `reading_logs`，SRS 无 `degraded`；`/stats/reading`、`/stats/model/effect` 无法交付 | stats P0 设计 | A 线（设计 PR #63 已合并） | 🟡 P0 已实现并部署（2026-12-16，§1.10）：today/learning curve 实时聚合（[stats 设计稿](../services/stats-service/design/stats-service-设计稿.md)），`daily_snapshots` 不读不写、无 DDL；P1 forecast 仅冻字段未实现，reading/model effect 仍阻塞，另找上游补齐后再立契约 |
+| B-17 | user-service 设置响应的 `updated_at` 把 Asia/Shanghai 本地墙钟标成 UTC（示例 API 2026-12-16T14:07:14.925Z = 真 UTC 06:07:14Z，快 8 小时） | 前端显示/比较用户设置时间 | A 线修复 | ⛔ 2026-12-16 全链路验收发现，详见 §1.11 |
+| B-18 | 首评偶发 `degraded:true`：`w_00000892` 首评 200 但 stability/difficulty=null，随后同用户其他首评、手动 compute 与重启后首次复习均正常未复现；根因待查 | srs 首评质量/统计 | A 线排查 | ⛔ 2026-12-16 全链路验收发现，详见 §1.11 |
 | B-19 | srs 生词本 4 条路由当前全部 501：`notebook_entries` 未获批/未建表；v1 docs09 的 40004 与 v2 冲突；read 仍用用户 token 调公开 add | srs/read P0 第 2 条验收 | A 线 owner（数据层 + service scope） | 🟡 设计稿待评审：[srs-notebook-设计稿.md](../services/srs-service/design/srs-notebook-设计稿.md)（§1.12）；目标新增 1 表 + 2 partial index，read 改 service token；**未获批准前不写 SQL/代码**，当前仍 501 |
 
 ## 4. 基础设施
@@ -188,9 +200,9 @@
 | train-service（compute） | Python（FastAPI） | ✅ 已部署 B 机（服务鉴权已接，写接口生产关闭；见 §1.9） |
 | trainer（离线，GPU 机） | Python（PyTorch） | ✅ 已定 |
 | user-service | Go（chi + pgx） | ✅ v2 已部署 B 机（旧 Python 已删；见 §1.8） |
-| word-service | B | ✅ | ✅ 4 表（v2 重建） | ✅ 17,178 词 / 8 词书 / 71,434 例句 / 21,723 关系 / 3,713 词素 | ✅ TS/Fastify/Kysely：详情/搜索/内部接口 + EdDSA/JWKS + service scope + 统一信封；59 passed / 8 skipped（67 用例） | ✅ 已部署并与 srs 真实抽词/查词联通；网关 `/words/*` | ✅ B 机 systemd（`word-service.service`，127.0.0.1:3002，网关 `/words/*`；见 §1.9） | B |
-| srs-service | A | ✅ | ✅ 4 表（v2：books/user_words/review_records/daily_draws） | ✅ 8 本书（v2 装载） | ✅ v2 Go 已合并 PR #58：只读写 4 张 v2 表，领域/仓储测试与真实 PostgreSQL 用例通过；旧 Python 已删除 | 🚧 真实验收：选书→抽 20 词→首评→到期复习→评分→train 推进间隔；word 停机仍可复习、train 停机降级不推进；生词本表未获批（501），降级样本标识待决策 | ✅ B 机 systemd（`srs-service.service`，127.0.0.1:8003，网关 `/srs/*`；见 §1.8/§1.9） | A |
-| read-service | B | ✅ | ✅ 4 表（`articles` 加 `author`/`source_url`/`license`） | ✅ 55 篇公版文章（4 级） | ✅ TS/Fastify/Kysely：8 接口 + EdDSA/JWKS + service token 自取 + 统一信封/降级；85 passed / 6 skipped（91 用例），typecheck/build 通过 | 🚧 7/8 真实可用；notebook 因 srs 501 逐条进入 `failed[]`，待生词本获批 | ✅ B 机 systemd（`read-service.service`，127.0.0.1:3003，网关 `/read/*`；旧 8010 实例已替换；见 §1.9） | B |
+| word-service | TypeScript（Node.js + Fastify + zod + Kysely） | ✅ 已部署 B 机（见 §1.9） |
+| srs-service | Go（chi + pgx） | 🚧 v2 Go 已部署 B 机；生词本 501 阻塞（见 §1.11） |
+| read-service | TypeScript（Node.js 22 + Fastify + zod + Kysely） | 🚧 已部署 B 机（7/8 P0；notebook 阻塞，见 §1.11） |
 | stats-service | Python（FastAPI + asyncpg） | ✅ P0 已实现并部署 B 机（127.0.0.1:8004，网关 `/stats/*`；109 passed；见 §1.10） |
 | auth-service | Go（chi + pgx/sqlc） | ✅ 已定（Go 核心已实现，sqlc/goose 待接） |
 
