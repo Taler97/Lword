@@ -1,7 +1,7 @@
 # stats-service 设计稿：只读统计与契约对齐
 
-> 状态：**待评审**（2026-12-16，作者 lead）。本 PR 只改文档，不写实现、migration 或基线。
-> 设计对象是后续的 `services/stats-service`。实现必须在本稿合并后另起 PR；评审意见或 owner 的决定变更前，不得按本稿落代码。
+> 状态：**已实现并部署**（2026-12-16；作者 lead；设计稿由 PR #63 合入，随后按稿另起实现 PR）。本设计阶段的文档 PR 未写实现、migration 或基线；实现、部署与真实验收记录见 [进度看板 §1.10](../../../docs/05-progress.md) 与 [服务 README](../README.md)。
+> 以下 §0–§5 是设计依据与实施边界。文中「当前事实／待评审／未实现／未来」是设计时点（基线 `0875a00`）的叙述；后续以本状态和 §1.10 为准。
 >
 > 依据：[API 契约](../../../docs/02-api-contract.md)、[数据库 schema](../../../docs/03-db-schema.md)、[进度看板](../../../docs/05-progress.md)、[PRD](../../../docs/00-PRD.md)、[SRS 决策与接口增补](../../../docs/08-srs-决策与接口增补.md)、[v2 跨库改造](../../../docs/15-v2-跨库改造.md)、[服务 README](../README.md)、[SRS API](../../srs-service/API.md)。
 
@@ -13,8 +13,8 @@
 | 作者 | lead |
 | 日期 | 2026-12-16 |
 | 范围 | 单服务 `stats-service`；只读调用 `srs-service` 现有内部接口 |
-| 状态 | 待评审 |
-| 依据基线 | `origin/main` `0875a00`；`svc_stats` 现存 `daily_snapshots` 1 张空表 |
+| 状态 | 已实现并部署（设计稿已合并；实现 2026-12-16） |
+| 依据基线 | 设计时点 `origin/main` `0875a00`；实现起点 `origin/main` `7ea791b`（PR #63 合并）。`svc_stats` 现存 `daily_snapshots` 1 张空表 |
 
 ## RFC 摘要
 
@@ -27,11 +27,11 @@
 
 ## 1. 要解决什么问题
 
-### 1.1 当前事实（2026-12-16）
+### 1.1 设计时点事实（2026-12-16 设计阶段）
 
 | 项 | 现状 | 后果 |
 |---|---|---|
-| 代码 | `services/stats-service` 只有 [README](../README.md)，未开工 | 没有可替换的现有口径 |
+| 代码 | 设计时点 `services/stats-service` 只有 [README](../README.md)，未开工；2026-12-16 已实现并部署 P0（[§1.10](../../../docs/05-progress.md)） | 设计时点没有可替换的现有口径 |
 | API | [docs/02 §7](../../../docs/02-api-contract.md) 只有路径表，没有字段；`/today` 是 P0 最低清单唯一统计项 | 路径能写进客户端，具体 JSON 无法联调 |
 | DB | [06-svc_stats.sql](../../../db/baseline/06-svc_stats.sql) 只有 `daily_snapshots`，B 机 `svc_stats` 0 行；`review_forecast`/`model_effect_comparison` 只有标题，从未建表 | 不能假定有现成可读表 |
 | 上游 | SRS 已部署，`reviews/export` 与 `states/batch` 可用；`states/{user_id}` 是 deprecated | 只能用非废弃内部接口取数 |
@@ -133,7 +133,7 @@ Query：`days` 可选整数，默认 30，范围 1–365；非整数、0、负�
 
 #### 2.4.1 取数顺序（两条 P0 路由共用，不新增上游接口）
 
-1. 从 request 的用户 token 得到数字 user_id，解析 T，取 `computed_at = now(UTC)`，把 `to` 的次日零点换成 UTC `until`。
+1. 从 request 的用户 token 得到数字 user_id，解析 T，取 `computed_at = now(UTC)`；以 `computed_at` 为统一上界，export 的 `until` 固定为这个 UTC 时刻（不等到次日零点）。
 2. 用 stats 自己的 service token（client `stats-service`，scope `srs:reviews:export`）分页调 SRS `GET /srs/internal/reviews/export?user_id=<数字>&since=1970-01-01T00:00:00Z&until=<computed_at UTC>&page=...&page_size=1000`，直到收齐全部页。必须固定同一个 `until`，按 `reviewed_at ASC,id ASC` 的既有稳定排序，重复页不重复计入。不能把 user 端 token 转发给内部接口；也不能直连 `svc_srs`。
 3. 从全历史记录取 `distinct word_id`（包括已学但今天没到期的），按 ≤2000 个一组用同一 service token（scope `srs:states:read`）调 `POST /srs/internal/states/batch`，传数字 `user_id` 和 `word_ids`；合并 `states`。不用已 deprecated 的 `GET /srs/internal/states/{user_id}`，也不自行拼 mastery/due 阈值。若某 word_id 不在响应或 payload 不合约，视上游响应不完整走 502 + 90003，不静默当作 unknown。
 4. 按 T 的日界归桶（含 DST），只填窗口内 points；用导出记录计算 §2.2 的日指标/streak；用当前状态计算 mastery_distribution / mastered_count。
@@ -185,7 +185,7 @@ Query：`days` 可选整数，默认 30，范围 1–365；非整数、0、负�
 | 表 / 列 | **P0：无 DDL**。不改 `db/baseline/06-svc_stats.sql`，不新增 migration。已存在的 `daily_snapshots` 保持 0 行：本 P0 不读不写、不把它当缓存。`review_forecast` / `model_effect_comparison` 仍不建表（无列、无索引、无约束）。 |
 | 账号键 | stats 只用 access token 数字 `sub`（auth 账户 id）作过滤键；不是 `svc_user.users.id`（该表已在 PR #60 删除），没有跨库 FK；下游一样传数字 user_id。修正 [docs/15 §6](../../../docs/15-v2-跨库改造.md) 的过时说明。 |
 | 接口 | 新增 [docs/02 §7](../../../docs/02-api-contract.md) 的字段级契约：2 个 P0 GET、1 个 P1 forecast 保留；reading/model effect 明确不冻结字段、不交付。客户端现在只有 `/srs/today`、`/srs/books` 临时汇总；stats 上线前不要切换。既有其他服务契约不变。 |
-| stats-service 内部 | 未来新增服务（Python3.12 FastAPI + asyncpg）；P0 仅读 SRS；需要 auth 配置 JWT JWKS、issuer/audience 和 client `stats-service`（scope：`srs:reviews:export`、`srs:states:read`）。不引入新 scope。建议监听 `127.0.0.1:8004`、网关 `/stats/*` —— 只是实现的部署提案，本 PR 不改网关或 unit。 |
+| stats-service 内部 | 已实现并部署（Python 3.12 + FastAPI + asyncpg）；P0 仅读 SRS；client `stats-service` 的 scope 为 `srs:reviews:export`、`srs:states:read`，不引入新 scope；监听 `127.0.0.1:8004`、网关 `/stats/*`。部署与验收见 [§1.10](../../../docs/05-progress.md)。 |
 | 上游 SRS / read / train | **不改**现有接口和行为、不加 scope/列。read 需要额外埋点和内部聚合属于后续独立设计，不在本稿。 |
 | 已存数据 | 0 行可迁移；不迁移、不回填、无需备份操作。`daily_snapshots` 的旧列不是权威口径。 |
 | 文档 | 本设计稿、stats README、docs02 §7、docs03 §6、docs15 §6、docs05 对应状态/待决策项；其他服务文档不改。 |
@@ -201,13 +201,13 @@ Query：`days` 可选整数，默认 30，范围 1–365；非整数、0、负�
 
 ## 4. 回滚方式
 
-- 本 PR：仅文档，`git revert` 该文档提交即可，无数据/DDL 影响。
-- 未来 P0 实现（另 PR）：服务无持久状态、无 migration、不新增表；回滚是停 stats 单元/回退到前一版镜像并移除网关的 `/stats/*` 路由。`daily_snapshots` 在 P0 从未被统计服务读写，不存在数据修复或清库 SQL。
+- 设计文档 PR（#63）：仅文档，`git revert` 该文档提交即可，无数据/DDL 影响。
+- P0 实现（2026-12-16 已上线）：服务无持久状态、无 migration、不新增表；回滚是停 stats 单元/回退到前一版代码并移除网关的 `/stats/*` 路由。`daily_snapshots` 在 P0 从未被统计服务读写，不存在数据修复或清库 SQL。
 - 若未来单独批准快照 migration，必须在那个 PR 给出可执行回滚 SQL 并在临时库回放；本稿不预授权，也不写入 `db/baseline`。
 
 ## 5. 验收标准
 
-### 5.1 本设计文档（当前 PR）
+### 5.1 设计文档（PR #63，历史检查记录）
 
 | 检查项 | 标准 | 怎么验 |
 |---|---|---|
@@ -216,7 +216,9 @@ Query：`days` 可选整数，默认 30，范围 1–365；非整数、0、负�
 | 库对齐 | docs03 §6 / docs15 §6 说明与 baseline06 字段一致；没有声称已改 DDL | 对读 baseline 06 与设计 §3.1 |
 | 链接 | 相对链接可达；不新增口令、主机、公网 IP | repo 链接检查（0 broken）+ diff 自查 |
 
-### 5.2 未来实现（P0，下一次 PR 验证）
+### 5.2 已实现 P0（2026-12-16 验证）
+
+状态：已实现并部署；自动化测试 109 passed，真实链路证据见 [docs/05 §1.10](../../../docs/05-progress.md)。下表是本稿的验收边界，实现按此验证。
 
 | 检查项 | 标准 | 怎么验 |
 |---|---|---|
@@ -227,10 +229,12 @@ Query：`days` 可选整数，默认 30，范围 1–365；非整数、0、负�
 | 不伪造 | 不返回 study_minutes/reading_count/avg_new_word_rate；没有数据源不出现在响应；reading/model/effect 路由不注册 | schema 快照 + 枚举响应键 |
 | 非降级 | SRS 超时/500/坏 payload 全返回 502/90003，响应不含 0 值假数据；空用户正常 200 的 0/null，可区分；不返回旧缓存 | 停 srs 或在测试桩注入坏响应 + 真实消费测试 |
 | 库 | 整个 P0 验收前后 `svc_stats.daily_snapshots` 行数仍为 0（无 INSERT/UPDATE/DELETE）；没有建 review_forecast/model_effect 表；/readyz 真检 `SELECT 1` | SQL count 前后 + 角色权限/代码审阅 |
-| 现实数据 | 真用户从网关注册→抽词→首次学习→次日（必要时测试用户的数据改时间）复习；stats 数值与 SRS export 导出汇总及 `/srs/streak` 一致，mastery 与 states 一致；测试用户最终清理 | 自动化验收脚本 + 台账 §1.9 后续追加 |
+| 现实数据 | 真用户从网关注册→抽词→首次学习→次日（必要时测试用户的数据改时间）复习；stats 数值与 SRS export 导出汇总及 `/srs/streak` 一致，mastery 与 states 一致；测试用户最终清理 | 自动化验收脚本 + 台账 §1.10 |
 | 上游/部署 | 只经 SRS HTTP 契约；使用 stats client service token scopes；网关暴露 `/stats/*` 且内网路径 403；日志无 token/口令 | 集成测试 + 配置检查 |
 
-### 5.3 未决项（需 owner 在评审里确认）
+### 5.3 owner 确认（随 PR #63 合并）
+
+以下 Q1–Q5 已随设计 PR #63 合并确认为实现约束，不再标为未决；实现未扩大范围。
 
 1. **Q1**：接受 §2.2 的指标定义，特别是 `reviewed_count` 不含首次自评、`correct_rate` 只对非首次复习且 `hard/good/easy` 计对；不再用「记忆保持率」代称它。
 2. **Q2**：接受 P0 的只读实时聚合方案：`daily_snapshots` 不读不写、0 行保留；不改 DDL；P1 forecast 实时不建表。将来快照另提数据层 design。

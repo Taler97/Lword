@@ -24,7 +24,7 @@
 | 学习复习服务 | `services/srs-service` | 词书、分层抽词、学习/复习会话、FSRS 调度、生词本 | P0 |
 | 阅读服务 | `services/read-service` | 文章、生词率、画布标注 | P0 |
 | 训练服务 | `services/train-service` | FSRS 计算、参数管理、模型导入/切换 | P0 |
-| 统计服务 | `services/stats-service` | 实时聚合报表，只读 | P0 设计待评审（仅 today/curve） |
+| 统计服务 | `services/stats-service` | 实时聚合报表，只读 | P0 已上线（today/learning curve） |
 
 ## 文档索引
 

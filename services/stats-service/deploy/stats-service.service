@@ -1,0 +1,29 @@
+[Unit]
+Description=Retain the Word stats-service
+Wants=network-online.target auth-service.service srs-service.service
+After=network-online.target auth-service.service srs-service.service
+
+[Service]
+Type=simple
+User=stats-service
+Group=stats-service
+WorkingDirectory=/opt/stats-service
+EnvironmentFile=/etc/stats-service/stats-service.env
+Environment=PYTHONPATH=/opt/stats-service/site-packages
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/python312/bin/python3.12 -m uvicorn app.main:app --host 127.0.0.1 --port 8004
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

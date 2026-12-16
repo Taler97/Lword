@@ -293,7 +293,7 @@ article_id, sentence_idx, parse_json, parsed_at —— LLM 拆分按句缓存。
 
 ## 6. svc_stats（统计服务库）
 
-> 2026-12-16 设计待评审（[stats-service 设计稿](../services/stats-service/design/stats-service-设计稿.md)）。**P0 仅实时聚合，不读写 `svc_stats` 表，本稿无 DDL/migration/baseline 变更**。下面 §6.1 是现存 baseline 的真实字段，暂不支撑已定 API 口径，不得按旧注释写入。
+> 2026-12-16 设计已合并（[stats-service 设计稿](../services/stats-service/design/stats-service-设计稿.md)）并已实现部署 P0。**P0 仅实时聚合，不读写 `svc_stats` 表，无 DDL/migration/baseline 变更**。下面 §6.1 是现存 baseline 的真实字段，不支撑当前 P0 API 口径，不得按旧注释写入。
 
 ### 6.1 daily_snapshots（已建，预留；P0 不读不写）
 

@@ -1,0 +1,586 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "stats-service API",
+    "version": "0.1.0",
+    "description": "stats-service P0（Python 3.12 / FastAPI）只读学习统计：GET /stats/today 与 GET /stats/learning/curve。契约权威说明：docs/02-api-contract.md §7；实现行为见 services/stats-service/README.md。所有响应为统一信封 {code,message,data}；成功 code=0。P1 /stats/review/forecast 字段已冻结但不属于 P0；/stats/reading、/stats/model/effect 仍阻塞、未注册（HTTP 404）。"
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8004",
+      "description": "默认回环端口；B 机已部署（127.0.0.1:8004，网关 /stats/*）"
+    }
+  ],
+  "tags": [
+    {
+      "name": "stats",
+      "description": "用户学习统计（用户 access token）"
+    },
+    {
+      "name": "ops",
+      "description": "无鉴权探活"
+    }
+  ],
+  "paths": {
+    "/healthz": {
+      "get": {
+        "tags": [
+          "ops"
+        ],
+        "summary": "存活探针",
+        "operationId": "healthz",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "进程存活；不访问数据库",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/readyz": {
+      "get": {
+        "tags": [
+          "ops"
+        ],
+        "summary": "数据库就绪探针",
+        "operationId": "readyz",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "对 svc_stats 执行 SELECT 1 成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadyResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/stats/today": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "summary": "今日学习概览",
+        "operationId": "getStatsToday",
+        "description": "无 query；date 是 computed_at 的本地日期。不接受 date/user_id 等额外 query（400/10001）。",
+        "security": [
+          {
+            "userAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserTZ"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功（统一信封 code=0）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TodayResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "502": {
+            "$ref": "#/components/responses/UpstreamError"
+          }
+        }
+      }
+    },
+    "/stats/learning/curve": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "summary": "长期学习曲线与当前掌握度分布",
+        "operationId": "getStatsLearningCurve",
+        "description": "days 默认 30、范围 1–365；to 是 computed_at 本地日期，from=to-(days-1)。points 恰 days 项、连续升序并补零。mastery_distribution 是全史当前状态，不随 days 缩小。",
+        "security": [
+          {
+            "userAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserTZ"
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "description": "连续本地日数（整数，默认 30，范围 1–365）；只能出现一次；其他/未知 query 返回 400/10001。",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 365,
+              "default": 30
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功（统一信封 code=0）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CurveResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "502": {
+            "$ref": "#/components/responses/UpstreamError"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "userAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "EdDSA JWT",
+        "description": "auth-service 签发的用户 access token。EdDSA/JWKS 验签，token_use=user，iss=auth-service，aud=retain-the-word；只从正十进制数字 sub 得到 user_id。service token 不能访问用户接口。"
+      }
+    },
+    "parameters": {
+      "UserTZ": {
+        "name": "X-User-TZ",
+        "in": "header",
+        "required": false,
+        "description": "可选 IANA 时区名；缺失或非法回落 STATS_DEFAULT_TZ（默认 Asia/Shanghai）。响应 timezone 为实际解析结果，本地日界按该 IANA 时区换算 UTC，不使用固定 +8。",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "query 未知/重复或 days 不合法（HTTP 400，code=10001）",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "缺少/非法用户 token（HTTP 401，code=20001）或已过期（HTTP 401，code=20002）",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "service token 或非用户角色访问用户接口（HTTP 403，code=30001）",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "UpstreamError": {
+        "description": "SRS 超时、非 2xx 或响应不符合契约（HTTP 502，code=90003）；不得降级为 0 或旧数据",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "ServiceUnavailable": {
+        "description": "svc_stats 数据库 SELECT 1 失败或 JWKS 不可用（HTTP 503，code=90002）",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "InternalError": {
+        "description": "未预期的服务内部错误（HTTP 500，code=90001）",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Today": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "date",
+          "timezone",
+          "new_learned",
+          "reviewed_count",
+          "correct_rate",
+          "streak_days",
+          "mastered_count",
+          "computed_at"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "computed_at 对应的 X-User-TZ（或回落时区）本地日期 YYYY-MM-DD"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "实际解析的 IANA 时区；缺失或非法时回落 STATS_DEFAULT_TZ（默认 Asia/Shanghai）"
+          },
+          "new_learned": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "该本地日 state_before==null（首次学习）的 review 记录覆盖的不同 word_id 数，按词去重"
+          },
+          "reviewed_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "该本地日 state_before!=null 的非首次复习记录数；含带 hint / again；不含首次自评"
+          },
+          "correct_rate": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "reviewed_count==0 时为 null；否则 rating∈{hard,good,easy} 的记录占比，ROUND_HALF_UP 到 4 位小数；again 不算对，首次自评不进分子分母"
+          },
+          "streak_days": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "与 SRS /srs/streak.current 同口径的当前连续天数；按该时区分日、首次评分也算活跃"
+          },
+          "mastered_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "当前 SRS states 中 mastery==\"mastered\" 的已学词数（全史当前状态，不随当日窗口变化）"
+          },
+          "computed_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+            "description": "本次实时计算时刻，UTC RFC3339 毫秒"
+          }
+        }
+      },
+      "CurvePoint": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "date",
+          "new_learned",
+          "reviewed_count",
+          "correct_rate"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "new_learned": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reviewed_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "correct_rate": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "MasteryDistribution": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "learning",
+          "familiar",
+          "mastered",
+          "unknown",
+          "total"
+        ],
+        "properties": {
+          "learning": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "familiar": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "mastered": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unknown": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "mastery 为 null 或未知值的已学状态数"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "四者之和，即 SRS states 中已学（fsrs_state!=null）的词数"
+          }
+        }
+      },
+      "Curve": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "from",
+          "to",
+          "timezone",
+          "points",
+          "mastery_distribution",
+          "computed_at"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date",
+            "description": "to-(days-1) 的本地日期"
+          },
+          "to": {
+            "type": "string",
+            "format": "date",
+            "description": "computed_at 的本地日期"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "points": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 365,
+            "items": {
+              "$ref": "#/components/schemas/CurvePoint"
+            },
+            "description": "恰 days 项，按日期升序、连续；无记录的日期为零值（correct_rate:null）"
+          },
+          "mastery_distribution": {
+            "$ref": "#/components/schemas/MasteryDistribution"
+          },
+          "computed_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "HealthData": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "service",
+          "status"
+        ],
+        "properties": {
+          "service": {
+            "type": "string",
+            "const": "stats-service"
+          },
+          "status": {
+            "type": "string",
+            "const": "ok"
+          }
+        }
+      },
+      "ReadyData": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "db"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "ready"
+          },
+          "db": {
+            "type": "string",
+            "const": "up"
+          }
+        }
+      },
+      "TodayResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "const": 0
+          },
+          "message": {
+            "type": "string",
+            "const": "ok"
+          },
+          "data": {
+            "$ref": "#/components/schemas/Today"
+          }
+        }
+      },
+      "CurveResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "const": 0
+          },
+          "message": {
+            "type": "string",
+            "const": "ok"
+          },
+          "data": {
+            "$ref": "#/components/schemas/Curve"
+          }
+        }
+      },
+      "HealthResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "const": 0
+          },
+          "message": {
+            "type": "string",
+            "const": "ok"
+          },
+          "data": {
+            "$ref": "#/components/schemas/HealthData"
+          }
+        }
+      },
+      "ReadyResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "const": 0
+          },
+          "message": {
+            "type": "string",
+            "const": "ok"
+          },
+          "data": {
+            "$ref": "#/components/schemas/ReadyData"
+          }
+        }
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "null"
+          }
+        }
+      }
+    }
+  }
+}
