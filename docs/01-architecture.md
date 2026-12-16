@@ -30,7 +30,7 @@
         │ auth-service │
         └──────────────┘
 
-   ┌──────────────┐  读用户设置   ┌─────────────┐
+   ┌──────────────┐  设置读写     ┌─────────────┐
    │ user-service │◄─────────────│ srs-service │
    └──────────────┘               └─────────────┘
 
@@ -57,7 +57,7 @@
 - `trainer`（离线，GPU 机）→ `srs-service`（只读导出复习记录）、`train-service`（回传 `model.json`）
 - `stats-service` → `srs-service` / `read-service` / `train-service`（聚合）
 - 所有资源服务 → `auth-service`（JWKS 验签公钥 / 用 service client 凭证换 service token）
-- `srs-service` → `user-service`（读用户设置）
+- `srs-service` → `user-service`（读设置、写 `current_book_uid`；用户路由透传用户 token，内部读取走 service token）
 
 **反向依赖一律禁止**：`word-service` 不调 `srs-service`；`train-service` 不写 `srs-service`；`read-service` 不写 `srs-service` 的表（生词本写入走 `srs-service` 公开接口）。
 

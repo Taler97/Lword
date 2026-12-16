@@ -2,7 +2,7 @@
 
 间隔复习服务。v2 实现为 Go（chi + pgx），只读写本服务的 v2 四表，并向 user / word / train-service 发 HTTP 请求。设计依据：[srs-service v2 重写设计稿](design/srs-service-v2重写设计稿.md)（[PR #57](https://github.com/Taler97/retain-the-word/pull/57) 已合并）。调用方接口见 [API.md](API.md)。
 
-> 状态：已提交 [PR #58](https://github.com/Taler97/retain-the-word/pull/58) 评审，**尚未部署**。当前 Python 过渡实现仍留在仓库，冻结不新增功能；本目录的 `cmd/`、`internal/` 是 v2 Go 实现。真实跨服务联调受下方「已知阻塞」影响。
+> 状态：v2 Go 已通过 [PR #58](https://github.com/Taler97/retain-the-word/pull/58) 合并，**尚未部署**。当前 Python 过渡实现仍留在仓库，冻结不新增功能；本目录的 `cmd/`、`internal/` 是 v2 Go 实现。与 user-service v2 的选书/设置链路已在临时环境用真实 auth-service token/SRS smoke 验证（见 [docs/05 §1.7](../../docs/05-progress.md)）；完整四服务联调与部署仍见下方「已知阻塞」。
 
 ## 结构
 
@@ -30,7 +30,7 @@
 | `SRS_AUTH_JWKS_URL` | 可省；默认 `{SRS_AUTH_BASE_URL}/auth/.well-known/jwks.json` |
 | `SRS_SERVICE_CLIENT_ID` / `SRS_SERVICE_CLIENT_SECRET` | auth-service 分配给 srs 的 service client |
 
-常用可选变量：`SRS_LISTEN_ADDR`（默认 `:8002`）、`SRS_AUTH_ISSUER`（`auth-service`）、`SRS_AUTH_AUDIENCE`（`retain-the-word`）、`SRS_USER_SERVICE_URL`（`http://user-service:8001`）、`SRS_WORD_SERVICE_URL`（`http://word-service:8002`）、`SRS_TRAIN_SERVICE_URL`（`http://train-service:8005`）、`SRS_TRAIN_TIMEOUT_MS`（300）、`SRS_TRAIN_RETRIES`（1）、`SRS_DEFAULT_TZ`（`Asia/Shanghai`）、`SRS_DEFAULT_DAILY_NEW_WORDS`（20）、`SRS_DEFAULT_HINT_ENABLED`（`true`）、`SRS_DEFAULT_MODEL_KIND`（`universal`）。
+常用可选变量：`SRS_LISTEN_ADDR`（默认 `:8003`）、`SRS_AUTH_ISSUER`（`auth-service`）、`SRS_AUTH_AUDIENCE`（`retain-the-word`）、`SRS_USER_SERVICE_URL`（默认 `http://127.0.0.1:8002`）、`SRS_WORD_SERVICE_URL`（默认 `http://127.0.0.1:3002`）、`SRS_TRAIN_SERVICE_URL`（默认 `http://127.0.0.1:8005`）、`SRS_TRAIN_TIMEOUT_MS`（300）、`SRS_TRAIN_RETRIES`（1）、`SRS_DEFAULT_TZ`（`Asia/Shanghai`）、`SRS_DEFAULT_DAILY_NEW_WORDS`（20）、`SRS_DEFAULT_HINT_ENABLED`（`true`）、`SRS_DEFAULT_MODEL_KIND`（`universal`）。端口按 2026-12-16 对齐：auth 8001、user 8002、srs 8003；`internal/config/config_test.go` 覆盖这些默认值与显式覆盖。
 
 ```powershell
 cd services/srs-service
@@ -48,11 +48,9 @@ go run ./cmd/srsd
 
 已知阻塞（需相关 owner 处理，不是 srs 可自行绕过）：
 
-1. **user-service 仍是 Python 过渡实现**：未按 auth-service EdDSA token 验签；设置尚未使用 `current_book_uid`；无 `PUT /users/me/settings` 的该字段写入。srs 的选书/写当前书依赖这些上线，之前真实用户请求会在 user-service 401/字段不生效。
-2. `svc_user.user_settings.user_id` 有指向 `users(id)` 的外键，user-service 的懒建设置行只有在该用户已有账号行时成立；若 v2 身份迁移要懒建，必须走数据层审批，srs 不直连 `svc_user`。
-3. 生词本扩展表（`notebook_entries`）没有获批，所有生词本接口返回 501；未改 baseline，也不越权建表。
-4. 未在本轮拿真实四服务做跨服务联调/数据迁移验收；目前只验证了 Go 纯规则、真实 PostgreSQL（本地回放 baseline）的仓储测试与 word-service 扩展的自动化测试。
-5. **降级样本不可识别**：baseline 的 `review_records` 没有 degraded 列，导出字段也不含 degraded；成功与降级写出的记录只能在运行时响应区分，训练数据过滤降级样本尚缺数据层方案。没有获准改表前不写迁移。
+1. 生词本扩展表（`notebook_entries`）没有获批，所有生词本接口返回 501；未改 baseline，也不越权建表。
+2. **尚未完成四服务部署验收**：2026-12-16 的临时环境已用真实 auth-service 用户 token 与 SRS 选书跑通 user-service `PUT /users/me/settings`、内部 service token 读回 `current_book_uid`，但未在 B 机部署四个常驻服务或出完整上线验收。之前 user-service Python/旧表/FK 阻塞已按 owner 决定清理：Go v2 设置服务已落地，`users`/`current_book_id`/旧 FK 已删除，SRS 不直连 `svc_user`。
+3. **降级样本不可识别**：baseline 的 `review_records` 没有 degraded 列，导出字段也不含 degraded；成功与降级写出的记录只能在运行时响应区分，训练数据过滤降级样本尚缺数据层方案。没有获准改表前不写迁移。
 
 ## 接口速查（前缀 `/srs`）
 
@@ -103,4 +101,4 @@ $env:SRS_TEST_DATABASE_URL='postgres://…/svc_srs?sslmode=disable'
 go test ./internal/repo -run TestRepoAgainstRealPostgres -v
 ```
 
-该集成用例在真实 PostgreSQL 事务里验证抽词唯一键/cursor 乐观推进、学习/跳过状态、到期计数、review 追加、batch 状态、导出分页及时间过滤；只清理自己唯一命名的 fixture。它不会验证 JWT/JWKS、user/word/train HTTP 语义或跨服务部署连通性。
+该集成用例在真实 PostgreSQL 事务里验证抽词唯一键/cursor 乐观推进、学习/跳过状态、到期计数、review 追加、batch 状态、导出分页及时间过滤；只清理自己唯一命名的 fixture。它不会验证 JWT/JWKS、user/word/train HTTP 语义或跨服务部署连通性。`go test ./internal/config` 另外验证默认端口/URL 与显式覆盖；跨服务连通性见 docs/05 §1.7 的临时环境 smoke，尚未部署。

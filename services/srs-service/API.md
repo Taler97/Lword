@@ -2,25 +2,25 @@
 
 > 给**调用方**看的：从哪儿取、传什么、拿回什么。字段与当前分支实现同步。
 > 实现依据：[srs-service v2 重写设计稿](design/srs-service-v2重写设计稿.md)；跨服务契约权威为 [docs/02-api-contract.md](../../docs/02-api-contract.md) §4，冲突时以契约为准并提 issue。
-> 本文对应当前 `feat/srs-v2-implementation` 分支的 Go v2 实现（PR #58，评审中）；**尚未部署**。旧 Python 实现不在本文范围。
+> 本文对应当前 Go v2 实现（[PR #58](https://github.com/Taler97/retain-the-word/pull/58) 已合并）；**尚未部署**。旧 Python 实现不在本文范围。
 
-- 前缀：`/srs`；默认监听 `:8002`（`SRS_LISTEN_ADDR` 可改）。健康检查在根路径，不加 `/srs`。
+- 前缀：`/srs`；默认监听 `:8003`（`SRS_LISTEN_ADDR` 可改；2026-12-16 已把冲突的 :8002 改为 :8003）。健康检查在根路径，不加 `/srs`。
 - 内容：词书、今日任务、抽词、新词/复习会话、跳过、单词状态、连续天数，以及内部状态/训练导出。
 
 ## 0. 快速上手
 
 ```bash
 # 用户 token：查词书、看今日任务
-curl -s "http://127.0.0.1:8002/srs/books" \
+curl -s "http://127.0.0.1:8003/srs/books" \
   -H "Authorization: Bearer <user_access_token>" -H "X-User-TZ: Asia/Shanghai"
 
 # 用户 token：提交复习评分
-curl -s -X POST "http://127.0.0.1:8002/srs/session/review/submit" \
+curl -s -X POST "http://127.0.0.1:8003/srs/session/review/submit" \
   -H "Authorization: Bearer <user_access_token>" -H "Content-Type: application/json" \
   -d "{\"word_id\":\"w_00000042\",\"rating\":\"good\",\"hint_level\":\"none\"}"
 
 # 服务 token：按 ID 批量查学习状态
-curl -s -X POST "http://127.0.0.1:8002/srs/internal/states/batch" \
+curl -s -X POST "http://127.0.0.1:8003/srs/internal/states/batch" \
   -H "Authorization: Bearer <service_token>" -H "Content-Type: application/json" \
   -d "{\"user_id\":1,\"word_ids\":[\"w_00000042\"]}"
 ```
@@ -640,7 +640,7 @@ curl -s -X POST "http://127.0.0.1:8002/srs/internal/states/batch" \
 
 ## 8. 当前联调前提与已知阻塞
 
-- **尚未部署，不是线上可用承诺**。PR #58 新 Go 实现已接真实 HTTP 客户端，但未完成真实四服务端到端验收；单测/仓储测试通过不等于可切换。
-- **user-service 前置**：当前 Python 过渡实现尚未按 auth-service EdDSA token 验签，也没有 `current_book_uid` 的读写。srs 的用户路由需要从 user-service 读设置；`join` 会回读该字段确认生效。因此上线前需先完成 user-service 对齐；期间真实请求可能 401/502，特别是 `join` 返回 502 不表示写成功。另 `svc_user.user_settings.user_id` 外键指向 `users(id)`，若 v2 身份迁移要懒建设置行，需数据层审批，srs 不直连。
+- **尚未部署，不是线上可用承诺**。PR #58 的 Go 实现已合并且已接真实 HTTP 客户端。2026-12-16 的临时环境用真实 auth-service 用户 token 与 SRS 选书跑通 user-service 设置读写；尚未在 B 机部署四个服务和做完整四服务验收，单测/仓储测试通过不等于可切换。
+- **user-service v2 已对齐（2026-12-16）**：Go 设置服务已落地 auth EdDSA/JWKS 验签与 `current_book_uid` 读写；旧的 `users`、`current_book_id`、外键已按获批 migration 删除，SRS 仍不直连 `svc_user`。临时环境的 SRS `join` 已用真实用户 token 写入并由 service token 读回；部署前 `join` 仍可能因链路不可用返回 502，不能把 502 当写成功。完整四服务上线验收见 [docs/05 §1.7](../../docs/05-progress.md)。
 - **生词本未实现**：见 §6，等表结构审批。
 - **降级样本导出缺口**与 `fsrs_version` 恒 null：见 §7.3，等数据层确认。

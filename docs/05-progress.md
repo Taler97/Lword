@@ -1,7 +1,7 @@
 # 05 · 进度看板
 
 > **唯一事实来源。** 每次 PR 顺手改自己那一行，review 时进度自动同步，不用开会问"你做到哪了"。
-> 最后更新：2026-12-15 09:35 CST（阅读文章：`articles` 加署名三列并灌入 55 篇公版文章；见 §1.6）｜维护：两人共同
+> 最后更新：2026-12-16 10:05 CST（user-service v2 Go 重写、`svc_user` v1 结构清理；见 §1.7）｜维护：两人共同
 
 ## 0. 图例与"完成"的判定标准
 
@@ -21,9 +21,9 @@
 | 服务 | 线 | 设计 | 库/DDL | 种子数据 | 代码 | P0 接口 | 部署 | 负责人 |
 |---|---|---|---|---|---|---|---|---|
 | auth-service | A | ✅ | ✅ 3 表（`svc_auth` 于 2026-12-15 建库/建表，baseline 07 已导出） | — | 🚧 Go 核心（register/login/refresh/logout/改密/me/service-token/JWKS/authctl）+ 单测/HTTP/真库 store 用例通过；sqlc/goose 待接 | 🚧 核心接口已实现，资源服务未切 | ✅ B 机 systemd（127.0.0.1:8001）+ 开发期网关 `:80` `/auth/*` | A |
-| user-service | A | 🟡 v2 Go 重写设计已按 owner 决定修订、PR #59 待合并 | ✅ 2 表（v2 加 `current_book_uid`；旧 `users`/`current_book_id`/FK 待获批切换 migration 清） | ✅ 本地占位用户 1（owner 确认可丢弃） | 🚧 16 单测（Python 过渡实现），8 个接口（含待退役账号/登录）；设计合并前不改代码 | 🚧 旧实现可联调；新 Go 未实现 | ⬜ | A |
+| user-service | A | ✅ v2 Go 重写设计已合并（PR #59） | ✅ 只余 1 表 `user_settings`（已清空；旧 `users`/`current_book_id`/FK 已删除） | — 无真实数据（`u_local` 占位设置已按 owner 决定清除） | ✅ Go v2（chi+pgx）：EdDSA/JWKS、设置读写、模型状态占位；单测与真 PG/auth 集成用例通过 | ✅ 设置/内部接口真实读写，SRS 选书联调通过；模型状态为 P2 占位；旧认证路由已退役 | ⬜ 未部署 | A |
 | word-service | B | ✅ | ✅ 4 表（v2 重建） | ✅ 17,178 词 / 8 词书 / 71,434 例句 / 21,723 关系 / 3,713 词素 | 🚧 TS/Fastify/Kysely 已落地：详情/搜索/4 个内部接口 + 鉴权 + 统一信封，67 用例（含 8 例真库）；未接迁移与部署 | ⬜ | ⬜ | B |
-| srs-service | A | ✅ | ✅ 4 表（v2：books/user_words/review_records/daily_draws） | ✅ 8 本书（v2 装载） | 🚧 v2 Go 实现（PR 待评审）：只读 4 张 v2 表 + 领域/仓储测试（真实 PostgreSQL 回放 baseline）；旧 Python 冻结待切换后删；未部署 | 🚧 用户/内部路由已实现；未做四服务真实联调；user-service 缺 EdDSA 与 current_book_uid、生词本表未获批、降级样本识别待决策 | ⬜ | A |
+| srs-service | A | ✅ | ✅ 4 表（v2：books/user_words/review_records/daily_draws） | ✅ 8 本书（v2 装载） | 🚧 v2 Go 已合并 PR #58：只读写 4 张 v2 表，领域/仓储测试与真实 PostgreSQL 用例通过；旧 Python 冻结待切换后删；未部署 | 🚧 用户/内部路由已实现；user-service 已对齐并做过临时环境联调；尚未完成四服务完整验收；生词本表未获批、降级样本标识待决策 | ⬜ | A |
 | train-service | A | ✅ | ✅ 3 表 | ✅ `fsrs_params_universal` v1（FSRS-6 / 21 权重） | 🚧 FSRS-6 + compute/params、switch/import，45 用例（无库 41 passed / 4 skipped） | 🚧 同上 | ⬜ | A |
 | read-service | B | ✅ | ✅ 4 表（`articles` 加 `author`/`source_url`/`license`） | ✅ 55 篇公版文章（4 级） | 🚧 TS/Fastify/Kysely 已落地：8 接口 + 鉴权/信封/降级，73 用例（无真库，等本机库属主修复） | 🚧 8 条 P0 已实现，待 word/srs 联调 | ⬜ | B |
 | stats-service | A | ✅ | ✅ 1 表 | — | ⬜ | ⬜ | ⬜ | A |
@@ -55,14 +55,16 @@
 
 **未做**：docker 部署、word-service 联调（B 线词面未出）、前端、离线 trainer。
 
-### 1.3 用户服务（A 线，本轮新增，PR #22）
+### 1.3 用户服务（A 线，历史 Python 过渡实现，PR #22；已由 v2 Go 替代）
+
+> 本节的 Python 文件已在 v2 切换验收后删除，仅保留为历史记录；当前接口与运行方式见 [services/user-service/README.md](../services/user-service/README.md) 与 §1.7。
 
 | 交付物 | 位置 | 证据 |
 |---|---|---|
-| 8 个接口（注册/登录/资料/设置/模型状态/内部验签/内部设置） | [user/app/api.py](../services/user-service/app/api.py) | 15 个接口用例（内存仓库）+ 1 个真库用例 |
-| token 签发/校验（stdlib HS256） | [user/app/security.py](../services/user-service/app/security.py) | 5 个安全用例；`sub` 用数字 id，与 srs 对齐（[08](08-srs-决策与接口增补.md) D-15） |
+| 8 个接口（注册/登录/资料/设置/模型状态/内部验签/内部设置） | 原 `services/user-service/app/api.py`（已删除） | 15 个接口用例（内存仓库）+ 1 个真库用例 |
+| token 签发/校验（stdlib HS256） | 原 `services/user-service/app/security.py`（已删除） | 5 个安全用例；`sub` 用数字 id，与 srs 对齐（[08](08-srs-决策与接口增补.md) D-15） |
 | 口令哈希（stdlib scrypt） | 同上 | 哈希/校验/盐随机用例 |
-| 真库用例 | [user/tests/test_integration_pg.py](../services/user-service/tests/test_integration_pg.py) | `svc_user` 真库，注册→登录→改设置→事务清理 |
+| 真库用例 | 原 `services/user-service/tests/test_integration_pg.py`（已删除） | `svc_user` 真库，注册→登录→改设置→事务清理 |
 | 联调实测 | 8002 起服务；srs 8003 关掉直通后，用 user-service 的 token 访问 `/srs/books` 从 401 变 200；改 `daily_new_words=30` 后 `/srs/today` 的 `new_words_effective` 由 20 变 30 | 本机实测（2026-12-13） |
 
 ### 1.4 v2 词库与数据装载（2026-12-14，PR #29–#35）
@@ -75,11 +77,11 @@
 | WordNet / Tatoeba 例句与关系 | [17](17-WordNet数据装载.md)、[18](18-Tatoeba例句补充.md) | PR #33/#34；71,434 例句（覆盖 16,417 词）、21,723 关系 |
 | BAWF 词根 | [19](19-词根数据装载.md) | PR #35；3,713 词素、9,323 词有主词根 |
 
-> 服务代码尚未跟上 v2：`srs-service` 仍按旧库表查询，`user-service` 设置仍用 `current_book_id`（见第 3 节 B-10/B-11）。
+> （2026-12-14 当时状态）服务代码尚未跟上 v2；2026-12-16 已由 srs-service PR #58 和 user-service v2 Go 重写关闭，部署仍未完成，见 §1.7。
 
 ### 1.5 进行中
 
-- 独立鉴权已开始实现：新增 `auth-service`（Go、独立库 `svc_auth`）；`user-service` 只保留设置/模型状态，各资源服务统一验签，内部接口改用 service token；Go 核心与数据层已在 B 机落库并通过真库测试，资源服务切换待排期（见 [services/auth-service/README.md](../services/auth-service/README.md)）。
+- 独立鉴权与资源服务切换：`auth-service`（Go、独立库 `svc_auth`）已实现并部署；`user-service` 只保留设置/模型状态，`srs-service`/`user-service` v2 Go 已按 EdDSA/JWKS 与 service token 对齐（未部署），其余资源服务切换仍在进行；见 [services/auth-service/README.md](../services/auth-service/README.md)。
 
 ### 1.6 阅读文章种子（2026-12-15）
 
@@ -88,6 +90,13 @@
 | `articles` 署名/出处/许可三列 | [db/migrations/202612150930__read__add_article_attribution.sql](../db/migrations/202612150930__read__add_article_attribution.sql)、[db/baseline/05-svc_read.sql](../db/baseline/05-svc_read.sql) | old baseline + migration、new baseline 均在临时库回放通过；B 机 `svc_read` 已应用，列 `author`/`source_url`/`license` 就位 |
 | 55 篇公版文章 | [seeds/load_read_articles.sql](../seeds/load_read_articles.sql)（生成器 [build_read_articles.py](../seeds/build_read_articles.py)） | Fifty Famous Stories Retold 50 篇（James Baldwin，PG #18442）+ The Happy Prince and Other Tales 5 篇（Oscar Wilde，PG #902）；总词数 47,530；4 级 14/14/14/13；B 机 `svc_read.articles` 55 行，`author`/`source_url`/`license` 无空值 |
 | 词库映射 | 生成脚本 | 47,530 个词 token 中 46,237 个（97.3%）匹配到 `svc_word.words.word_uid`（OOV 保留 lemma 文本，`word_uid=null`） |
+
+### 1.7 user-service v2 对齐与旧结构清理（2026-12-16）
+
+- **设计/决定**：[user-service v2 重写设计稿](../services/user-service/design/user-service-v2重写设计稿.md) 已合并（PR #59）。owner 确认当前没有真实用户：直接切换到 Go v2，不迁移 `u_local` 占位身份或设置，不做双读，也不保留 `current_book_id`。
+- **迁移**：[202612160930__user__drop_v1_legacy.sql](../db/migrations/202612160930__user__drop_v1_legacy.sql) 与 [01-svc_user.sql](../db/baseline/01-svc_user.sql)。迁移前只读审计为 `users=1`、`user_settings=1`、`svc_auth.accounts=0`、`current_book_id` 全 NULL、`current_book_uid=b_cet4`、`needs_remap=0`；临时库回放通过后在 B 机应用，`svc_user` 只剩空的 `user_settings`，旧 `users` / `current_book_id` / 外键均已删除。
+- **实现/验证**：Go v2（chi+pgx）已实现 EdDSA/JWKS 用户验签、service token scope、严格 PUT、懒建设置行和 P2 模型状态占位；单测、真 PostgreSQL 集成用例、真实 auth-service token 下的设置读写与 SRS 选书冒烟通过（临时资源已清理）。**尚未部署到 B 机。**
+- **旧实现**：user-service 的 Python `app/`、`tests/`、`pyproject.toml` 已删除。当前字段与错误码以 [docs/02 §2.2](02-api-contract.md#22-user-service)、[OpenAPI](api/user-service.openapi.json) 和 [服务 README](../services/user-service/README.md) 为准。
 
 ## 2. 交汇接口（改动必须双方确认）
 
@@ -110,19 +119,19 @@
 | B-7 | DDL 无版本管理 | 联调互等 | 双方 | ✅ 已建 [db/baseline/](../db/baseline/)，流程见 [db/README.md](../db/README.md) |
 | B-8 | compute 不可用时 srs 怎么办（原文档要求"本地兜底"，等于公式两份） | srs 主流程 | A 线 | ✅ 定为**降级不兜底**（[07](07-fsrs-architecture.md) §7），04 手册 §4 已同步 |
 | B-9 | `user_fsrs_models` 缺 `training_task_id` / `algorithm_version`，模型与训练任务只能靠时间猜 | P2 模型追溯 | A 线 | ⛔ 需一次 migration |
-| B-10 | `srs-service` 代码仍按 v1 表（`user_books`/`learning_states`/`sessions`/`daily_draw_words`/`notebook_entries` 等）查询，v2 库已重建为 4 张表（books/user_words/review_records/daily_draws） | srs 联调/运行 | A 线 | 🚧 v2 Go 实现（PR 待评审）：只读写 4 张 v2 表，真实 PostgreSQL 仓储用例通过；旧 Python 冻结待切换后删，尚未部署 |
-| B-11 | `user-service` 设置接口仍读写 `current_book_id`；v2 已加 `current_book_uid`，[15](15-v2-跨库改造.md) 要求双读并优先新列 | user 设置 / srs 选书 | A 线 | 🟡 owner 2026-12-16 确认无真实用户：不做双读/稳定期，直接切 Go 并清旧结构。只读审计 `current_book_id` 全 NULL、`current_book_uid=b_cet4`、`needs_remap=0`；设计稿已改待评审，迁移未执行 |
-| B-12 | `user-service` / `srs-service` 技术栈定稿为 Go，现有 Python 实现（16 / 187 单测）需按 Go 重写；srs 重写时一并适配 v2 的 4 张表（B-10） | 两个服务的交付 | A 线 | 🚧 srs Go 实现已合并待部署；user-service Go 重写设计待评审，owner 已确认切换后立即清旧 Python（[设计稿](../services/user-service/design/user-service-v2重写设计稿.md)） |
+| B-10 | `srs-service` 代码仍按 v1 表（`user_books`/`learning_states`/`sessions`/`daily_draw_words`/`notebook_entries` 等）查询，v2 库已重建为 4 张表（books/user_words/review_records/daily_draws） | srs 联调/运行 | A 线 | ✅ v2 Go 已合并 PR #58，只读写 4 张 v2 表，真实 PostgreSQL 仓储用例通过；旧 Python 冻结待切换后删，尚未部署 |
+| B-11 | `user-service` 设置接口仍读写 `current_book_id`；v2 已加 `current_book_uid`，[15](15-v2-跨库改造.md) 要求双读并优先新列 | user 设置 / srs 选书 | A 线 | ✅ owner 2026-12-16 确认无真实用户后直接切 Go：只读审计 `current_book_id` 全 NULL、`current_book_uid=b_cet4`、`needs_remap=0`；清理 migration 已应用，旧列/占位设置已删，v2 设置接口只用 `current_book_uid` |
+| B-12 | `user-service` / `srs-service` 技术栈定稿为 Go，现有 Python 实现（16 / 187 单测）需按 Go 重写；srs 重写时一并适配 v2 的 4 张表（B-10） | 两个服务的交付 | A 线 | 🚧 srs Go 已合并 PR #58，user-service Go v2 已实现（[设计稿](../services/user-service/design/user-service-v2重写设计稿.md)）；旧 user Python 已删、srs 旧 Python 冻结待切换后删；两者尚未部署 |
 | B-13 | `svc_read.articles` 缺署名/出处/许可字段，外部阅读素材无法合规记录 | 阅读文章导入 | 双方（已同意） | ✅ 2026-12-15 加 `author`/`source_url`/`license` 三列（migration + baseline），并灌入 55 篇公版文章，见 §1.6 |
 | B-14 | 独立鉴权服务 `auth-service` 需要自有库/角色/表（`accounts`/`auth_sessions`/`service_clients`），当前 `svc_auth` 尚未建立，账号仍在 `svc_user.users` | `auth-service` 实现与切换 | A 线（2026-12-15 聊天中已明确同意建库/建表） | ✅ 2026-12-15 B 机建 `svc_auth` 库/角色，迁 migration（3 表/9 索引/2 触发器），baseline 07 由 pg_dump 导出；真库 store 用例通过；owner 2026-12-16 确认无真实用户，不迁移 `svc_user.users`，随 user-service 切换清理 |
-| B-15 | `user_settings.user_id` 仍外键引用旧 `svc_user.users(id)`，auth-service 新账号没有旧 users 行，首次懒建设置行会失败 | user-service 重写切换 | A 线 | 🟡 owner 2026-12-16 已确认直接切换并清理旧结构（设计稿 Q1）；待设计合并后单 migration PR 同步 baseline、快照并临时库回放，尚未执行 |
+| B-15 | `user_settings.user_id` 仍外键引用旧 `svc_user.users(id)`，auth-service 新账号没有旧 users 行，首次懒建设置行会失败 | user-service 重写切换 | A 线 | ✅ owner 2026-12-16 确认直接切换并清理；[migration](../db/migrations/202612160930__user__drop_v1_legacy.sql) + [baseline](../db/baseline/01-svc_user.sql) 已落盘并临时库回放，B 机已应用，旧 FK/users 已删除，空 `user_settings` 可用 |
 
 ## 4. 基础设施
 
 | 项 | 状态 | 证据 |
 |---|---|---|
 | 库 + 服务角色 | ✅ | 7 库 7 角色已建（`svc_auth` 于 2026-12-15 建库/建表）；已分别验证跨库连接被拒；口令在 `.local/db-credentials.tsv`（gitignore） |
-| 表结构版本化 | ✅ | [db/baseline/](../db/baseline/) 7 份快照 + 角色创建脚本（含 `07-svc_auth.sql`，2026-12-15 B 机建库）；v2 重建后 `svc_word` 4 表 / `svc_srs` 4 表 / `svc_user` 加 `current_book_uid` 已同步（PR #31） |
+| 表结构版本化 | ✅ | [db/baseline/](../db/baseline/) 7 份快照 + 角色创建脚本（含 `07-svc_auth.sql`，2026-12-15 B 机建库）；`svc_word` 4 表 / `svc_srs` 4 表；`svc_user` 于 2026-12-16 清理为仅 `user_settings` 1 张空表，旧 `users`/`current_book_id`/FK 已删除 |
 | FSRS 冷参数 | ✅ | `svc_train` 以自己角色执行 [seeds/01](../seeds/01_fsrs_params_universal.sql)，重复执行仍为 1 行 |
 | 词表分档 | ✅ | v2 装载 17,178 词，`freq_band` 按 `freq_rank` 分档（rank≤3000 / ≤5000 / 其余），见 [16](16-数据装载决策.md) §1.5；旧 6000 词重切 SQL（[seeds/02](../seeds/02_word_freq_band.sql)）保留为历史 |
 | 技术栈（**按服务定**） | ✅ | 全部定稿：Python（train / trainer / stats）、Go（auth / user / srs）、TypeScript（word / read）；见 [技术栈选定.md](../技术栈选定.md) 与 §4.1 |
@@ -140,16 +149,16 @@
 |---|---|---|
 | train-service（compute） | Python（FastAPI） | ✅ 已定 |
 | trainer（离线，GPU 机） | Python（PyTorch） | ✅ 已定 |
-| user-service | Go（chi + pgx/sqlc） | ✅ 已定（现有 Python 实现待重写） |
+| user-service | Go（chi + pgx） | ✅ v2 已实现（旧 Python 已删；未部署） |
 | word-service | TypeScript（Node.js + Fastify + zod + Kysely） | ✅ P0 已落地（未部署） |
-| srs-service | Go（chi + pgx/sqlc） | 🚧 v2 Go 实现 PR 待评审（未部署，旧 Python 待切换后删） |
+| srs-service | Go（chi + pgx） | 🚧 v2 Go 已合并 PR #58（未部署，旧 Python 冻结待切换后删） |
 | read-service | TypeScript（Node.js 22 + Fastify + zod + Kysely） | ✅ 已落地（PR 待评审） |
 | stats-service | Python（FastAPI + asyncpg） | ✅ 已定（未开工） |
 | auth-service | Go（chi + pgx/sqlc） | ✅ 已定（Go 核心已实现，sqlc/goose 待接） |
 
 **不要求全栈统一**：跨服务只走 HTTP，语言不一致不影响协作，但字段格式必须严格按 [02-api-contract.md](02-api-contract.md)。
 只有模型相关的 `train-service` 与离线 `trainer` 被绑在一起——它们共享同一份 FSRS 公式（[07](07-fsrs-architecture.md) §1），换语言等于公式写两遍；stats-service 用 Python 是数据分析场景的选择。
-独立鉴权方案已定并纳入 `auth-service`（Go）；`/auth/*` 契约、`svc_auth` DDL 已落 docs/02、docs/03、baseline；各资源服务统一验签切换待实现。
+独立鉴权方案已定并纳入 `auth-service`（Go）；`/auth/*` 契约、`svc_auth` DDL 已落 docs/02、docs/03、baseline；user/srs v2 Go 已接入，其余资源服务统一验签切换仍待完成。
 
 ## 5. 更新规则
 
