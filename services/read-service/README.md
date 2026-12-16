@@ -7,7 +7,7 @@
 **TypeScript + Node.js**（2026-12-15 定，2026-12-16 落地）：Node.js 22（`engines >=22.11`）+ TypeScript 5.7 + Fastify 5 + zod 3 + Kysely 0.27（driver `pg`）+ vitest 2。
 
 - 选型理由：文章 `body_json`、画布标注与视图状态是整块 JSON 文档，配合乐观锁并编排 word / srs 调用；TypeScript 对 JSON 形状与下游接口的表达最自然，也便于与前端共享类型。
-- **鉴权**：作为资源服务校验 auth-service 签发的 EdDSA access token（远端 JWKS；校验 iss/aud/exp/iat/jti/token_use，user sub 只能是正纯数字，过期 401/20002、无效 401/20001）。调用 word / srs states 时用 auth-service 的 client-credentials 换 service token（ServiceTokenProvider 缓存、合并并发刷新）；addNotebook 透传当前用户的 Bearer token 调 srs 公开接口。
+- **鉴权**：作为资源服务校验 auth-service 签发的 EdDSA access token（远端 JWKS；校验 iss/aud/exp/iat/jti/token_use，user sub 只能是正纯数字，过期 401/20002、无效 401/20001）。调用 word / srs states 时用 auth-service 的 client-credentials 换 service token（ServiceTokenProvider 缓存、合并并发刷新）；addNotebook 当前仍透传用户 Bearer token 调 srs 公开接口（srs 501）。待评审的 [srs 生词本设计稿](../srs-service/design/srs-notebook-设计稿.md) §2.4–§2.5 计划改为 `ServiceTokenProvider.getToken()` 调 internal `/srs/internal/notebook/add`，并只给 read-service 增 `srs:notebook:write`；获批实现前现状不变。
 - SQL 全部走 Kysely builder；上游设计稿里写的 `node-pg-migrate` 暂不需要——本服务 P0 没有新增表，baseline 即现状。
 
 ## 职责
@@ -23,7 +23,7 @@
 
 - 不生产或修改词条（复用 word-service）
 - 不影响复习调度、不存 FSRS 数据
-- **绝对不能**直接写 srs 的表——加生词本走 `srs-service` 公开接口
+- **绝对不能**直接写 srs 的表——加生词本只调 `srs-service` 接口（当前 501；待评审设计改 service token 调 internal，见 [srs 生词本设计稿](../srs-service/design/srs-notebook-设计稿.md)）
 - 不在本地实现 word 的归一逻辑与 srs 的生词判定（下游不可用时降级，不兜底）
 
 ## 目录索引
@@ -48,7 +48,7 @@
 | `src/query/repository.ts` | `ReadRepository` 接口（不暴露 SQL 方言） |
 | `src/query/kysely-repository.ts` | Kysely 实现：列表/详情查询、`canvas_version` 乐观锁写入（撞唯一键按冲突处理） |
 | `src/clients/word.ts` | `WordPort` + HTTP 实现：GET `/words/internal/normalize`（划词）、POST `/words/internal/batch`（预览取词，按 100 分块；service token，5xx/网络重试一次） |
-| `src/clients/srs.ts` | `SrsPort` + HTTP 实现：`/srs/internal/states/batch`（service token，numeric user_id，按 2000 分块）、`/srs/notebook/add`（透传用户 Bearer，`source: reading`） |
+| `src/clients/srs.ts` | `SrsPort` + HTTP 实现：`/srs/internal/states/batch`（service token，numeric user_id，按 2000 分块）、`/srs/notebook/add`（当前透传用户 Bearer，`source: reading`；待评审设计改 internal + 服务 token） |
 | `test/unit/` | 生词率黄金用例 1–9、正文解析、标注校验，以及鉴权与下游 HTTP 客户端单测（`auth.test.ts`、`clients.test.ts`） |
 | `test/contract/` | 应用级测试：鉴权、信封、8 条路由的成功/降级/错误路径（假 repo + 假下游，不连库）；`test/integration/` 可选真库测试 |
 | `design/阅读服务-后端设计稿.md` | 设计依据：契约、口径、缓存与降级策略、交付切片 |
@@ -81,7 +81,7 @@
 | `JWT_ISSUER` / `JWT_AUDIENCE` | `auth-service` / `retain-the-word` | `jwtVerify` 的 iss/aud 校验（2026-12-16 已对齐） |
 | `WORD_SERVICE_URL` / `SRS_SERVICE_URL` | `http://127.0.0.1:3002` / `http://127.0.0.1:8003` | 内网地址 |
 | `AUTH_SERVICE_URL` | `http://127.0.0.1:8001` | client-credentials 换 service token |
-| `SERVICE_CLIENT_ID` / `SERVICE_CLIENT_SECRET` | 可空 | read-service 的 auth client；production 必须配（scopes `word:internal:read,srs:states:read`）。旧静态 `SERVICE_TOKEN` / `SRS_INTERNAL_TOKEN` 已移除 |
+| `SERVICE_CLIENT_ID` / `SERVICE_CLIENT_SECRET` | 可空 | read-service 的 auth client；production 必须配（当前 scopes `word:internal:read,srs:states:read`；生词本设计获批实现时再增 `srs:notebook:write`，现在不预配）。旧静态 `SERVICE_TOKEN` / `SRS_INTERNAL_TOKEN` 已移除 |
 | `WORD_TIMEOUT_MS` / `SRS_TIMEOUT_MS` | `2000` / `3000` | 单次下游调用超时 |
 | `READING_WPM` | `130` | 时长估算 |
 | `RATE_CACHE_TTL_MS` | `60000` | states 视图缓存 |
@@ -95,7 +95,7 @@
 ## 验证状态（2026-12-16）
 
 - `npm run typecheck` ✅、`npm run build` ✅、`npm test` ✅ **85 passed | 6 skipped（共 91）**；unit + contract 全过，未设真库环境变量时 integration 跳过。
-- 新增 `test/unit/auth.test.ts`（数字 sub、EdDSA claims、过期 20002）与 `test/unit/clients.test.ts`（service-token 缓存/并发合并、word normalize GET·batch POST 与一次重试、srs numeric user_id、notebook 透传用户 Bearer、下游失败 502 映射）。
+- 新增 `test/unit/auth.test.ts`（数字 sub、EdDSA claims、过期 20002）与 `test/unit/clients.test.ts`（service-token 缓存/并发合并、word normalize GET·batch POST 与一次重试、srs numeric user_id、notebook 当前透传用户 Bearer、下游失败 502 映射；待评审设计通过后应改测服务 token internal）。
 - **B 机上线验收（2026-12-16）**：read-service 以 127.0.0.1:3003 运行（旧 8010 已替换），网关 `/read/*` 可达、无 token 401/20001。真实用户 article a_000037：列表 55 篇、report、new-word-rate 均 200 且 degraded false；canvas PUT 0→1、旧 base 409/40901、GET 回读一致；lookup `{form:"once"}` 返回 found=true、matched 数组；word/srs states 真实调用成功。
 - **未通过项**：`POST /read/articles/a_000037/notebook` 200 但 `added:[]`、`failed:[{word_id,code:90003,message:"srs-service responded 501"}]`、`succeeded:0`——srs 的 notebook_entries 方案尚未获批，所有 notebook 路由 501。read 侧「部分失败不整体失败」语义通过，但生词本用例未通。详见 [docs/05 §1.9](../../docs/05-progress.md#19-wordreadtrain-上线与四服务真实链路验收2026-12-16)。
 
@@ -104,7 +104,7 @@
 - P0 只做 8 条接口；`articles/import`（P1）与句子语法拆分（P2）未实现。
 - `lookup` 以 word-service `/words/internal/normalize` 判 `found`；`matched` 是数组、`ambiguous` 是布尔；未收录返回 200 + `found=false`。
 - `srs` states 返回 `word_id` 与 `last_result`（v2 字符串）；word/srs 失败按设计映射/降级，不本地兜底。
-- **生词本阻断**：read→srs `/srs/notebook/add` 的真实调用返回 501/90003（`notebook_entries` 扩展表未批准）；当前不能把加入生词本作为已通过能力。
+- **生词本阻断**：read→srs `/srs/notebook/add` 的真实调用返回 501/90003（`notebook_entries` 扩展表未批准）；当前不能把加入生词本作为已通过能力；[待评审设计](../srs-service/design/srs-notebook-设计稿.md) §2.4–§2.5 拟改 read 用 service token 调 internal `/srs/internal/notebook/add`、只增 `srs:notebook:write`，获批准并实现前不生效。
 - 画布冲突按 `canvas_version` 判定，`updated_at` 仅记录；设计稿 §2.7 留了「按时间戳合并」的 P1 选项。
 
 ## 自有库
@@ -113,7 +113,7 @@
 
 **关键设计**：`articles.body_json` 预切好段落→句子→词 token，画布标注的 `range` 引用 `para_idx + char_start/end`，不存像素坐标，跨设备缩放仍能定位原文。`user_article_canvases` 整列 JSON 覆盖写，用 `canvas_version` 乐观锁。
 
-**约束**：加生词本只能调 srs 公开接口，绝不能直写 `learning_states`。
+**约束**：加生词本只能调 srs-service 接口（当前公开 `/srs/notebook/add` 501；待评审设计改 internal，见 [srs 生词本设计稿](../srs-service/design/srs-notebook-设计稿.md)），绝不能直写 `learning_states`。
 
 ## 预置数据（2026-12-15）
 
@@ -128,7 +128,7 @@
 - [x] 阅读前报告（生词率 + 生词预览）
 - [x] 画布 GET/PUT（乐观锁、整包覆盖）
 - [x] 划词查询
-- [ ] 生词本批量加入（read 侧部分失败语义已实现；真实调用因 srs notebook 501 返回 failed[]，待 srs 方案/实现后复验）
+- [ ] 生词本批量加入（read 侧部分失败语义已实现；真实调用因 srs notebook 501 返回 failed[]，待 srs [生词本设计](../srs-service/design/srs-notebook-设计稿.md) 获批并实现后复验）
 - [ ] 小屏浏览器降级为单页阅读 + 侧边批注（前端）
 - [x] 单测 + 契约测试 + 可选真库用例
 - [x] 真实库 / word / srs 联调（B 机 2026-12-16；notebook 阻断见上）

@@ -513,7 +513,9 @@ curl -s -X POST "http://127.0.0.1:8003/srs/internal/states/batch" \
 - `longest`：全部历史里最长连续天数。
 - `active_today`：今天（本地日界）是否至少有一条评分记录。
 
-## 6. 生词本（预留，当前不可用）
+## 6. 生词本（当前 501；目标契约待评审）
+
+> 2026-12-16 已提交待评审设计 [srs-notebook-设计稿](design/srs-notebook-设计稿.md)：目标 GET 列表（`source`/分页/total）、POST upsert、DELETE 幂等（旧 40004 作废）、内部 add 只给 read-service 的 service token `srs:notebook:write`。**在 owner 批准并实现前，本节以下 501 仍是实际行为，不可按设计联调。**
 
 以下路由存在且**已验证鉴权**，但 `notebook_entries` 扩展表尚未获批，当前一律 `501`：
 
@@ -642,5 +644,5 @@ curl -s -X POST "http://127.0.0.1:8003/srs/internal/states/batch" \
 
 - **已部署 B 机；2026-12-16 四服务真实链路验收 7/8，通过除外均正常、生词本阻断**：PR #58 的 Go 实现自 2026-12-16 起以 systemd `srs-service.service` 运行在回环 `127.0.0.1:8003`，经网关 `/srs/*` 暴露用户路由；`/srs/internal/*` 在网关返回 403/30001（可直接回环并带相应 service token 调用）。同日 word-service / train-service 已上线并接入真实复习、抽词、查词链路；通过证据与仍开放的 501 生词本、降级导出缺口见 [docs/05 §1.9](../../docs/05-progress.md)。
 - **user-service v2 已对齐并部署（2026-12-16）**：Go 设置服务接收 auth-service 签发、EdDSA/JWKS 验签的用户 token，读写 `current_book_uid`；旧 `users`、`current_book_id`、外键已按获批 migration 删除，SRS 仍不直连 `svc_user`。B 机经网关的 `POST /srs/books/b_cet4/join` 已用真实用户 token 写入，user-service 内部 service token 读回一致，同一用户 `GET /users/me/settings` 看到 `current_book_uid=b_cet4`；临时账号/会话/设置已清理。
-- **生词本未实现**：见 §6，等表结构审批。
+- **生词本未实现**：见 §6，等表结构审批；[生词本设计稿](design/srs-notebook-设计稿.md) 待评审，当前仍 501。
 - **降级样本导出缺口**与 `fsrs_version` 恒 null：见 §7.3，等数据层确认。
