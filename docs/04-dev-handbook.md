@@ -29,10 +29,10 @@
    ↓  A 完成
 第 6 步：read-service 起（调 word 归一、调 srs 查状态、算生词率）
    ↓  B 完成
-第 7 步：stats-service 起（P0 设计待评审，尚未实现；最后做）
+第 7 步：stats-service 起（P0 已实现并部署；验收见 docs/05 §1.10）
 ```
 
-当前已上线端口（B 机 systemd，默认仅回环）：auth-service `8001`、user-service `8002`、srs-service `8003`、word-service `3002`、read-service `3003`、train-service `8005`；网关 `:80` 对外分流 `/auth/*`、`/users/*`、`/srs/*`、`/words/*`、`/read/*`，train 不经网关。word/read/train 于 2026-12-16 上线，验收与仍阻塞项见 [docs/05 §1.9](05-progress.md#19-wordreadtrain-上线与四服务真实链路验收2026-12-16)。stats-service 未实现未上线；各服务环境变量和启动命令以该服务 README 为准。
+当前已上线端口（B 机 systemd，默认仅回环）：auth-service `8001`、user-service `8002`、srs-service `8003`、word-service `3002`、read-service `3003`、train-service `8005`、stats-service `8004`；网关 `:80` 对外分流 `/auth/*`、`/users/*`、`/srs/*`、`/words/*`、`/read/*`、`/stats/*`，train 不经网关。word/read/train/stats 于 2026-12-16 上线，验收与仍阻塞项见 [docs/05 §1.9](05-progress.md#19-wordreadtrain-上线与四服务真实链路验收2026-12-16)、[§1.10](05-progress.md#110-stats-service-p0-实现上线与真实数据验收2026-12-16)；stats 的 P0 只含 today/learning curve，P1 forecast 未实现，reading/model effect 仍阻塞。各服务环境变量和启动命令以该服务 README 为准。
 
 **交汇接口先 mock 后替换**：B 的 word 接口先用假数据返回，A 的 srs 不阻塞；反之亦然。
 

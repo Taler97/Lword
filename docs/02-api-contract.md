@@ -661,7 +661,7 @@ word-service 不可用或超时 → `502` + `90003`（**本端点不降级**：�
 
 ## 7. stats-service（前缀 `/stats`）
 
-> 2026-12-16 设计待评审（[设计稿](../services/stats-service/design/stats-service-设计稿.md)）；尚未实现。P0 先冻结 `/today` 与 `/learning/curve`；P1 `/review/forecast` 一并定字段但不在 P0 交付。
+> 2026-12-16 设计已合并（[设计稿](../services/stats-service/design/stats-service-设计稿.md)，PR #63）并已实现部署。P0 已交付 `/today` 与 `/learning/curve`；P1 `/review/forecast` 字段已冻结但不在 P0 交付。
 
 | 方法 | 路径 | 阶段 | 说明 |
 |---|---|---|---|
@@ -780,7 +780,7 @@ P0 不实现；无 query，鉴权/时区同 §7.1。由当前 SRS states 的 `ne
 - srs: today, draw, session new/review + submit, state, notebook add/list, internal states, internal reviews export（导出可先空实现）
 - train: fsrs params（从 `fsrs_params_universal` 读，已由 seeds 灌入）, fsrs compute（按 [06](06-fsrs.md) 实现真实公式）
 - read: articles, article detail, report, canvas get/put, lookup, notebook, new-word-rate
-- stats: today
+- stats: today, learning/curve
 
 ## 10. 枚举速查
 

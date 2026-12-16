@@ -71,7 +71,7 @@
 | srs-service | svc_srs | 词书绑定、学习状态、复习记录、会话、生词本 | 16 |
 | train-service | svc_train | 参数、compute、模型启用 | 7 |
 | read-service | svc_read | 文章、词元索引、画布标注 | 11 |
-| stats-service | svc_stats | P0 不落库（旧 `daily_snapshots` 预留不读不写），设计待评审 | 2（P0 设计） |
+| stats-service | svc_stats | P0 不落库（旧 `daily_snapshots` 预留不读不写），只读 SRS 实时聚合 | 2（P0：today/learning curve 已交付） |
 
 ## 5. 边界红线（死规定）
 
