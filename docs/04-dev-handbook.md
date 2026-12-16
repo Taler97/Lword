@@ -32,7 +32,7 @@
 第 7 步：stats-service 起（聚合，最后做）
 ```
 
-当前约定端口：auth-service `8001`、user-service `8002`、srs-service `8003` 已在 B 机部署（systemd + 回环，网关 `/auth/*`、`/users/*`、`/srs/*`）；srs 默认调用 word-service `3002`、train-service `8005`，两者尚未部署。user-service 与 srs-service 的 v2 Go 已上线，旧 Python 均已删除，Go 是唯一启动入口。各服务环境变量和启动命令以该服务 README 为准。
+当前已上线端口（B 机 systemd，默认仅回环）：auth-service `8001`、user-service `8002`、srs-service `8003`、word-service `3002`、read-service `3003`、train-service `8005`；网关 `:80` 对外分流 `/auth/*`、`/users/*`、`/srs/*`、`/words/*`、`/read/*`，train 不经网关。word/read/train 于 2026-12-16 上线，验收与仍阻塞项见 [docs/05 §1.9](05-progress.md#19-wordreadtrain-上线与四服务真实链路验收2026-12-16)。stats-service 未实现未上线；各服务环境变量和启动命令以该服务 README 为准。
 
 **交汇接口先 mock 后替换**：B 的 word 接口先用假数据返回，A 的 srs 不阻塞；反之亦然。
 
@@ -47,9 +47,9 @@
 
 ## 4. P0 完成的判定标准
 
-1. 新用户注册 → 选词书 → 抽 20 个新词 → 学完 → 次日看到复习队列 → 评分后下次间隔由 train 算出
-2. 打开一篇文章 → 看到生词率报告 → 画布上高亮/便签 → 划词查词 → 加入生词本 → 生词出现在次日复习队列
-3. 两条线独立部署，任一服务挂掉不影响其他服务（word 挂了 srs 仍能复习已缓存的词；compute 挂了 srs **降级**——不推进间隔、次日重试，并如实记录 `model_kind`，见 [07](07-fsrs-architecture.md) §7）
+1. 新用户注册 → 选词书 → 抽 20 个新词 → 学完 → 次日看到复习队列 → 评分后下次间隔由 train 算出（2026-12-16 已真实跑通；见 docs/05 §1.9）
+2. 打开一篇文章 → 看到生词率报告 → 画布上高亮/便签 → 划词查词 → 加入生词本 → 生词出现在次日复习队列（2026-12-16：前半已验证；加生词本因 srs 501 未通过，未验收完成）
+3. 两条线独立部署，任一服务挂掉不影响其他服务（word 挂了 srs 仍能复习已缓存的词；compute 挂了 srs **降级**——不推进间隔、次日重试，并如实记录 `model_kind`，见 [07](07-fsrs-architecture.md) §7；2026-12-16 已真实验证 word 停机仍复习、train 停机降级不推进，见 docs/05 §1.9）
 
 ## 5. 工程规范
 

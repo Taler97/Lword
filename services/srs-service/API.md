@@ -640,7 +640,7 @@ curl -s -X POST "http://127.0.0.1:8003/srs/internal/states/batch" \
 
 ## 8. 当前联调前提与已知阻塞
 
-- **已部署 B 机，但四服务完整验收未完成**：PR #58 的 Go 实现自 2026-12-16 起以 systemd `srs-service.service` 运行在回环 `127.0.0.1:8003`，经网关 `/srs/*` 暴露用户路由；`/srs/internal/*` 在网关返回 403/30001（可直接回环并带相应 service token 调用）。word-service / train-service 尚未部署，单测、仓储测试或本地冒烟不等于四服务端到端验收；部署证据见 [docs/05 §1.8](../../docs/05-progress.md)。
+- **已部署 B 机；2026-12-16 四服务真实链路验收 7/8，通过除外均正常、生词本阻断**：PR #58 的 Go 实现自 2026-12-16 起以 systemd `srs-service.service` 运行在回环 `127.0.0.1:8003`，经网关 `/srs/*` 暴露用户路由；`/srs/internal/*` 在网关返回 403/30001（可直接回环并带相应 service token 调用）。同日 word-service / train-service 已上线并接入真实复习、抽词、查词链路；通过证据与仍开放的 501 生词本、降级导出缺口见 [docs/05 §1.9](../../docs/05-progress.md)。
 - **user-service v2 已对齐并部署（2026-12-16）**：Go 设置服务接收 auth-service 签发、EdDSA/JWKS 验签的用户 token，读写 `current_book_uid`；旧 `users`、`current_book_id`、外键已按获批 migration 删除，SRS 仍不直连 `svc_user`。B 机经网关的 `POST /srs/books/b_cet4/join` 已用真实用户 token 写入，user-service 内部 service token 读回一致，同一用户 `GET /users/me/settings` 看到 `current_book_uid=b_cet4`；临时账号/会话/设置已清理。
 - **生词本未实现**：见 §6，等表结构审批。
 - **降级样本导出缺口**与 `fsrs_version` 恒 null：见 §7.3，等数据层确认。

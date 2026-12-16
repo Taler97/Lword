@@ -1,9 +1,13 @@
 import type { Config } from '../config.js';
 import { downstream } from '../http/errors.js';
 import type { StateEntry, StatesView } from '../domain/rate.js';
+import type { ServiceTokenSource } from './service-token.js';
 
-/** srs 的 word_id 是 bigint（内部），read 侧 key 一律用 word_uid。 */
+/** srs v2 的 word_id 已是 word_uid；旧数字形态仍归一化为 w_00000042。 */
 export function toWordUid(wordId: number | string): string {
+  if (typeof wordId === 'string' && /^w_\d+$/.test(wordId)) {
+    return wordId;
+  }
   const numeric = typeof wordId === 'string' ? Number.parseInt(wordId, 10) : wordId;
   if (!Number.isFinite(numeric)) {
     return String(wordId);
@@ -29,28 +33,29 @@ function toLastResult(value: unknown): StateEntry['last_result'] {
 }
 
 export interface SrsPort {
-  /** 取用户在一批 word_uid 上的状态视图；读不到 = 抛错，由路由降级。 */
+  /** 用 read-service 的 service token 取用户状态；失败由服务层降级为全空。 */
   statesBatch(userId: bigint, wordUids: string[]): Promise<StatesView>;
-  /** 加入生词本：串行调用，失败由路由收集。 */
-  addNotebook(userId: bigint, wordUid: string): Promise<void>;
+  /** 生词本公共接口只认用户自己的 Bearer token，不能用 service token 或 x-user-id。 */
+  addNotebook(userId: bigint, wordUid: string, userAuthorization: string): Promise<void>;
 }
 
 /** srs states/batch 的入参上限（服务端约定 2000）。 */
 const STATES_CHUNK = 2000;
 
 export class HttpSrsClient implements SrsPort {
-  constructor(private readonly config: Config) {}
+  constructor(
+    private readonly config: Config,
+    private readonly tokens: ServiceTokenSource,
+  ) {}
 
-  private headers(): Record<string, string> {
-    const headers: Record<string, string> = { 'content-type': 'application/json' };
-    // 过渡接口：srs 的 /srs/internal/* 认 X-Internal-Token（见 srs-service README §8）。
-    if (this.config.srsInternalToken) {
-      headers['x-internal-token'] = this.config.srsInternalToken;
+  private async serviceAuthorization(): Promise<string> {
+    try {
+      return `Bearer ${await this.tokens.getToken()}`;
+    } catch (error) {
+      throw downstream('auth-service service token unavailable', {
+        cause: error instanceof Error ? error.message : undefined,
+      });
     }
-    if (this.config.serviceToken) {
-      headers.authorization = `Bearer ${this.config.serviceToken}`;
-    }
-    return headers;
   }
 
   async statesBatch(userId: bigint, wordUids: string[]): Promise<StatesView> {
@@ -58,9 +63,13 @@ export class HttpSrsClient implements SrsPort {
     const unique = [...new Set(wordUids)];
     for (let offset = 0; offset < unique.length; offset += STATES_CHUNK) {
       const chunk = unique.slice(offset, offset + STATES_CHUNK);
+      const authorization = await this.serviceAuthorization();
+      // user_id 在 srs 契约里是 JSON number；直接拼数字避免 bigint 经字符串化变成字符串。
+      const body = `{"user_id":${userId.toString()},"word_ids":${JSON.stringify(chunk)}}`;
       const data = await this.post<{ states: Array<{ word_id: number | string; last_result?: unknown }> }>(
         '/srs/internal/states/batch',
-        { user_id: String(userId), word_ids: chunk },
+        body,
+        authorization,
       );
       for (const state of data.states ?? []) {
         view.set(toWordUid(state.word_id), { last_result: toLastResult(state.last_result) });
@@ -69,15 +78,15 @@ export class HttpSrsClient implements SrsPort {
     return view;
   }
 
-  async addNotebook(userId: bigint, wordUid: string): Promise<void> {
-    await this.post('/srs/notebook/add', { word_id: wordUid, source: 'reading' }, { 'x-user-id': String(userId) });
+  async addNotebook(_userId: bigint, wordUid: string, userAuthorization: string): Promise<void> {
+    await this.post('/srs/notebook/add', { word_id: wordUid, source: 'reading' }, userAuthorization);
   }
 
-  private async post<T = unknown>(path: string, body: unknown, extraHeaders: Record<string, string> = {}): Promise<T> {
+  private async post<T = unknown>(path: string, body: unknown, authorization: string): Promise<T> {
     const response = await fetch(`${this.config.srsServiceUrl}${path}`, {
       method: 'POST',
-      headers: { ...this.headers(), ...extraHeaders },
-      body: JSON.stringify(body),
+      headers: { 'content-type': 'application/json', authorization },
+      body: typeof body === 'string' ? body : JSON.stringify(body),
       signal: AbortSignal.timeout(this.config.srsTimeoutMs),
     });
     if (!response.ok) {

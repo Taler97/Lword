@@ -26,7 +26,7 @@
 - **清理已执行**：经临时库回放后，[202612160930__user__drop_v1_legacy.sql](../../../db/migrations/202612160930__user__drop_v1_legacy.sql) 与 [01-svc_user.sql](../../../db/baseline/01-svc_user.sql) 已落盘并在 B 机应用。`svc_user` 仅余 0 行 `user_settings`；旧 `users`、`current_book_id`、旧 FK 已删除。
 - **验证**：`go vet ./...`、`go test ./... -count=1` 通过（12 个无外部依赖测试 + 2 个 opt-in 真 PostgreSQL 集成测试；其中 HTTP 集成用真实 auth-service token）。SRS 用真实用户 token 改 `current_book_uid` 后，用 service token 内部读回；SRS 默认端口/URL 已修正并有 config 单测。临时库与测试进程已清理。
 - **清理旧实现**：Python `app/`、`tests/`、`pyproject.toml` 已删除；旧引用改为历史说明或删除。
-- **已部署（2026-12-16）**：v2 Go 以 systemd `user-service.service` 运行在 B 机回环 `127.0.0.1:8002`，网关 `/users/*` 已切换；真实 auth-service 用户 token smoke 与清理见 [docs/05 §1.8](../../../docs/05-progress.md)。word-service / train-service 尚未部署，完整四服务验收仍未完成。
+- **已部署（2026-12-16）**：v2 Go 以 systemd `user-service.service` 运行在 B 机回环 `127.0.0.1:8002`，网关 `/users/*` 已切换；真实 auth-service 用户 token smoke 与清理见 [docs/05 §1.8](../../../docs/05-progress.md)。后续 word-service / train-service 已上线，主链路真实链路验收见 [docs/05 §1.9](../../../docs/05-progress.md)（生词本 501 仍阻断）。
 
 ## RFC 摘要
 
@@ -206,8 +206,8 @@ DROP TABLE public.users;
 COMMENT ON COLUMN public.user_settings.current_book_uid IS '当前词书对外 ID；对应 svc_srs.books.book_uid';
 ```
 
-- **切换顺序与当前状态**：设计合并 → 2026-12-16 Go 实现、真库/真 auth 测试 → owner 批准 → migration + baseline + 临时库回放 → 备份并应用清理 → 临时环境以真实 auth token/SRS 做选书/内部读回 smoke → owner 指示部署 → B 机 systemd `user-service.service` 上线、网关 `/users/*` 切换 → 经网关验证真实用户 token 读写/400/401/403 负例与 `/readyz`，然后清理临时数据。旧 Python 代码（`app/`、`tests/`、`pyproject.toml`）已删除并不再作为回退。**仍未完成**：word-service / train-service 未部署，四服务完整验收未完成。**不双写**；无账号迁移、无旧数据 ETL、无稳定等待。部署证据见 [docs/05 §1.8](../../../docs/05-progress.md)。
-- **上线门槛**：清理 migration 已回放并应用；SRS 默认端口/URL 已修正并有单测；真实 auth-service 签发/验签与 SRS 客户端 `users:settings:read` 已在临时环境 smoke 中验过。仍待部署与生产四服务验收；旧 `current_book_id` 审计已通过（needs_remap=0），不再把账号迁移或稳定期当门槛。
+- **切换顺序与当前状态**：设计合并 → 2026-12-16 Go 实现、真库/真 auth 测试 → owner 批准 → migration + baseline + 临时库回放 → 备份并应用清理 → 临时环境以真实 auth token/SRS 做选书/内部读回 smoke → owner 指示部署 → B 机 systemd `user-service.service` 上线、网关 `/users/*` 切换 → 经网关验证真实用户 token 读写/400/401/403 负例与 `/readyz`，然后清理临时数据。旧 Python 代码（`app/`、`tests/`、`pyproject.toml`）已删除并不再作为回退。后续 word-service / train-service 已上线，四服务真实链路验收见 [docs/05 §1.9](../../../docs/05-progress.md)（7/8，生词本 501 阻断）。**不双写**；无账号迁移、无旧数据 ETL、无稳定等待。部署证据见 [docs/05 §1.8](../../../docs/05-progress.md)。
+- **上线门槛**：清理 migration 已回放并应用；SRS 默认端口/URL 已修正并有单测；真实 auth-service 签发/验签与 SRS 客户端 `users:settings:read` 已在临时环境 smoke 中验过。部署已完成；真实链路验收见 [docs/05 §1.9](../../../docs/05-progress.md)（生词本 501 仍阻断）；旧 `current_book_id` 审计已通过（needs_remap=0），不再把账号迁移或稳定期当门槛。
 
 ### 3.7 测试迁移
 
@@ -252,7 +252,7 @@ COMMENT ON COLUMN public.user_settings.current_book_uid IS '当前词书对外 I
 | 已存数据 | 只读审计只有可丢弃占位（`users=1`、`user_settings=1`、`accounts=0`；`current_book_id` 全 NULL，唯一 `current_book_uid=b_cet4` 有效）；不迁移账号、不 ETL、不双写；清理后 `user_settings` 为 0 行，`b_cet4` 仍属 `svc_srs.books`，不在此清理范围。 |
 | 文档 | 见 §3.8 全清单，重点是 02/03/05/09 与 OpenAPI；discovery/reference 里旧的 endpoint 示例要同步。 |
 | 依赖 / 配置 | 新加 JWKS URL/issuer/audience 与 DB URL；删 JWT 密钥、旧内部 token/env 默认；SRS 错默认地址/端口要修，auth 需要已分配 users:settings:read scope。 |
-| 部署 | 2026-12-16 已 backup + 获批 migration + B 机 systemd `user-service.service`（回环 8002，网关 `/users/*`），Go 是唯一写者；`/readyz` 实际检查 DB，EdDSA JWKS 来自 auth-service。word/train 未部署，四服务完整验收未完成（[docs/05 §1.8](../../../docs/05-progress.md)）。 |
+| 部署 | 2026-12-16 已 backup + 获批 migration + B 机 systemd `user-service.service`（回环 8002，网关 `/users/*`），Go 是唯一写者；`/readyz` 实际检查 DB，EdDSA JWKS 来自 auth-service。word/train 后续已上线；主链路真实链路验收除生词本 501 阻断外通过（[docs/05 §1.9](../../../docs/05-progress.md)）。 |
 
 ---
 

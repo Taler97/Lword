@@ -1,0 +1,29 @@
+[Unit]
+Description=Retain the Word train-service
+Wants=network-online.target auth-service.service
+After=network-online.target auth-service.service
+
+[Service]
+Type=simple
+User=train-service
+Group=train-service
+WorkingDirectory=/opt/train-service
+EnvironmentFile=/etc/train-service/train-service.env
+Environment=PYTHONPATH=/opt/train-service/site-packages
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3.11 -m uvicorn app.main:app --host 127.0.0.1 --port 8005
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

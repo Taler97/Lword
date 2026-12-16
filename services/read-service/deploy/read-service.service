@@ -1,0 +1,27 @@
+[Unit]
+Description=Retain the Word read-service
+Wants=network-online.target auth-service.service word-service.service srs-service.service
+After=network-online.target auth-service.service word-service.service srs-service.service
+
+[Service]
+Type=simple
+User=read-service
+Group=read-service
+WorkingDirectory=/opt/read-service
+EnvironmentFile=/etc/read-service/read-service.env
+ExecStart=/opt/node22/bin/node /opt/read-service/dist/server.js
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

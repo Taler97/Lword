@@ -24,6 +24,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from app import db as dbm
+from app import auth
 from app import fsrs
 from app.store import STORE, get_store, param_write_enabled
 
@@ -52,6 +53,28 @@ app = FastAPI(
 )
 
 store = get_store()
+app.state.auth_verifier = auth.verifier_from_env()
+
+
+@app.middleware("http")
+async def _service_auth(request: Request, call_next):
+    """除健康/文档外，所有 /train/* 都需要 auth-service 的 service token。"""
+    scope = auth.required_scope(request.method, request.url.path)
+    if scope is None:
+        return await call_next(request)
+    verifier = getattr(request.app.state, "auth_verifier", None)
+    if verifier is None:  # 仅测试通过 TRAIN_AUTH_DISABLED 显式关闭
+        return await call_next(request)
+    try:
+        token = auth.bearer_token(request.headers.get("authorization"))
+        claims = await verifier.verify(token, scope)
+    except auth.AuthError as exc:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"code": exc.code, "message": exc.message, "data": None},
+        )
+    request.state.service_claims = claims
+    return await call_next(request)
 
 ERR_BAD_REQUEST = 10001
 ERR_NOT_FOUND = 40001

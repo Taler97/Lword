@@ -1,4 +1,4 @@
-import { createRemoteJWKSet, jwtVerify, type JWTPayload } from 'jose';
+import { createRemoteJWKSet, errors as joseErrors, jwtVerify, type JWTPayload } from 'jose';
 import type { FastifyRequest, preHandlerAsyncHookHandler } from 'fastify';
 import { Codes, AppError, forbidden, unauthorized } from './errors.js';
 
@@ -62,11 +62,16 @@ export function createJwksVerifier(opts: { jwksUrl: string; issuer: string; audi
       const { payload } = await jwtVerify(token, jwks, {
         issuer: opts.issuer,
         audience: opts.audience,
+        algorithms: ['EdDSA'],
+        requiredClaims: ['exp', 'iat', 'sub', 'jti', 'token_use'],
       });
       return toClaims(payload);
     } catch (err) {
       if (err instanceof AppError) {
         throw err;
+      }
+      if (err instanceof joseErrors.JWTExpired) {
+        throw new AppError(401, Codes.TOKEN_EXPIRED, 'access token expired');
       }
       throw unauthorized('invalid token');
     }

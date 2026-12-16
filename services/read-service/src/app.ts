@@ -7,6 +7,7 @@ import { registerArticleRoutes } from './http/routes/articles.js';
 import { registerReadingRoutes } from './http/routes/reading.js';
 import { HttpSrsClient } from './clients/srs.js';
 import { HttpWordClient } from './clients/word.js';
+import { serviceTokenProvider } from './clients/service-token.js';
 import type { ReadRepository } from './query/repository.js';
 import { ReadingService } from './service/readings.js';
 
@@ -25,8 +26,9 @@ export type AppDeps = {
  */
 export function buildApp(deps: AppDeps): FastifyInstance {
   const { config, repo, verifier } = deps;
-  const srs = deps.srs ?? new HttpSrsClient(config);
-  const word = deps.word ?? new HttpWordClient(config);
+  const tokens = serviceTokenProvider(config);
+  const srs = deps.srs ?? new HttpSrsClient(config, tokens);
+  const word = deps.word ?? new HttpWordClient(config, tokens);
 
   const app = Fastify({
     logger: { level: config.logLevel },

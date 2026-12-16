@@ -11,12 +11,13 @@ export const testConfig: Config = {
   host: '127.0.0.1',
   databaseUrl: 'postgresql://test/test',
   jwksUrl: null,
-  jwtIssuer: 'retain',
-  jwtAudience: 'retain-api',
+  jwtIssuer: 'auth-service',
+  jwtAudience: 'retain-the-word',
   wordServiceUrl: 'http://127.0.0.1:1',
   srsServiceUrl: 'http://127.0.0.1:1',
-  serviceToken: null,
-  srsInternalToken: null,
+  authServiceUrl: 'http://127.0.0.1:1',
+  serviceClientId: null,
+  serviceClientSecret: null,
   wordTimeoutMs: 2000,
   srsTimeoutMs: 3000,
   readingWpm: 130,
@@ -107,6 +108,7 @@ export class FakeSrs implements SrsPort {
   failStates = false;
   notebookFails = new Set<string>();
   notebookCalls: string[] = [];
+  notebookAuth: string[] = [];
   statesCalls: string[][] = [];
 
   async statesBatch(userId: bigint, wordUids: string[]): Promise<StatesView> {
@@ -124,8 +126,9 @@ export class FakeSrs implements SrsPort {
     return view;
   }
 
-  async addNotebook(_userId: bigint, wordUid: string): Promise<void> {
+  async addNotebook(_userId: bigint, wordUid: string, userAuthorization: string): Promise<void> {
     this.notebookCalls.push(wordUid);
+    this.notebookAuth.push(userAuthorization);
     if (this.notebookFails.has(wordUid)) {
       throw new Error('srs 502');
     }

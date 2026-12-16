@@ -7,7 +7,7 @@
 **TypeScript + Node.js**（2026-12-15 定，2026-12-16 落地）：Node.js 22（`engines >=22.11`）+ TypeScript 5.7 + Fastify 5 + zod 3 + Kysely 0.27（driver `pg`）+ vitest 2。
 
 - 选型理由：文章 `body_json`、画布标注与视图状态是整块 JSON 文档，配合乐观锁并编排 word / srs 调用；TypeScript 对 JSON 形状与下游接口的表达最自然，也便于与前端共享类型。
-- **鉴权**：作为资源服务校验 `auth-service` 签发的 access token（远端 JWKS + `JWT_ISSUER` / `JWT_AUDIENCE`，总是非对称密钥；见 `src/http/auth.ts` 的 `createJwksVerifier`）；调用 word / srs 的内部接口使用预签发的 service token（`SERVICE_TOKEN`）。
+- **鉴权**：作为资源服务校验 auth-service 签发的 EdDSA access token（远端 JWKS；校验 iss/aud/exp/iat/jti/token_use，user sub 只能是正纯数字，过期 401/20002、无效 401/20001）。调用 word / srs states 时用 auth-service 的 client-credentials 换 service token（ServiceTokenProvider 缓存、合并并发刷新）；addNotebook 透传当前用户的 Bearer token 调 srs 公开接口。
 - SQL 全部走 Kysely builder；上游设计稿里写的 `node-pg-migrate` 暂不需要——本服务 P0 没有新增表，baseline 即现状。
 
 ## 职责
@@ -35,7 +35,7 @@
 | `src/config.ts` | 环境变量解析与校验（数字/超时/开关），非法即启动失败 |
 | `src/cache.ts` | 进程内 TTL + LRU 缓存（`max` / `ttlMs` 可注入时钟，便于单测） |
 | `src/http/errors.ts` | 错误码表（与 word-service 一致）、统一信封 `{code,message,data}`、`toErrorResponse` |
-| `src/http/auth.ts` | `TokenVerifier` 接口、`createJwksVerifier`（jose 远端 JWKS，校验 iss/aud）、`authHooks` / `requireUserId` / `requireService` |
+| `src/http/auth.ts` | `TokenVerifier` 接口、`createJwksVerifier`（jose 远端 JWKS，EdDSA、iss/aud/exp/iat/jti/token_use、数字 sub）、`authHooks` / `requireUserId` / `requireService` |
 | `src/http/guards.ts` | 全局并发上限与令牌桶限流（`acquire` / `release` / `RateLimiter`） |
 | `src/http/routes/articles.ts` | 文章列表、详情 |
 | `src/http/routes/reading.ts` | 阅读前报告、实时生词率、画布 GET/PUT、划词 lookup、生词本 notebook |
@@ -47,10 +47,10 @@
 | `src/query/db.ts` | 连接池与 Kysely 实例；`Database` 四张表的类型 |
 | `src/query/repository.ts` | `ReadRepository` 接口（不暴露 SQL 方言） |
 | `src/query/kysely-repository.ts` | Kysely 实现：列表/详情查询、`canvas_version` 乐观锁写入（撞唯一键按冲突处理） |
-| `src/clients/word.ts` | `WordPort` + HTTP 实现：`normalize`（划词）、`batch`（预览取词简版，按 100 分块） |
-| `src/clients/srs.ts` | `SrsPort` + HTTP 实现：`internal/states/batch`（按 2000 分块）、`notebook/add`（带 `x-user-id` + 内部 token） |
-| `test/unit/` | 生词率黄金用例 1–9、正文解析、标注校验 |
-| `test/contract/` | 应用级测试：鉴权、信封、8 条路由的成功/降级/错误路径（假 repo + 假下游，不连库） |
+| `src/clients/word.ts` | `WordPort` + HTTP 实现：GET `/words/internal/normalize`（划词）、POST `/words/internal/batch`（预览取词，按 100 分块；service token，5xx/网络重试一次） |
+| `src/clients/srs.ts` | `SrsPort` + HTTP 实现：`/srs/internal/states/batch`（service token，numeric user_id，按 2000 分块）、`/srs/notebook/add`（透传用户 Bearer，`source: reading`） |
+| `test/unit/` | 生词率黄金用例 1–9、正文解析、标注校验，以及鉴权与下游 HTTP 客户端单测（`auth.test.ts`、`clients.test.ts`） |
+| `test/contract/` | 应用级测试：鉴权、信封、8 条路由的成功/降级/错误路径（假 repo + 假下游，不连库）；`test/integration/` 可选真库测试 |
 | `design/阅读服务-后端设计稿.md` | 设计依据：契约、口径、缓存与降级策略、交付切片 |
 | `db/`（仓库根） | 表结构在 `db/baseline/05-svc_read.sql`，本服务不新增迁移 |
 
@@ -75,13 +75,13 @@
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `PORT` / `HOST` | `3003` / `0.0.0.0` | |
-| `DATABASE_URL` | 必填 | `postgresql://svc_read:***@host:5432/svc_read` |
-| `JWT_ISSUER` / `JWT_AUDIENCE` | `retain` / `retain-api` | 与 word-service 一致 |
-| `AUTH_JWKS_URL` | 可空 | auth-service 的 `/.well-known/jwks.json`；**不配时所有受保护路由一律 401**（fail closed，服务仍能启动） |
+| `PORT` / `HOST` | `3003` / `0.0.0.0` | B 机显式设 `HOST=127.0.0.1`，只监听回环 |
+| `DATABASE_URL` | 必填 | `postgresql://svc_read:***@127.0.0.1:5432/svc_read` |
+| `AUTH_JWKS_URL` | 可空 | auth-service 的 JWKS；不配时所有受保护路由一律 401（fail closed，进程仍可启动） |
+| `JWT_ISSUER` / `JWT_AUDIENCE` | `auth-service` / `retain-the-word` | `jwtVerify` 的 iss/aud 校验（2026-12-16 已对齐） |
 | `WORD_SERVICE_URL` / `SRS_SERVICE_URL` | `http://127.0.0.1:3002` / `http://127.0.0.1:8003` | 内网地址 |
-| `SERVICE_TOKEN` | 可空 | 调 word / srs 的 service token；与 `JWT_ISSUER` 同一把钥匙签发 |
-| `SRS_INTERNAL_TOKEN` | 可空 | 过渡期同时发 `x-internal-token`（设计稿 §2.2 待定项） |
+| `AUTH_SERVICE_URL` | `http://127.0.0.1:8001` | client-credentials 换 service token |
+| `SERVICE_CLIENT_ID` / `SERVICE_CLIENT_SECRET` | 可空 | read-service 的 auth client；production 必须配（scopes `word:internal:read,srs:states:read`）。旧静态 `SERVICE_TOKEN` / `SRS_INTERNAL_TOKEN` 已移除 |
 | `WORD_TIMEOUT_MS` / `SRS_TIMEOUT_MS` | `2000` / `3000` | 单次下游调用超时 |
 | `READING_WPM` | `130` | 时长估算 |
 | `RATE_CACHE_TTL_MS` | `60000` | states 视图缓存 |
@@ -90,28 +90,21 @@
 | `RATE_LIMIT_RPS` / `CONCURRENCY_MAX` | `60` / `200` | 单实例令牌桶与并发上限；`0` = 关闭 |
 | `LOG_LEVEL` | `info` | |
 
-`src/config.ts` 校验：非法数字/超时直接退出（fail-fast）；`AUTH_JWKS_URL`、`SERVICE_TOKEN`、`SRS_INTERNAL_TOKEN` 可空，缺失时表现为「鉴权一律 401」或「不带内部头」，不会静默降级成假数据。
+`src/config.ts` 对非法数字/超时 fail-fast；缺 `AUTH_JWKS_URL` 表现为受保护路由 401；缺 client 凭据时无法换 service token，相关下游调用报错（不伪造数据）。
 
 ## 验证状态（2026-12-16）
 
-- `npm run typecheck` ✅、`npm run build` ✅、`npm test` ✅ **73 passed | 6 skipped**（unit 42 + contract 31 + 真库用例 6，未设 `READ_TEST_DATABASE_URL` 时跳过）。
-- 契约测试覆盖：401/403、404 信封、`healthz`/`readyz`、列表字段与 `level` 过滤、`has_canvas`、srs 降级、report 两种降级、画布 0→1→2 / 409 / 越界不落库、lookup 三种结果、notebook 部分失败。
-- **真库验证已完成（一次性集群，不碰本机库）**：用 PG19 自带 `initdb` 在 `%TEMP%` 起临时集群，以 `svc_read` 回放 `db/baseline/05-svc_read.sql`（4 表建成），再跑列表 / 详情 / 画布 0→1→2 / 过期 `base_version` / `canvasArticleIds`，结果全部符合预期；集群已停、临时目录已删。
-  - 同一套断言已固化为 `test/integration/repository.test.ts`：设 `READ_TEST_DATABASE_URL` 即跑（建一次性库 `read_it_test`、回放 baseline、跑完 `DROP DATABASE`），默认 `describe.skipIf` 跳过；本次实测 **6 passed**。
-  - 仍需 owner 处理的遗留：本机真实 `svc_read` 库属主是 `postgres`，`svc_read` 角色对 `public` 没有 CREATE 权限（本机也无 postgres 超管口令）。修复后才能把 `DATABASE_URL` 指到真实库：
-    ```sql
-    ALTER DATABASE svc_read OWNER TO svc_read;   -- 以 postgres 执行
-    ```
-    ```bash
-    psql -U svc_read -h 127.0.0.1 -d svc_read -f db/baseline/05-svc_read.sql
-    ```
-- 待下游就绪后的联调：word `internal/normalize`·`internal/batch` 的真实形状、srs `internal/states/batch` 的 `w_%08d` 转换与 60s 缓存窗口（见设计稿 §5 验收清单）。
+- `npm run typecheck` ✅、`npm run build` ✅、`npm test` ✅ **85 passed | 6 skipped（共 91）**；unit + contract 全过，未设真库环境变量时 integration 跳过。
+- 新增 `test/unit/auth.test.ts`（数字 sub、EdDSA claims、过期 20002）与 `test/unit/clients.test.ts`（service-token 缓存/并发合并、word normalize GET·batch POST 与一次重试、srs numeric user_id、notebook 透传用户 Bearer、下游失败 502 映射）。
+- **B 机上线验收（2026-12-16）**：read-service 以 127.0.0.1:3003 运行（旧 8010 已替换），网关 `/read/*` 可达、无 token 401/20001。真实用户 article a_000037：列表 55 篇、report、new-word-rate 均 200 且 degraded false；canvas PUT 0→1、旧 base 409/40901、GET 回读一致；lookup `{form:"once"}` 返回 found=true、matched 数组；word/srs states 真实调用成功。
+- **未通过项**：`POST /read/articles/a_000037/notebook` 200 但 `added:[]`、`failed:[{word_id,code:90003,message:"srs-service responded 501"}]`、`succeeded:0`——srs 的 notebook_entries 方案尚未获批，所有 notebook 路由 501。read 侧「部分失败不整体失败」语义通过，但生词本用例未通。详见 [docs/05 §1.9](../../docs/05-progress.md#19-wordreadtrain-上线与四服务真实链路验收2026-12-16)。
 
 ## 已知限制
 
 - P0 只做 8 条接口；`articles/import`（P1）与句子语法拆分（P2）未实现。
-- `lookup` 的「收录」口径随 word-service 实现一并待定：目前按 `internal/normalize` 的 `matched[]` 判 `found`。
-- `srs` 的 `last_result` 需要数字 1–4 映射到 `again/hard/good/easy`（word/srs 两侧都要确认一次，已发给对方）。
+- `lookup` 以 word-service `/words/internal/normalize` 判 `found`；`matched` 是数组、`ambiguous` 是布尔；未收录返回 200 + `found=false`。
+- `srs` states 返回 `word_id` 与 `last_result`（v2 字符串）；word/srs 失败按设计映射/降级，不本地兜底。
+- **生词本阻断**：read→srs `/srs/notebook/add` 的真实调用返回 501/90003（`notebook_entries` 扩展表未批准）；当前不能把加入生词本作为已通过能力。
 - 画布冲突按 `canvas_version` 判定，`updated_at` 仅记录；设计稿 §2.7 留了「按时间戳合并」的 P1 选项。
 
 ## 自有库
@@ -135,7 +128,7 @@
 - [x] 阅读前报告（生词率 + 生词预览）
 - [x] 画布 GET/PUT（乐观锁、整包覆盖）
 - [x] 划词查询
-- [x] 生词本批量加入（部分失败不整体失败）
+- [ ] 生词本批量加入（read 侧部分失败语义已实现；真实调用因 srs notebook 501 返回 failed[]，待 srs 方案/实现后复验）
 - [ ] 小屏浏览器降级为单页阅读 + 侧边批注（前端）
-- [x] 单测 + 契约测试 + 一次性集群真库用例
-- [ ] 真实库切换（等本机 `svc_read` 库属主修复）+ 与 word/srs 联调（等下游接口就绪）
+- [x] 单测 + 契约测试 + 可选真库用例
+- [x] 真实库 / word / srs 联调（B 机 2026-12-16；notebook 阻断见上）

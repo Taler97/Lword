@@ -2,7 +2,7 @@
 
 间隔复习服务。v2 实现为 Go（chi + pgx），只读写本服务的 v2 四表，并向 user / word / train-service 发 HTTP 请求。设计依据：[srs-service v2 重写设计稿](design/srs-service-v2重写设计稿.md)（[PR #57](https://github.com/Taler97/retain-the-word/pull/57) 已合并）。调用方接口见 [API.md](API.md)。
 
-> 状态：v2 Go 已通过 [PR #58](https://github.com/Taler97/retain-the-word/pull/58) 合并，并在 B 机部署（2026-12-16，systemd `srs-service.service`，`/opt/srs-service/srsd`，回环 `127.0.0.1:8003`，网关 `/srs/*`）。旧 Python 实现已删除；`cmd/`、`internal/` 是唯一实现。真实 auth-service 用户 token 下的选书/设置链路已在 B 机经网关跑通（见 [docs/05 §1.8](../../docs/05-progress.md)）；word-service / train-service 未部署，完整四服务验收仍未完成（见下方「已知阻塞」）。
+> 状态：v2 Go 已通过 [PR #58](https://github.com/Taler97/retain-the-word/pull/58) 合并，并在 B 机部署（2026-12-16，systemd `srs-service.service`，`/opt/srs-service/srsd`，回环 `127.0.0.1:8003`，网关 `/srs/*`）。旧 Python 实现已删除；`cmd/`、`internal/` 是唯一实现。真实 auth-service 用户 token 下已跑通选书→20 新词→首评→次日到期复习→评分→train 推进间隔，以及 word 停机仍复习、train 停机降级（见 [docs/05 §1.9](../../docs/05-progress.md)）；生词本 501 仍未通过验收（见下方「已知阻塞」）。
 
 ## 结构
 
@@ -43,7 +43,7 @@ go run ./cmd/srsd
 
 - 从合并后 `main` 的 `0c4177e` 静态构建，安装 `/opt/srs-service/srsd`（11,993,250 字节，sha256 `4957cd2c14d5296feb56e2915f99bd6d76128ba530cc9dc84cf30f77025ce1b6`）。systemd `srs-service.service` 以专用 `srs-service` 账户运行，读 `/etc/srs-service/srs-service.env`（root:root 0600，不入库）。模板见 [deploy/srs-service.service](deploy/srs-service.service) 与 [deploy/srs-service.env.example](deploy/srs-service.env.example)。
 - 只监听回环 `127.0.0.1:8003`；对外入口是网关 `/srs/*`，`/srs/internal/*` 在网关直接 403/30001。auth-service 为 `srs` 创建的 service client 只配 `users:settings:read,word:internal:read,train:compute` 三项 scope；secret 只写在受保护 env 文件。
-- 依赖：auth-service `8001`、user-service `8002` 已部署并连通；word-service `3002`、train-service `8005` 尚未部署。上线冒烟经网关注册一次性用户 → `GET /srs/books` → `POST /srs/books/b_cet4/join` → 设置回读 `current_book_uid=b_cet4` → service token 内部读回一致；无 token 为 401/20001，内部路径经网关 403/30001。详见 [docs/05 §1.8](../../docs/05-progress.md)。
+- 依赖：auth-service `8001`、user-service `8002`、word-service `3002`、train-service `8005` 均已部署并连通（后两者 2026-12-16 上线）。上线冒烟经网关注册一次性用户 → `GET /srs/books` → `POST /srs/books/b_cet4/join` → 设置回读 `current_book_uid=b_cet4` → service token 内部读回一致；无 token 为 401/20001，内部路径经网关 403/30001。完整验收见 [docs/05 §1.9](../../docs/05-progress.md)。
 
 ## 鉴权与调用
 
@@ -56,7 +56,7 @@ go run ./cmd/srsd
 已知阻塞（需相关 owner 处理，不是 srs 可自行绕过）：
 
 1. 生词本扩展表（`notebook_entries`）没有获批，所有生词本接口返回 501；未改 baseline，也不越权建表。
-2. **四服务完整验收未完成**：2026-12-16 已在 B 机部署 user-service / srs-service v2，并经网关用真实 auth-service 用户 token 跑通选书、设置回读与 service token 内部读回（见 [docs/05 §1.8](../../docs/05-progress.md)）。word-service / train-service 尚未部署，涉及真实取词与 compute 的线上链路未验收。user-service 旧 Python/旧表/FK 已清理，`users`/`current_book_id`/旧 FK 已删除，SRS 不直连 `svc_user`。
+2. **四服务验收仍差生词本**：2026-12-16 已用真实用户 token 经网关验收选书、抽 20 新词、首评、到期复习、评分后 train 推进间隔，以及 word 停机仍可复习、train 停机降级；结果与清理见 [docs/05 §1.9](../../docs/05-progress.md)。word/read/train 已上线。生词本因 `notebook_entries` 未获批而 501，read 的一键加入只能返回 `failed[]`，因此“加入生词本→次日复习”未通过。user-service 旧 Python/旧表/FK 已清理，SRS 不直连 `svc_user`。
 3. **降级样本不可识别**：baseline 的 `review_records` 没有 degraded 列，导出字段也不含 degraded；成功与降级写出的记录只能在运行时响应区分，训练数据过滤降级样本尚缺数据层方案。没有获准改表前不写迁移。
 
 ## 接口速查（前缀 `/srs`）

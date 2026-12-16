@@ -4,7 +4,7 @@
 
 ## 技术栈
 
-**TypeScript + Node.js**（已定，2026-12-15；2026-12-15 P0 已落地）：Node 24 + TypeScript 5.7 + Fastify 5 + zod 3。
+**TypeScript + Node.js**（已定，2026-12-15；2026-12-15 P0 已落地；2026-12-16 已部署）：Node.js >=22.11（开发机 Node 24，B 机 Node 22.24）+ TypeScript 5.7 + Fastify 5 + zod 3。
 
 - **数据访问**：Kysely 0.27 query builder（表结构写进 `Database` 接口，只有 builder 表达不了的才用 `sql` 片段），连接与超时仍归 `pg.Pool`；**不引入 ORM**。
 - **迁移**：P0 不加迁移，表结构沿用 `db/baseline/02-svc_word.sql`（`db/migrations/` 仍为空）。
@@ -32,7 +32,7 @@
 | `src/config.ts` | 环境变量 zod 校验（启动即失败，不带着半截配置跑） |
 | `src/cache.ts` | 进程内 TTL + LRU 缓存（详情/搜索/归一结果），无写路径所以不提供失效接口 |
 | `src/http/errors.ts` | `AppError`、信封构造、Fastify 错误 → `10001`/`40401`/`90001` 等映射（错误码全表见 [API.md](API.md) §10） |
-| `src/http/auth.ts` | access token 校验：只认 `AUTH_JWKS_URL`（`jose` 的 `createRemoteJWKSet` + `jwtVerify`，校验 iss/aud），没有本地旁路 |
+| `src/http/auth.ts` | access token 校验：只认 `AUTH_JWKS_URL`（`jose` 的 `createRemoteJWKSet` + `jwtVerify`，校验 EdDSA、iss/aud/exp/iat/jti/token_use），没有本地旁路；过期=20002 |
 | `src/http/guards.ts` | 进程内限流（RPS）+ 在途请求上限，超限 `429` + `20005` |
 | `src/http/routes/words.ts` | `GET /{id}`、`GET /search`：详情装配、词形回环、`root` 解析、关系分组、缓存 |
 | `src/http/routes/internal.ts` | `internal/by-lemma/{lemma}`、`internal/normalize`、`internal/relations/{word_id}`、`internal/examples/{word_id}`、`internal/batch` |
@@ -57,7 +57,7 @@
 ```bash
 npm install                 # 5 个运行依赖 + 4 个开发依赖
 npm run typecheck           # src 与 test 两份 tsconfig
-npm test                    # unit + contract（59 个用例，不连库，数秒）
+npm test                    # unit + contract：59 passed / 8 skipped（67 个用例；未设 DB 时跳过真库）
 npm run build               # 产出 dist/
 npm start                   # = node dist/server.js，需 DATABASE_URL + 一个验签来源
 ```
@@ -77,7 +77,7 @@ PowerShell 下 `npm` 要用 `npm.cmd`（`npm.ps1` 被执行策略拦），且需
 | `DATABASE_URL` | — | **必填**，缺失直接启动失败 |
 | `PORT` / `HOST` | `3002` / `0.0.0.0` | 监听地址 |
 | `AUTH_JWKS_URL` | — | auth-service 的 JWKS 地址；不配则所有受保护接口 401 |
-| `JWT_ISSUER` / `JWT_AUDIENCE` | `retain` / `retain-api` | `jwtVerify` 的 iss/aud 校验 |
+| `JWT_ISSUER` / `JWT_AUDIENCE` | `auth-service` / `retain-the-word` | `jwtVerify` 的 iss/aud 校验（2026-12-16 已对齐 auth-service） |
 | `DATABASE_POOL_MAX` | `10` | pg pool 上限 |
 | `DB_STATEMENT_TIMEOUT_MS` | `2000` | 单条语句超时（`statement_timeout`） |
 | `REQUEST_TIMEOUT_MS` | `3000` | 单请求超时 |
@@ -95,9 +95,9 @@ PowerShell 下 `npm` 要用 `npm.cmd`（`npm.ps1` 被执行策略拦），且需
 4. **`forms` 只返回 `lemma=false` 的词形**（词元本身不进列表，过滤在 `parseForms()`），每项带 `type`（规则见 `formType()`）。
 5. **`ambiguous`**：`isAmbiguous()` 按设计稿 §2.6 正文，前两名 `freq_band` 相同才算 `true`；设计稿 §2.5.2 的 JSON 示例（原写 `true`）已按正文修正为 `false`，契约测试锁定该口径。
 6. **`internal/*` 的 data 形状**：`relations` / `examples` 返回分组对象本身（不裹 `word_id`），`normalize` 的 `best` 无 `freq_band`——与设计稿 §2.5.1/§2.5.3 一致。 `internal/batch` 为支撑 srs 分层抽词，在 WordRef 外附加 `freq_band` / `freq_rank`（可空，向后兼容的加字段）。
-7. **鉴权**：只做 JWKS（`jose` + `createRemoteJWKSet`，带 kid 轮转缓存，iss/aud 校验）；user token 只能打 `/words/{id}`、`/words/search`，service token 必须带 `word:internal:read` 才能打 `/words/internal/*`，两边互不通用（[02 §0.1](../../docs/02-api-contract.md)）。**没有** HS256 本地旁路。
+7. **鉴权**：只做 JWKS（`jose` + `createRemoteJWKSet`，带 kid 轮转缓存；EdDSA + iss/aud/exp/iat/jti/token_use 校验，过期 401/20002）；user token 只能打 `/words/{id}`、`/words/search`，service token 必须带 `word:internal:read` 才能打 `/words/internal/*`，两边互不通用（[02 §0.1](../../docs/02-api-contract.md)）。**没有** HS256 本地旁路，也不接受旧身份头。
 8. **错误**：`AppError` 统一构造信封；zod 校验失败 → `42201`；未知异常 → `50000`（日志带 `request_id`，响应头不回传）。
-9. **未做**：迁移脚本（沿用 `db/baseline`）、联调与部署、搜索相关度调优与多实例限流（设计稿 §2.6 归 P1/P2）。
+9. **未做**：迁移脚本（沿用 `db/baseline`）、搜索相关度调优与多实例限流（设计稿 §2.6 归 P1/P2）。联调与部署已于 2026-12-16 完成，见下节。
 
 ## 接口
 
@@ -110,6 +110,12 @@ PowerShell 下 `npm` 要用 `npm.cmd`（`npm.ps1` 被执行策略拦），且需
 
 **核心索引**：`words.form_index`（GIN）—— 词形反查词条；一词形命中多个词时由上层消歧。
 
+## B 机部署（2026-12-16 已执行）
+
+- 从本分支 `dist/` 部署（构建 `npm run build`）；二进制入口 `/opt/node22/bin/node /opt/word-service/dist/server.js`，systemd `word-service.service`，专用 `word-service` 账户，工作目录 `/opt/word-service`。
+- 环境 `/etc/word-service/word-service.env`（root:root 0600，模板见 [deploy/word-service.env.example](deploy/word-service.env.example)）：svc_word DSN、`AUTH_JWKS_URL=http://127.0.0.1:8001/auth/.well-known/jwks.json`、`JWT_ISSUER=auth-service`、`JWT_AUDIENCE=retain-the-word`、`PORT=3002`、`HOST=127.0.0.1`。
+- 监听只绑回环 `127.0.0.1:3002`；网关 `/words/*` → 3002，`/words/internal/*` 与 `/words/healthz`、`/words/readyz` 由网关 403/30001。`word-service.service` 与网关 unit 均已纳入 `After/Wants`。
+- 上线验证：`/words/healthz`、`/words/readyz`（db=up）直接 200；无 token 经网关 401/20001；真实用户 token 搜索 200；srs 经 service token 的 `batch` 抽词与 read 的 normalize 归一/批量取词均已在真实链路使用。word 停机时 gateway 502、srs 已到期复习仍可提交；重启后恢复。验收与限制见 [docs/05 §1.9](../../docs/05-progress.md#19-wordreadtrain-上线与四服务真实链路验收2026-12-16)。
 ## P0 交付
 - 预置词库已装载：17,178 词、8 本词书、71,434 例句、21,723 关系、3,713 词根（见 [docs/16](../../docs/16-数据装载决策.md)～19）
 - ✅ `GET /words/{id}` 详情（含 `forms` 回环、`root`、关系分组）
