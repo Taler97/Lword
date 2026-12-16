@@ -27,6 +27,7 @@
 | train-service | A | ✅ | ✅ 3 表 | ✅ `fsrs_params_universal` v1（FSRS-6 / 21 权重） | ✅ FSRS-6 + compute/params、switch/import + EdDSA 服务鉴权；54 passed / 4 skipped（无库） | ✅ 真实复习提交触发 compute 并推进间隔；写入接口生产已关闭（403/40005） | ✅ B 机 systemd（`train-service.service`，127.0.0.1:8005；仅回环，不经网关；见 §1.9） | A |
 | read-service | B | ✅ | ✅ 4 表（`articles` 加 `author`/`source_url`/`license`） | ✅ 55 篇公版文章（4 级） | ✅ TS/Fastify/Kysely：8 接口 + EdDSA/JWKS + service token 自取 + 统一信封/降级；85 passed / 6 skipped（91 用例），typecheck/build 通过 | 🚧 7/8 真实可用；notebook 因 srs 501 逐条进入 `failed[]`，待生词本获批 | ✅ B 机 systemd（`read-service.service`，127.0.0.1:3003，网关 `/read/*`；旧 8010 实例已替换；见 §1.9） | B |
 | stats-service | A | ✅ | ✅ 1 表 | — | ⬜ | ⬜ | ⬜ | A |
+| stats-service | A | 🟡 P0 设计待评审（[设计稿](../services/stats-service/design/stats-service-设计稿.md)；docs/02 §7 已补字段级提案） | ✅ 1 表（P0 不读不写，见 docs/03 §6） | — | ⬜ | ⬜ | ⬜ | A |
 
 > 负责人按 [04-dev-handbook.md](04-dev-handbook.md) 第 1 节填的 A/B 代号，**请两位确认后替换成名字**。
 
@@ -144,6 +145,7 @@
 | B-13 | `svc_read.articles` 缺署名/出处/许可字段，外部阅读素材无法合规记录 | 阅读文章导入 | 双方（已同意） | ✅ 2026-12-15 加 `author`/`source_url`/`license` 三列（migration + baseline），并灌入 55 篇公版文章，见 §1.6 |
 | B-14 | 独立鉴权服务 `auth-service` 需要自有库/角色/表（`accounts`/`auth_sessions`/`service_clients`），当前 `svc_auth` 尚未建立，账号仍在 `svc_user.users` | `auth-service` 实现与切换 | A 线（2026-12-15 聊天中已明确同意建库/建表） | ✅ 2026-12-15 B 机建 `svc_auth` 库/角色，迁 migration（3 表/9 索引/2 触发器），baseline 07 由 pg_dump 导出；真库 store 用例通过；owner 2026-12-16 确认无真实用户，不迁移 `svc_user.users`，随 user-service 切换清理 |
 | B-15 | `user_settings.user_id` 仍外键引用旧 `svc_user.users(id)`，auth-service 新账号没有旧 users 行，首次懒建设置行会失败 | user-service 重写切换 | A 线 | ✅ owner 2026-12-16 确认直接切换并清理；[migration](../db/migrations/202612160930__user__drop_v1_legacy.sql) + [baseline](../db/baseline/01-svc_user.sql) 已落盘并临时库回放，B 机已应用，旧 FK/users 已删除，空 `user_settings` 可用；上线后真实用户首次读设置已跑通 |
+| B-16 | stats-service 旧快照没有时区键，`study_minutes`/`reading_count`/`avg_new_word_rate` 无可信数据源；read 不写 `reading_logs`，SRS 无 `degraded`；`/stats/reading`、`/stats/model/effect` 无法交付 | stats P0 设计 | owner（2026-12-16 提交评审） | 🟡 [stats 设计稿](../services/stats-service/design/stats-service-设计稿.md)：P0 只做 today/learning curve 实时聚合，`daily_snapshots` 不读不写、无 DDL；P1 forecast 不建表；reading/model effect 标阻塞，另找上游补齐后再立契约 |
 
 ## 4. 基础设施
 

@@ -291,15 +291,27 @@ article_id, sentence_idx, parse_json, parsed_at —— LLM 拆分按句缓存。
 
 ---
 
-## 6. svc_stats（统计服务库，只存聚合快照）
+## 6. svc_stats（统计服务库）
 
-### 6.1 daily_snapshots（P0，每日定时聚合）
-user_id, snapshot_date, new_learned, reviewed_count, correct_rate, study_minutes, streak_days, reading_count, avg_new_word_rate。
+> 2026-12-16 设计待评审（[stats-service 设计稿](../services/stats-service/design/stats-service-设计稿.md)）。**P0 仅实时聚合，不读写 `svc_stats` 表，本稿无 DDL/migration/baseline 变更**。下面 §6.1 是现存 baseline 的真实字段，暂不支撑已定 API 口径，不得按旧注释写入。
 
-索引：`uk_user_date` (user_id, snapshot_date)。
+### 6.1 daily_snapshots（已建，预留；P0 不读不写）
 
-### 6.2 review_forecast（P1，未来 7 天到期量，可实时算也可快照）
-### 6.3 model_effect_comparison（P2）
+实际存在（[06-svc_stats.sql](../db/baseline/06-svc_stats.sql)）：`id bigint identity PK`、`user_id bigint NOT NULL`、`snapshot_date date NOT NULL`、`new_learned integer NOT NULL DEFAULT 0`、`reviewed_count integer NOT NULL DEFAULT 0`、`correct_rate numeric(5,4) NULL`（CHECK 0..1）、`study_minutes integer NOT NULL DEFAULT 0`、`streak_days integer NOT NULL DEFAULT 0`、`reading_count integer NOT NULL DEFAULT 0`、`avg_new_word_rate numeric(6,4) NULL`（CHECK 0..1）、`created_at timestamp without time zone NOT NULL DEFAULT now()`。唯一索引 `uk_user_date (user_id, snapshot_date)`；无 `timezone`、无 `updated_at`。
+
+- **P0 决定**：stats 只按 [docs/02 §7](02-api-contract.md#7-stats-service前缀-stats) 实时从 SRS 内部接口聚合，既不 SELECT 也不 INSERT/UPDATE `daily_snapshots`；B 机该表保持 0 行。自有 DB 仅用于 `/readyz` 的 `SELECT 1`。
+- **为什么不能直接写**：`(user_id,snapshot_date)` 没有时区键，和前端 `X-User-TZ` 的本地日界矛盾；`study_minutes`、`reading_count`、`avg_new_word_rate` 无可信数据源，`DEFAULT 0 NOT NULL` 会把未测量写成 0；`correct_rate` 原注释没定义分母且与 API 已定口径未绑定；`created_at` 也不是重算时间。
+- **将来**：真的有缓存需求且有数据源时，另写数据层 design（明确是否加 `timezone`/`updated_at`、改唯一键、如何淘汰/回填），附 migration 与可执行回滚并经 owner 同意与临时库回放后才动。不要先写这张空表再说。
+
+### 6.2 review_forecast（P1，不建表）
+
+P1 `/stats/review/forecast` 从 SRS `states/batch` 当前 `next_review_at` 实时分 7 个本地日桶；不落表，无列、索引、migration。字段契约见 docs/02 §7.4。
+
+### 6.3 model_effect_comparison（P2，无表无契约）
+
+原 docs/02 只留路径，当前 baseline 不建。SRS export 缺 `degraded` 标识、`fsrs_version` 恒 null、个性化模型未启用；等上游补齐后再设计，先不写空聚合。
+
+**库边界**：`svc_stats.user_id` 语义是 auth 账户访问 token 中的数字 `sub`，只是其内部 bigint 键，不是 `svc_user.users.id`（该表已删除），不建跨库 FK。stats 不跨库直连其他服务，取数只经 HTTP。
 
 ---
 
