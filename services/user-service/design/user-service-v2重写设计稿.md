@@ -1,12 +1,12 @@
 # user-service v2 对齐重写设计稿
 
-> 状态：**草案，待评审**。本 PR 只落设计稿并登记进度，不改代码、DDL、migration、seed 或部署脚本。
+> 状态：**设计已合并（PR #59）；v2 Go 与结构清理已落地，实现状态见 §0.1**。
 >
 > 2026-12-16 owner 已在对话中确认：**目前没有真实用户，不需要迁移稳定等待，直接切到 v2，切完清理旧结构**。本稿据此去掉账号迁移、双读和稳定期方案；现库里的 `u_local` 占位身份与设置行是可丢弃的测试数据，不再迁移。
 >
-> 依据：[服务重写设计稿模板](../../../docs/_模板-服务重写设计稿.md)、[API 契约](../../../docs/02-api-contract.md)、[身份与表设计](../../../docs/03-db-schema.md)、[v2 跨库改造](../../../docs/15-v2-跨库改造.md)、[数据装载决策](../../../docs/16-数据装载决策.md)、[技术栈选定](../../../技术栈选定.md)、[auth-service 设计](../../auth-service/design/独立鉴权服务详细设计.md)与 [auth-service API](../../auth-service/API.md)。文中的新字段、错误码和执行步骤均是**评审提案**；当前 `docs/02` 仍是契约权威。
+> 依据：[服务重写设计稿模板](../../../docs/_模板-服务重写设计稿.md)、[API 契约](../../../docs/02-api-contract.md)、[身份与表设计](../../../docs/03-db-schema.md)、[v2 跨库改造](../../../docs/15-v2-跨库改造.md)、[数据装载决策](../../../docs/16-数据装载决策.md)、[技术栈选定](../../../技术栈选定.md)、[auth-service 设计](../../auth-service/design/独立鉴权服务详细设计.md)与 [auth-service API](../../auth-service/API.md)。文中的字段、错误码和执行步骤已按 owner 2026-12-16 的确认落地；字段契约以同步后的 [docs/02](../../../docs/02-api-contract.md) 为准，落地证据见 §0.1。
 >
-> **范围边界**：本稿只设计 user-service 的 v2 Go 重写与到 auth-service、srs-service 的接入边界。账号表迁移已按 owner 决定取消；`/auth/*` 的登录实现、SRS 的调用代码修改及其他 auth 配置不在本 PR，是联调前置或后续独立 PR。
+> **范围边界**：本稿定义 user-service 的 v2 Go 重写与到 auth-service、srs-service 的接入边界。账号表迁移已按 owner 决定取消；`/auth/*` 的登录实现属 auth-service。实现另走独立 PR，已同批修正 SRS 默认地址并接入真实 token，见 §0.1。
 
 ## 0. 元信息
 
@@ -17,8 +17,16 @@
 | 日期 | 2026-12-16 |
 | 服务 | user-service（接口边界涉及 auth-service、srs-service；前端通过用户设置接口接入） |
 | 依据 | 上列文档、当前 `services/user-service` Python 实现、已验证的 SRS Go 客户端 |
-| 状态 | 草案，待评审 |
-| 现有事实 | 现为 Python 过渡实现；`docs/05-progress.md` 记录 16 个单测（含 1 个真库）。技术栈已定为 Go，重写未开始；代码仍使用 `current_book_id`，且认证仍由本服务签发 HS256 token。2026-12-16 只读审计：`users=1`、`user_settings=1`（都是可丢弃的占位数据）、`svc_auth.accounts=0`。 |
+| 状态 | 设计已合并（PR #59）；实现已落地，见 §0.1 |
+| 设计时事实（2026-12-16 实现前） | Python 过渡实现；16 个单测（含 1 个真库）。代码仍使用 `current_book_id` 与 HS256/`X-User-Id` 旧鉴权。只读审计：`users=1`、`user_settings=1`（可丢弃占位）、`svc_auth.accounts=0`。现状见 §0.1。 |
+
+### 0.1 实现状态（2026-12-16）
+
+- **Go 实现已落地**：`cmd/userd` + `internal/{config,auth,repo,service,httpapi,errs}`（chi + pgx）。保留四个业务接口及根 `/healthz`、`/readyz`；旧注册/登录/me/内部 verify 路由不再存在。
+- **清理已执行**：经临时库回放后，[202612160930__user__drop_v1_legacy.sql](../../../db/migrations/202612160930__user__drop_v1_legacy.sql) 与 [01-svc_user.sql](../../../db/baseline/01-svc_user.sql) 已落盘并在 B 机应用。`svc_user` 仅余 0 行 `user_settings`；旧 `users`、`current_book_id`、旧 FK 已删除。
+- **验证**：`go vet ./...`、`go test ./... -count=1` 通过（12 个无外部依赖测试 + 2 个 opt-in 真 PostgreSQL 集成测试；其中 HTTP 集成用真实 auth-service token）。SRS 用真实用户 token 改 `current_book_uid` 后，用 service token 内部读回；SRS 默认端口/URL 已修正并有 config 单测。临时库与测试进程已清理。
+- **清理旧实现**：Python `app/`、`tests/`、`pyproject.toml` 已删除；旧引用改为历史说明或删除。
+- **尚未部署**：v2 Go 未在 B 机替换运行进程；真实四服务完整验收另见 [docs/05](../../../docs/05-progress.md) §1.7。
 
 ## RFC 摘要
 
@@ -55,14 +63,14 @@
 - 不实现 FSRS 计算、个性化训练、上传权重或训练任务查询；`fsrs-model-status` 继续返回 P2 占位。
 - 不新增时区列：旧表没有 timezone，`docs/08` 决定由 SRS 使用 `X-User-TZ` 处理时区，不能顺手加列。
 - 不存储学习记录、词条、词书成员或生词本；不跨库 SQL/JOIN；不调用 SRS 来验证 `book_uid` 是否存在，存在性与候选书由 SRS 负责，user-service 只保存调用方提交的 UID。
-- 不在本设计 PR 写任何代码、DDL、migration、seed、OpenAPI 或部署脚本；直接切换与旧结构清理在实现阶段按获批 migration 执行。
+- 设计阶段未写代码；实现 PR 按合并后的本稿执行代码、DDL、migration/seed、OpenAPI 与部署脚本。直接切换与旧结构清理已按获批 migration 执行，证据见 §0.1。
 
 ## 3. 方案
 
 ### 3.1 目标技术栈与结构
 
 - **语言与依赖**：Go + chi + pgx，采用 [技术栈选定](../../../技术栈选定.md) 已定的栈；sqlc/goose 是已选迁移工具，何时生成/接入由实现切片决定。JWT/JWKS 使用标准库 `crypto/ed25519`、`crypto/sha256`、`encoding/json` 与现有 auth 契约校验，不引入新的第三方 JWT 库；若实现需要其他新依赖，先另行取得同意。
-- **目录提案**：`cmd/userd/main.go` 只做配置/装配和信号退出；`internal/config` 读环境变量；`internal/auth` 做 JWKS 缓存、EdDSA 用户 token/service token 校验；`internal/httpapi` 放路由、DTO、错误信封；`internal/service` 放用例；`internal/repo` 放 pgx 查询。纯校验/格式转换不应依赖 HTTP 或数据库，便于单测。
+- **目录（已落地）**：`cmd/userd/main.go` 只做配置/装配和信号退出；`internal/config` 读环境变量；`internal/auth` 做 JWKS 缓存、EdDSA 用户 token/service token 校验；`internal/httpapi` 放路由、DTO、错误信封；`internal/service` 放用例；`internal/repo` 放 pgx 查询。纯校验/格式转换不应依赖 HTTP 或数据库，便于单测。
 
 ```text
 services/user-service/
@@ -75,10 +83,10 @@ services/user-service/
   go.mod
 ```
 
-- **配置（名称提案）**：`USER_DATABASE_URL`（必填，只通过环境注入）；`USER_AUTH_JWKS_URL`（必填，指向 auth-service 的 `/auth/.well-known/jwks.json`，裸 JWKS）；`USER_LISTEN_ADDR`（默认 `:8002`，保留旧端口）；`USER_AUTH_ISSUER`（默认 `auth-service`）、`USER_AUTH_AUDIENCE`（默认 `retain-the-word`）。测试专用 `USER_TEST_DATABASE_URL` 只读测试配置。生产不提供默认数据库或签名密钥。
+- **配置（已落地）**：`USER_DATABASE_URL`（必填，只通过环境注入）；`USER_AUTH_JWKS_URL`（必填，指向 auth-service 的 `/auth/.well-known/jwks.json`，裸 JWKS）；`USER_LISTEN_ADDR`（默认 `:8002`，保留旧端口）；`USER_AUTH_ISSUER`（默认 `auth-service`）、`USER_AUTH_AUDIENCE`（默认 `retain-the-word`）。测试专用 `USER_TEST_DATABASE_URL` 只读测试配置。生产不提供默认数据库或签名密钥。
 - **删除的旧配置**：`USER_JWT_SECRET`、`USER_TOKEN_TTL_HOURS`、`USER_INTERNAL_TOKEN`、`USER_INSECURE_DEV_AUTH`、`USER_DEFAULT_DAILY_NEW_WORDS` 都不进入新实现；默认每日新词数由表默认值/初始插入值决定（20），不再用可漂移的进程默认覆盖。日志级别可继续用运行配置，但不是接口契约。
-- **端口/地址统一**：auth-service 已部署在 8001，user-service 保留 8002，SRS 使用 8003。当前 SRS Go 默认把 `SRS_LISTEN_ADDR` 设为 `:8002`（与 user 冲突），且 `SRS_USER_SERVICE_URL` 默认 `http://user-service:8001`（指到了 auth）；这两个 SRS 默认值需在 SRS 联调修复 PR/部署配置中改掉。本设计不修改 SRS 代码，也不把内网主机名写进仓库。
-- **迁移与部署**：DDL 走仓库 `db/migrations` + `db/baseline`，不在启动时自动改库。user-service 尚未部署；实现通过真实库和 auth 集成后可一次性上线，先备份，再只保留 Go 一个写入者。
+- **端口/地址统一（已修正）**：auth-service 8001，user-service 8002，SRS 默认 8003。本实现已把 SRS 的 `SRS_LISTEN_ADDR` 由 `:8002` 改为 `:8003`、`SRS_USER_SERVICE_URL` 改为 `http://127.0.0.1:8002`，并将 `SRS_WORD_SERVICE_URL` 对齐 3002、`SRS_TRAIN_SERVICE_URL` 对齐 8005；`internal/config/config_test.go` 覆盖默认值与覆盖值。没有把内网主机名写进仓库。
+- **迁移与部署**：DDL 走仓库 `db/migrations` + `db/baseline`，不在启动时自动改库。2026-12-16 已完成临时库回放、备份并在只读审计后将清理 migration 应用到现库；仍未部署 B 机常驻服务或切换流量。实现已通过真实 PostgreSQL/auth/SRS smoke，生产上线时只保留 Go 一个写入者。
 
 **鉴权与错误约定（按 auth 契约细化）**
 
@@ -90,7 +98,7 @@ services/user-service/
 
 ### 3.2 旧 → 新对照表
 
-| 维度 | 旧实现 | 新实现（提案） | 备注 |
+| 维度 | 旧实现 | 新实现（已落地） | 备注 |
 |---|---|---|---|
 | 代码/框架 | `services/user-service/app/*.py`，FastAPI + asyncpg | Go 入口 `cmd/userd` + `internal/{config,auth,httpapi,service,repo}`，chi + pgx | 旧 Python 设计合并后冻结，Go 切换验收通过即删除 |
 | 表/列 | `svc_user.users` 和 `user_settings`；设置含 `current_book_id` | 只读写 `svc_user.user_settings`；用户设置以 `current_book_uid` 为当前书 | owner 已确认直接切；获批 migration 清空占位行并删除 `users`、`current_book_id`、旧 FK |
@@ -104,7 +112,7 @@ services/user-service/
 
 ### 3.3 接口兼容矩阵
 
-所有 user-service 路由带全局 `/users` 前缀；`/users` 由服务自身提供（不是 auth 的 `/auth`）。以下是**合入后拟同步到 docs/02 的提案**。
+所有 user-service 路由带全局 `/users` 前缀；`/users` 由服务自身提供（不是 auth 的 `/auth`）。以下契约已同步到 [docs/02](../../../docs/02-api-contract.md)，实现与本表一致。
 
 | 旧接口 | 新接口/去向 | 请求/响应差异 | 是否破坏兼容 | 调用方/前端影响 |
 |---|---|---|---|---|
@@ -136,7 +144,7 @@ services/user-service/
 ```
 
 - `PUT` 请求是原样 JSON 对象（不是信封），例如 `{"daily_new_words":25,"current_book_uid":"b_cet4"}`。允许字段仅 `daily_new_words`（整数 5–50）、`current_book_uid`（非空字符串，最多 32 个字符，与 `varchar(32)` 一致，或 `null`）、`auto_popup_discern`（bool）、`hint_enabled`（bool）、`fsrs_model_kind`（`universal`|`personalized`）。不发送额外 user id。
-- 缺省字段保持原值，空对象 `{}` 成功并返回当前设置；上表每个成功响应都是完整设置对象。**提议**显式 `null` 只允许用于 `current_book_uid`（清空当前书），其余字段 null、类型不对、越界、未知键（尤其旧 `current_book_id`）一律 400 `10001`；严格校验是有意让旧客户端早失败。前端仍在冻结清单中，因此空值/严格校验的最终口径列入 §7 评审。
+- 缺省字段保持原值，空对象 `{}` 成功并返回当前设置；上表每个成功响应都是完整设置对象。**owner 已确认（2026-12-16）**：显式 `null` 只允许用于 `current_book_uid`（清空当前书），其余字段 null、类型不对、越界、未知键（尤其旧 `current_book_id`）一律 400 `10001`；空字符串不当作 null，不把字符串数字/布尔强转，严格校验是有意让旧客户端早失败。
 - `current_book_uid` 只校验类型/长度，不查 SRS、不确认书存在；候选书存在性由 SRS 选书入口负责，选书后 SRS 可读回核对。空字符串非法，不能拿空串冒充 null。
 - `GET /users/me/fsrs-model-status` 的 data 保持旧形状：`{"model_kind":"universal","training":{"status":"not_started","params_version":null}}`，从设置行取 `fsrs_model_kind`；`training` 明确是 P2 占位，不调 train-service、不触发训练。
 - `GET /users/internal/settings/{user_id}` 的路径 id 必须是正整数；内部只凭 service token 的 `users:settings:read` 访问，不要求请求带用户 token。没有跨库账号查询，因此对一个没有设置行的正数 id 会懒建默认行（调用方应是持有用户 token 的 SRS）；若 id 缺失/非数字返回 400 `10001`。
@@ -154,7 +162,7 @@ services/user-service/
 | fsrs-model-status | 返回模型偏好 + P2 占位 | 同形状/占位；设置行缺失时懒建而不是 404 | 主要是等价 | 训练接入留 P2，不引入 train 客户端 |
 | 当前书 | `current_book_id` 写入/返回 | 只读写 `current_book_uid`；**不在运行期回退整数旧列** | 有意差异 | 旧列是 bigint，对外要字符串 UID；仓内无可靠映射，见 3.6/§7 |
 | 错误/封装 | 有统一信封，但旧 auth 路由各自特例 | 统一 `{code,message,data}`；上述 400/401/403/5xx 映射 | 等效（路由减少） | 与 docs/02 §0.2 和已验证的 Go 服务一致 |
-| 并发 PUT | 最后写者胜（无版本） | 仍最后写者胜；单行原子 UPDATE，不回退旧值 | 等效（暂为 §0.3 通则的待确认例外） | docs/02 §0.3 有 `updated_at` 乐观锁通则，但本接口未定义入参，旧实现/SRS 当前也不发送；`updated_at` 只返毫秒、同毫秒两写会碰撞，不能直接当可靠令牌（画布已改用 `canvas_version` 并报告过同类冲突）。见 §7 Q4 |
+| 并发 PUT | 最后写者胜（无版本） | 仍最后写者胜；单行原子 UPDATE，不回退旧值 | 等效（owner 已确认的 §0.3 通则例外） | docs/02 §0.3 有 `updated_at` 乐观锁通则，本接口未定义版本入参，旧实现/SRS 也不发送；`updated_at` 只返毫秒、同毫秒两写会碰撞（画布已改用 `canvas_version`）。owner 2026-12-16 确认设置 PUT 维持 LWW，并已在 docs/02 §0.3、§2.2 写明；若以后要加锁需另立带稳定版本字段的契约。见 §7 Q4 |
 
 **必须保持等价的行为（验收逐条核对）**：
 
@@ -177,16 +185,16 @@ services/user-service/
 | `GET /healthz` / `GET /readyz` | ready 只 `SELECT 1`（不碰用户数据） | 无 | ready 单次查询超时即 503；无事务 | user-service |
 
 - 懒建使用唯一约束 `uk_user_settings_user(user_id)` 做并发仲裁，不能先 SELECT 再无条件 INSERT。读取已有行不得重置其设置。
-- 新用例事务内部使用用户身份参数化查询，禁止拼接 SQL。行不存在时按懒建流程处理；若未执行获批清理 migration、旧 FK 仍存在，不得绕过约束，必须记为发布阻断。本服务不在业务事务里创建 users/accounts 行。
+- 新用例事务内部使用用户身份参数化查询，禁止拼接 SQL。行不存在时按懒建流程处理。已执行获批清理 migration 并移除旧 FK；若目标环境仍回退到未清理的状态，旧 FK 存在时不得绕过约束，必须记为发布阻断。本服务不在业务事务里创建 users/accounts 行。
 - 删除 FK 后的目标模型：`user_settings.user_id` 应对应 `svc_auth.accounts.id` 的跨库值，但**没有跨库外键**、不 JOIN；本服务无法验证账号是否真实存在，信任签过名的 sub 或已授权的 service token。
 - 读接口写默认行是契约要求的惰性初始化；若未来要改为注册时预建，需要另改 auth/user 契约，不在本稿范围内。
 
 ### 3.6 数据迁移与切换
 
-- **owner 已确认（2026-12-16）：当前没有真实用户，不做迁移/稳定等待，直接切换到 Go，切完清理旧结构。** 因此不执行 `svc_user.users → svc_auth.accounts` 迁移，不做双读，不保留旧 Python 兼容窗口；现有装载数据视为可丢弃的本地测试占位。实现仍先等本设计合并，再按获批 migration 执行。
+- **owner 已确认（2026-12-16）：当前没有真实用户，不做迁移/稳定等待，直接切换到 Go，切完清理旧结构。** 设计合并后按批准流程执行：不迁移 `svc_user.users → svc_auth.accounts`，不做双读，不保留旧 Python 兼容窗口；现有装载数据视为可丢弃的本地测试占位。清理 migration 与 baseline 已落盘并在临时库回放、备份后应用于现库，证据见 §0.1。
 - **只读审计（2026-12-16）**：`svc_user.users=1`（`id=1`、`user_uid=u_local` 占位）、`user_settings=1`（`user_id=1`；`current_book_id=NULL`；`current_book_uid=b_cet4`；`daily_new_words=20`；其余默认；`created_at=updated_at=2026-12-14 17:01:22.685466`）、`svc_auth.accounts=0`；`b_cet4` 在 `svc_srs.books` 存在；`needs_remap=0`。`docs/15-v2-跨库改造.md:69` 的“用户/设置 0 行”过期，实际与 [docs/16](../../../docs/16-数据装载决策.md) 的 1/1 一致。
 - **目标终态**：`svc_user` 只保留 `user_settings` 一张表，列为 `id,user_id,daily_new_words,auto_popup_discern,hint_enabled,fsrs_model_kind,created_at,updated_at,current_book_uid`，保留 `user_settings_pkey`、`uk_user_settings_user`、两个 CHECK、identity 序列和 `trg_user_settings_updated`；**删除** `user_settings_user_id_fkey`、`current_book_id`、旧 `users` 表（其 `users_id_seq`、`users_pkey`、`uk_email`、`uk_user_uid`、`trg_users_updated` 随表删除）。清空占位 `user_settings` 行并把 `user_settings_id_seq` 重置为 1，使切换后为 0 行空表，由新用户首次读写懒建；`current_book_uid` 的注释删去“稳定后再删”字样。
-- **一个获批的切换 migration（草案，本 PR 不落 SQL）**：停旧 Python 写流量 → 可恢复快照并核对审计值（若行数/内容已变，停下按新事实复核）→ 依次删 FK、清占位 `user_settings` 行并重置其 identity、删 `current_book_id`、`DROP TABLE public.users`、更新 `current_book_uid` 注释 → 同一 migration PR 更新 [db/baseline/01-svc_user.sql](../../../db/baseline/01-svc_user.sql) 并临时库回放。执行前在 [docs/05 §3](../../../docs/05-progress.md) 登记并按 [AGENTS.md §2](../../../AGENTS.md) 取得 owner 的明确确认；本设计 PR 不执行。示意（未获批前不要运行）：
+- **一个获批的切换 migration（已执行，2026-12-16）**：[202612160930__user__drop_v1_legacy.sql](../../../db/migrations/202612160930__user__drop_v1_legacy.sql) 在同一 PR 配套更新 [db/baseline/01-svc_user.sql](../../../db/baseline/01-svc_user.sql)。先做空库 baseline → 旧 baseline + migration → 最终 baseline 回放与快照恢复验证，再停旧写流量、可恢复快照并核对审计值，应用迁移：删 FK、清占位 `user_settings` 行并重置 identity、删 `current_book_id`、`DROP TABLE public.users`、更新 `current_book_uid` 注释。在 [docs/05 §1.7/§3](../../../docs/05-progress.md) 已登记 owner 2026-12-16 的明确同意与执行证据。迁移正文如下（已执行，保留为记录）：
 
 ```sql
 ALTER TABLE public.user_settings
@@ -198,19 +206,19 @@ DROP TABLE public.users;
 COMMENT ON COLUMN public.user_settings.current_book_uid IS '当前词书对外 ID；对应 svc_srs.books.book_uid';
 ```
 
-- **切换顺序**：设计合并 →（实现 PR）Go 服务与真库/真 auth 测试 → 独立获批 migration PR + baseline/临时库回放 → 备份并应用清理 → 停旧 Python，启动 Go 作为 `svc_user` 唯一写者，网关 `/users` 指向 Go → 验 `/readyz`、400/401/403 负例、真实 auth token 的读写与 SRS 选书 → 验收通过即删除旧 Python 代码（`app/`、`tests/`、`pyproject.toml` 等）和旧引用。**不双写**；无账号迁移、无旧数据 ETL、无稳定等待。
-- **上线门槛**：获批并回放的清理 migration、auth-service 可签发/验签且 SRS 客户端有 `users:settings:read`、SRS 默认端口/URL 修正。旧 `current_book_id` 审计已通过（needs_remap=0），不再把账号迁移或稳定期当门槛。
+- **切换顺序与当前状态**：设计合并 → 2026-12-16 Go 实现、真库/真 auth 测试 → owner 批准 → migration + baseline + 临时库回放 → 备份并应用清理 → 临时环境以真实 auth token/SRS 做选书/内部读回 smoke。旧 Python 代码（`app/`、`tests/`、`pyproject.toml`）已删除并不再作为回退。**尚未做**：B 机 Go 常驻部署、网关 `/users` 流量切换、四服务完整验收；上线时仍须验 `/readyz`、400/401/403 负例和真实 auth token 读写。**不双写**；无账号迁移、无旧数据 ETL、无稳定等待。
+- **上线门槛**：清理 migration 已回放并应用；SRS 默认端口/URL 已修正并有单测；真实 auth-service 签发/验签与 SRS 客户端 `users:settings:read` 已在临时环境 smoke 中验过。仍待部署与生产四服务验收；旧 `current_book_id` 审计已通过（needs_remap=0），不再把账号迁移或稳定期当门槛。
 
 ### 3.7 测试迁移
 
-| 旧测试/用例 | 新测试位置（提案） | 覆盖点 | 状态 |
+| 旧测试/用例 | 新测试位置（已落地） | 覆盖点 | 状态 |
 |---|---|---|---|
-| `test_api.py` 的 register/login/me/重复邮箱/错口令 | 删除，由 auth-service 自己的测试覆盖 | 账号与 token 行为不再属于 user-service；新服务这些路径应为 404 | 待实现 |
-| `test_security.py` 的 scrypt/HS256 过期 | 删除，改 `internal/auth` 验签测试 | EdDSA/JWKS/kid/iss/aud/exp/iat/token_use/sub/scope 负例；不识别 HS256/none/旧头 | 待实现 |
-| `test_api.py` 设置默认、PUT 25/personalized、daily60 400、fsrs 占位 | `internal/httpapi` + `internal/repo` 的 Go 集成/契约测试 | 默认五字段、部分更新、范围/枚举/类型/未知键、null 清书、响应 full shape、状态码 400/401/403/500 | 待实现 |
-| 旧内部 settings 的字段断言 | 同上的内部接口类测试（service token） | scope 错/缺/token 角色错均拒绝；`user_id` 路径、响应新增 current_book_uid、懒建；用户 token 不通过 | 待实现 |
-| `test_integration_pg.py` register→login→me→settings→internal | `internal/repo/*_integration_test.go`，`USER_TEST_DATABASE_URL` opt-in | 真 PostgreSQL 回放 baseline + 获批 migration；现有行不重置；计数/锁/提交；无 mock 仓储 | 待实现 |
-| 旧 `/users/healthz` 断言（如有） | HTTP 测试 /部署 smoke | `/healthz` 活；`/readyz` 查 DB，断库给 503；不泄露数据库信息 | 待实现 |
+| `test_api.py` 的 register/login/me/重复邮箱/错口令 | 删除，由 auth-service 自己的测试覆盖 | 账号与 token 行为不再属于 user-service；新服务这些路径应为 404 | 已实现：HTTP 集成断言旧 auth 路由 404 |
+| `test_security.py` 的 scrypt/HS256 过期 | 删除，改 `internal/auth` 验签测试 | EdDSA/JWKS/kid/iss/aud/exp/iat/token_use/sub/scope 负例；不识别 HS256/none/旧头 | 已实现：internal/auth 的 jwt_test.go（8 个测试函数） |
+| `test_api.py` 设置默认、PUT 25/personalized、daily60 400、fsrs 占位 | `internal/httpapi` + `internal/repo` 的 Go 集成/契约测试 | 默认五字段、部分更新、范围/枚举/类型/未知键、null 清书、响应 full shape、状态码 400/401/403/500 | 已实现：service/patch_test.go + HTTP 集成 |
+| 旧内部 settings 的字段断言 | 同上的内部接口类测试（service token） | scope 错/缺/token 角色错均拒绝；`user_id` 路径、响应新增 current_book_uid、懒建；用户 token 不通过 | 已实现：HTTP 集成的 scope/角色/内部正例与负例 |
+| `test_integration_pg.py` register→login→me→settings→internal | `internal/repo/*_integration_test.go`，`USER_TEST_DATABASE_URL` opt-in | 真 PostgreSQL 回放 baseline + 获批 migration；现有行不重置；计数/锁/提交；无 mock 仓储 | 已实现：repo/settings_integration_test.go（opt-in 真 PostgreSQL） |
+| 旧 `/users/healthz` 断言（如有） | HTTP 测试 /部署 smoke | `/healthz` 活；`/readyz` 查 DB，断库给 503；不泄露数据库信息 | 已实现：HTTP 集成 health/readyz 与 DB 失败负例 |
 
 - **不 mock 跨服务**：不写 fake auth/JWKS 服务，不写内存假仓储代替真库。用真实 auth-service 和其签发的 access/service token 走通正向/过期/缺 scope 用例；无效签名/kid 等构造可做纯解码负例。若测试依赖 auth 的公共端点，使用隔离测试配置，不把密钥提交仓库。
 - **真库验收**：`go vet ./...`、`go test ./... -count=1`；对独立临时库回放旧 baseline → 清旧 migration → 最终 baseline，核对只剩 `user_settings` 一张表、无旧列/FK/users、0 行；测试结束删除临时库。
@@ -220,17 +228,17 @@ COMMENT ON COLUMN public.user_settings.current_book_uid IS '当前词书对外 I
 
 ### 3.8 文档同步清单
 
-> 以下是实现 PR 必做项；本设计 PR 只新增本稿并更新进度中的 user-service 状态，不越界改契约。
+> 以下是实现 PR 必做项，已在 2026-12-16 的实现 PR 中逐项同步。
 
-- [ ] [docs/01-architecture.md](../../../docs/01-architecture.md)：确认 user-service 只保留设置/模型状态、auth JWKS/service token 边界，删旧职责/旧内部凭证描述。
-- [ ] [docs/02-api-contract.md](../../../docs/02-api-contract.md)（交汇接口需双方确认）：字段级同步四个接口、错误码、懒建、service scope；把第 130 行仍写“待重写”的注记改为当前状态，并消除第 176 行“uid 定位用户”与 §2.1 数字 sub 的冲突。
-- [ ] [docs/03-db-schema.md](../../../docs/03-db-schema.md)：确认 user_settings 目标列、无 FK、旧 users/current_book_id 的删除状态；与最终 baseline 保持一致。
-- [ ] [docs/04-dev-handbook.md](../../../docs/04-dev-handbook.md)：启动顺序/健康检查、端口与只用 auth token 的说明。
-- [ ] [docs/05-progress.md](../../../docs/05-progress.md)：只改 user-service 行与 B-11/B-12（及新增的 FK 阻塞），填实现/测试/部署证据，关闭完成项；本设计 PR 已登记待评审。
-- [ ] [docs/09-前端接口冻结清单.md](../../../docs/09-前端接口冻结清单.md)：设置页从临时 SRS today 切到 user-service 的字段/响应和 Authorization；明确没有 timezone 字段，时间由 SRS 处理。
-- [ ] 根 `README.md`、`db/README.md`、[services/user-service/README.md](../README.md)、`docs/api/user-service.openapi.json`：改成 Go v2 当前实现，删除旧 Python 接口/旧 env 指引，再与 02/代码互证。
-- [ ] `docs/15-v2-跨库改造.md`、`docs/16-数据装载决策.md` 及旧 SRS/鉴权决策：把“双读 current_book_id”“0 行可跳过”以及“占位账号先迁移/稳定后再删”的旧前提改成与 owner 决定和审计结果一致的说明，保留历史依据。
-- [ ] 实现 PR 的第一行写 `依据：services/user-service/design/user-service-v2重写设计稿.md`；拆分为骨架/config/store → 核心用例 → HTTP → 真实联调/运维切片。
+- [x] [docs/01-architecture.md](../../../docs/01-architecture.md)：确认 user-service 只保留设置/模型状态、auth JWKS/service token 边界，删旧职责/旧内部凭证描述。
+- [x] [docs/02-api-contract.md](../../../docs/02-api-contract.md)（交汇接口需双方确认）：字段级同步四个接口、错误码、懒建、service scope；把第 130 行仍写“待重写”的注记改为当前状态，并消除第 176 行“uid 定位用户”与 §2.1 数字 sub 的冲突。
+- [x] [docs/03-db-schema.md](../../../docs/03-db-schema.md)：确认 user_settings 目标列、无 FK、旧 users/current_book_id 的删除状态；与最终 baseline 保持一致。
+- [x] [docs/04-dev-handbook.md](../../../docs/04-dev-handbook.md)：启动顺序/健康检查、端口与只用 auth token 的说明。
+- [x] [docs/05-progress.md](../../../docs/05-progress.md)：同步 user-service 行与 B-11/B-12/B-15，填实现/测试/部署证据并关闭完成项。
+- [x] [docs/09-前端接口冻结清单.md](../../../docs/09-前端接口冻结清单.md)：设置页从临时 SRS today 切到 user-service 的字段/响应和 Authorization；明确没有 timezone 字段，时间由 SRS 处理。
+- [x] 根 `README.md`、`db/README.md`、[services/user-service/README.md](../README.md)、`docs/api/user-service.openapi.json`：改成 Go v2 当前实现，删除旧 Python 接口/旧 env 指引，再与 02/代码互证。
+- [x] `docs/15-v2-跨库改造.md`、`docs/16-数据装载决策.md` 及旧 SRS/鉴权决策：把“双读 current_book_id”“0 行可跳过”以及“占位账号先迁移/稳定后再删”的旧前提改成与 owner 决定和审计结果一致的说明，保留历史依据。
+- [x] 实现 PR 的第一行写 `依据：services/user-service/design/user-service-v2重写设计稿.md`；实现按骨架/config/store → 核心用例 → HTTP → 真实联调/运维推进。
 
 ---
 
@@ -267,26 +275,28 @@ COMMENT ON COLUMN public.user_settings.current_book_uid IS '当前词书对外 I
 | 鉴权/负例 | 有效 EdDSA token 放行；缺/坏/过期/HS256/none/错 kid/iss/aud 拒绝；service token 与 scope 错分 401/403；不认任何旧头 | `internal/auth`/HTTP 测试 + 真 auth-service token |
 | 懒建/目标结构 | 清理后 baseline 只有 `user_settings`、旧 `users`/FK/`current_book_id` 已删、表为 0 行且 identity 重置；每个首次读写得到默认行、并发首读仅一行、无旧 FK；已有合法行在迁移前的临时库回放中不被误改。 | 真 PostgreSQL 集成；迁移前后 schema/行数 SQL；临时库回放最终 baseline |
 | 旧数据清理 | owner 确认占位可丢弃；只读审计与切换前复核一致（1/1、`needs_remap=0`、accounts=0）；清空后占位数据为 0、无 ETL/跨库 JOIN；`svc_srs.books` 的 `b_cet4` 不受影响。 | 审计 SQL、备份、切换后 count；owner 2026-12-16 决策记录 |
-| 跨服务连通 | 真实 SRS 调 PUT 改书，再由内部 GET 读回成功；SRS 默认 :8001/:8002 冲突配置修正并验 | 端到端 smoke 日志（脱敏），不写主机名 |
+| 跨服务连通 | 真实 SRS 调 PUT 改书，再由内部 GET 读回成功；SRS 默认配置已修正为监听 :8003、user URL http://127.0.0.1:8002 并验 | 临时环境端到端 smoke（脱敏），不写主机名 |
 | 性能/超时 | 常规请求最多一个短事务/多次常量查询，无 N+1；ready DB 慢则 503；请求不挂死（设定实现超时并测） | 本地基准 + ready 断库负例 |
 | 旧实现清理 | Go 切换验收通过即删 `services/user-service/app`、tests/pyproject 及旧引用，不等稳定期；旧列/users 在同一获批 migration 删除并记录；全仓用户设置旧路径引用为 0 | git diff、rg/grep 结果、schema 审计 |
 | 文档同步 | §3.8 全部勾选；链接检查 0 断链；02/09 双方确认 | 本地 relative-link checker + PR review |
 | 敏感信息 | 无口令、DSN、私钥、公网 IP、主机名；响应/日志不含 Authorization 或数据库连接串 | git diff --cached + 推送后远端 diff 扫描 |
 
-## 7. 待确认项
+## 7. 决策与确认记录（原待确认项）
 
-| 编号 | 问题 | 建议 | 负责人/结论 |
+> Q1–Q5 均已由 owner 于 2026-12-16 确认；下表记录结论和落地状态。字段契约以 [docs/02](../../../docs/02-api-contract.md) 为准。
+
+| 编号 | 问题 | 结论 | 负责人 / 状态 |
 |---|---|---|---|
-| Q1 | 是否移除 `user_settings_user_id_fkey`，切到最终 `user_settings` 结构？ | **已确认（2026-12-16）**：owner 要求直接切换并清理旧结构；与 §3.6 同一获批 migration 删 FK、占位行、`current_book_id` 和 `users`，实现阶段再按审批流程落 SQL。 | owner / 已确认 |
-| Q2 | 是否做 `current_book_id` 双读/ETL，如何处置旧值？ | **已确认（2026-12-16）**：不做双读、不等稳定期；只读审计 `current_book_id` 全 NULL、唯一 `current_book_uid=b_cet4` 有效、`needs_remap=0`，占位数据丢弃并在同一 migration 删除旧列。无需映射或 ETL。 | owner / 已确认 |
-| Q3 | `PUT` 显式 `current_book_uid:null` 是否能清空当前书？未知字段（含旧 `current_book_id`）和 null 的非书字段是否 400？ | 允许 current_book_uid 的 null 清空；其它 null/未知键/旧字段拒绝 400 10001，防静默丢设置；若产品要求当前书必选，可改为拒绝清空。 | owner / 待确认 |
-| Q4 | docs/02 §0.3 有“写操作（评分、保存画布、切换模型）用 `updated_at` 乐观锁”的通则，设置 PUT 算不算在内？本接口未定义版本入参，旧实现与 SRS 都不发送；`updated_at` 又只返毫秒，同一毫秒的两次写拿到的令牌相同。 | 本期保留最后写者胜，并在 docs/02 明确设置 PUT 不在该通则内（或把通则限定到列出的接口）。若必须加锁，应新增稳定版本字段/条件请求并同步 SRS 与前端；不能只比较毫秒时间戳，另开契约 PR。 | owner / 待确认 |
-| Q5 | 占位账号怎么迁移？SRS 默认端口/URL（:8002 / 8001）仍错，何时修？ | **已确认**：无真实用户，不迁移占位账号；auth 新账号可直接创建，settings 懒建。SRS 默认配置只保留为联调前的修正项（建议随 SRS 侧小 PR/联调实现），不再把 auth 账号迁移当门槛。 | owner（账号）/ SRS 修正排期待确认 |
+| Q1 | 是否移除 `user_settings_user_id_fkey`，切到最终 `user_settings` 结构？ | **owner 已确认直接切换并清理旧结构（2026-12-16）**：同一 migration 删 FK、占位行、`current_book_id` 和 `users`，只保留最终 `user_settings`。该 [migration](../../../db/migrations/202612160930__user__drop_v1_legacy.sql) 与 baseline 已落盘、临时库回放并应用于现库。 | owner / 已确认并执行 |
+| Q2 | 是否做 `current_book_id` 双读/ETL，如何处置旧值？ | **owner 已确认（2026-12-16）**：不做双读、不等稳定期。只读审计 `current_book_id` 全 NULL、唯一 `current_book_uid=b_cet4` 有效、`needs_remap=0`，占位数据丢弃并随 migration 删旧列。无需映射或 ETL。 | owner / 已确认并执行 |
+| Q3 | `PUT` 显式 `current_book_uid:null` 是否能清空当前书？未知字段和 null 的非书字段是否 400？ | **owner 已确认（2026-12-16）**：允许 `current_book_uid:null` 清空；其它字段 null、未知键（含旧 `current_book_id`）、类型错误/越界一律 400 `10001`；空串非法，不做类型强转。实现与 docs/02 已按此同步。 | owner / 已确认并实现 |
+| Q4 | docs/02 §0.3 的 `updated_at` 乐观锁通则是否适用于设置 PUT？ | **owner 已确认（2026-12-16）**：本期设置 PUT 保留最后写者胜，并在 docs/02 §0.3、§2.2 明确列为通则例外。若未来必须加锁，应新增稳定版本字段/条件请求并同步 SRS 与前端，不能只用毫秒时间戳，另开契约 PR。 | owner / 已确认并写入契约 |
+| Q5 | 占位账号怎么处置？SRS 默认端口/URL 怎么处理？ | **owner 已确认**：无真实用户，不迁移占位账号；auth 新账号直接创建，settings 懒建。SRS 错默认配置已在本实现 PR 修正：监听 `:8003`、user URL `http://127.0.0.1:8002`（word 3002 / train 8005），并有 `internal/config/config_test.go`。 | owner / 已确认并修正 |
 
 ## 提 PR 时的自查
 
-- [x] 只改文档，未写代码 / SQL migration / seed / 部署脚本（上文 SQL 只是回退/DDL 设计示意）
-- [x] 0–7 节都已填，回滚路径不空；旧→新映射、兼容矩阵、行为差异、测试迁移、数据读写矩阵齐全
-- [x] 影响面覆盖 auth、SRS、前端、数据、部署和文档；未把未落实的 DDL 说成已批准
-- [x] 未复制口令/密钥/公网 IP/主机名；只写环境变量名与 gitignored 路径示例
-- [x] 相对链接已检查；owner 2026-12-16 直接切换/清理的决定已记录，Q3/Q4 仍未确认，不当成已定
+- [x] 设计 PR 只改文档且已合并；实现 PR 按获批设计提交代码、SQL migration、OpenAPI 和文档，并写清依据。
+- [x] 0–7 节齐全，回滚路径不空；旧→新映射、兼容矩阵、行为差异、测试迁移、数据读写矩阵齐全。
+- [x] 影响面覆盖 auth、SRS、前端、数据、部署和文档；所有 DDL 均已按 owner 确认、登记、回放、备份后执行。
+- [x] 未复制口令/密钥/公网 IP/主机名；只写环境变量名与 gitignored 路径示例。
+- [x] 相对链接已检查；owner 2026-12-16 的 Q1–Q5 决定均已记录，未把“尚未部署/四服务验收”写成已完成。

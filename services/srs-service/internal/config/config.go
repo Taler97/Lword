@@ -57,7 +57,7 @@ func envBool(key string, def bool) bool {
 func Load() (Config, error) {
 	c := Config{}
 	c.DatabaseURL = env("SRS_DATABASE_URL", "")
-	c.ListenAddr = env("SRS_LISTEN_ADDR", ":8002")
+	c.ListenAddr = env("SRS_LISTEN_ADDR", ":8003")
 	c.AuthBaseURL = strings.TrimRight(env("SRS_AUTH_BASE_URL", ""), "/")
 	c.JWKSURL = env("SRS_AUTH_JWKS_URL", "")
 	if c.JWKSURL == "" && c.AuthBaseURL != "" {
@@ -67,9 +67,9 @@ func Load() (Config, error) {
 	c.Audience = env("SRS_AUTH_AUDIENCE", "retain-the-word")
 	c.ClientID = env("SRS_SERVICE_CLIENT_ID", "")
 	c.ClientSecret = env("SRS_SERVICE_CLIENT_SECRET", "")
-	c.UserServiceURL = env("SRS_USER_SERVICE_URL", "http://user-service:8001")
-	c.WordServiceURL = env("SRS_WORD_SERVICE_URL", "http://word-service:8002")
-	c.TrainServiceURL = env("SRS_TRAIN_SERVICE_URL", "http://train-service:8005")
+	c.UserServiceURL = env("SRS_USER_SERVICE_URL", "http://127.0.0.1:8002")
+	c.WordServiceURL = env("SRS_WORD_SERVICE_URL", "http://127.0.0.1:3002")
+	c.TrainServiceURL = env("SRS_TRAIN_SERVICE_URL", "http://127.0.0.1:8005")
 	tm, err := envInt("SRS_TRAIN_TIMEOUT_MS", 300)
 	if err != nil {
 		return c, err

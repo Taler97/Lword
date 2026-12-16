@@ -21,7 +21,7 @@
    ↓  A 完成
 第 2 步：word-service 先起（灌 2000 高频词 + 词形归一）
    ↓  B 完成，对外接口可 mock 返回
-第 3 步：user-service 起（用户设置；设置行按 token 里的 user_id 懒建）
+第 3 步：user-service 起（用户设置；设置行按已验签 access token 的数值 sub 懒建）
    ↓  A 完成
 第 4 步：train-service 起（P0：参数从 seeds 灌入 + compute 按 06 实现真实公式）
    ↓  A 完成
@@ -31,6 +31,8 @@
    ↓  B 完成
 第 7 步：stats-service 起（聚合，最后做）
 ```
+
+当前约定端口：auth-service `8001`（已部署）、user-service `8002`、srs-service `8003`；srs 默认调用 word-service `3002`、train-service `8005`。user / srs 的 v2 Go 实现已落地但**尚未部署**；user-service 的旧 Python 已删除，srs-service 的旧 Python 仍冻结留库但不能连 v2 库，不再是启动入口。各服务环境变量和启动命令以该服务 README 为准。
 
 **交汇接口先 mock 后替换**：B 的 word 接口先用假数据返回，A 的 srs 不阻塞；反之亦然。
 
@@ -53,7 +55,7 @@
 
 ### 5.1 配置
 - 各服务独立配置文件，服务间地址走环境变量 / 服务发现
-- 签名私钥只在 `auth-service`；资源服务只配置 JWKS 公钥/`iss`/`aud`；service client 凭证按服务下发，不进仓库
+- 签名私钥只在 `auth-service`；资源服务只配置 JWKS 公钥/`iss`/`aud`；service client 凭证按服务下发，不进仓库。资源服务用验签后的用户 token 数值 `sub` 确定 `user_id`，内部读取走 service token 和 scope；`X-User-Id` / `X-Service` / `X-Internal-Token` 不是凭证。
 
 ### 5.2 数据库
 - 7 个库，绝不跨库

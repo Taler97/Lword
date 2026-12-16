@@ -15,7 +15,7 @@
 
 ## 1. 身份域：svc_auth（账号与鉴权库） / svc_user（用户设置库）
 
-> 目标结构（2026-12-15 设计定稿）：账号从 `svc_user.users` 迁入 `svc_auth.accounts`，迁移稳定后删除旧 `users` 表。`svc_auth` 已于 2026-12-15 在 B 机建库/建表，结构以 `db/baseline/07-svc_auth.sql` 与 migration 为准；账号数据迁移另排。
+> 当前结构（2026-12-16 清理后）：账号归 `svc_auth.accounts`，`svc_user` 只剩 `user_settings` 一张表，不再保留旧 `users` 表。owner 确认当前没有真实用户后已直接切换到 v2：`db/migrations/202612160930__user__drop_v1_legacy.sql` 删除占位 `u_local` 的设置行以及旧 `users`、`current_book_id` 和旧外键；`db/baseline/01-svc_user.sql` 是清理后的空表基线。`svc_auth` 结构以 `db/baseline/07-svc_auth.sql` 与 migration 为准。
 
 ### 1.1 svc_auth.accounts
 | 列 | 类型 | 说明 |
@@ -64,13 +64,13 @@
 | id | bigint PK | |
 | user_id | bigint UNIQUE | 对应 `svc_auth.accounts.id`（跨库引用，不建外键） |
 | daily_new_words | int | 默认 20，范围 5–50 |
-| current_book_uid | varchar(32) | 当前词书（对应 `svc_srs.books.book_uid`）；旧 `current_book_id` 切换稳定后删 |
+| current_book_uid | varchar(32)，可空 | 当前词书（对应 `svc_srs.books.book_uid`）；`NULL` 表示未选择；旧 `current_book_id` 已于 2026-12-16 删除 |
 | auto_popup_discern | bool | 默认 true |
 | hint_enabled | bool | 默认 true |
 | fsrs_model_kind | varchar(16) | universal / personalized |
 | created_at / updated_at | timestamp | |
 
-> `svc_user.users` 旧表迁移期只读保留；数据迁入 `svc_auth.accounts` 并稳定后删除。
+> 清理后 `user_settings` 为空，`user_id` 不再有指向旧 `users` 的外键。设置行在用户首次读写设置时按已验签 access token 的数值 `sub` 懒建；`svc_user.users` 已删除，不再有账号数据迁移或稳定等待期。
 
 ---
 

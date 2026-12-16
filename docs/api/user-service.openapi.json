@@ -1,274 +1,136 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "retain-the-word · user-service",
-    "version": "0.1.0"
+    "title": "user-service API",
+    "version": "2.0.0",
+    "description": "user-service v2（Go）用户设置与 FSRS 模型状态展示。契约权威说明：docs/02-api-contract.md §2.2；实现行为见 services/user-service/README.md。所有响应为统一信封 {code,message,data}；成功 code=0，错误 data=null。"
   },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8002",
+      "description": "本机联调默认端口（服务尚未部署）"
+    }
+  ],
+  "tags": [
+    {
+      "name": "settings",
+      "description": "用户设置与模型状态（用户 access token）"
+    },
+    {
+      "name": "internal",
+      "description": "内部服务调用（service token + scope）"
+    },
+    {
+      "name": "ops",
+      "description": "无鉴权探针"
+    }
+  ],
   "paths": {
-    "/users/healthz": {
+    "/healthz": {
       "get": {
-        "summary": "Healthz",
-        "operationId": "healthz_users_healthz_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Healthz Users Healthz Get"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/users/auth/register": {
-      "post": {
-        "summary": "Register",
-        "operationId": "register_users_auth_register_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RegisterRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Register Users Auth Register Post"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/users/auth/login": {
-      "post": {
-        "summary": "Login",
-        "operationId": "login_users_auth_login_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LoginRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Login Users Auth Login Post"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/users/me": {
-      "get": {
-        "summary": "Me",
-        "operationId": "me_users_me_get",
-        "parameters": [
-          {
-            "name": "authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          },
-          {
-            "name": "x-user-id",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User-Id"
-            }
-          }
+        "tags": [
+          "ops"
         ],
+        "summary": "存活探针",
+        "operationId": "healthz",
+        "security": [],
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "进程存活；不访问数据库",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Me Users Me Get"
+                  "$ref": "#/components/schemas/HealthResponse"
                 }
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          }
+        }
+      }
+    },
+    "/readyz": {
+      "get": {
+        "tags": [
+          "ops"
+        ],
+        "summary": "数据库就绪探针",
+        "operationId": "readyz",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "数据库 SELECT 1 成功",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ReadyResponse"
                 }
               }
             }
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
           }
         }
       }
     },
     "/users/me/settings": {
       "get": {
-        "summary": "Get My Settings",
-        "operationId": "get_my_settings_users_me_settings_get",
-        "parameters": [
+        "tags": [
+          "settings"
+        ],
+        "summary": "读取当前用户设置",
+        "operationId": "getMySettings",
+        "security": [
           {
-            "name": "authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          },
-          {
-            "name": "x-user-id",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User-Id"
-            }
+            "userAuth": []
           }
         ],
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "成功（统一信封 code=0）",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Get My Settings Users Me Settings Get"
+                  "$ref": "#/components/schemas/SettingsResponse"
                 }
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
           }
         }
       },
       "put": {
-        "summary": "Update Settings",
-        "operationId": "update_settings_users_me_settings_put",
-        "parameters": [
+        "tags": [
+          "settings"
+        ],
+        "summary": "严格部分更新当前用户设置",
+        "operationId": "updateMySettings",
+        "security": [
           {
-            "name": "authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          },
-          {
-            "name": "x-user-id",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User-Id"
-            }
+            "userAuth": []
           }
         ],
+        "description": "请求体是原样 JSON 对象，不是统一信封。缺省键不变，{} 合法；current_book_uid 可用 null 清空；不校验词书是否存在。采用最后写者胜，不使用 updated_at 乐观锁。",
         "requestBody": {
           "required": true,
           "content": {
@@ -281,437 +143,499 @@
         },
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "成功（统一信封 code=0）",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Update Settings Users Me Settings Put"
+                  "$ref": "#/components/schemas/SettingsResponse"
                 }
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
           }
         }
       }
     },
     "/users/me/fsrs-model-status": {
       "get": {
-        "summary": "Fsrs Model Status",
-        "operationId": "fsrs_model_status_users_me_fsrs_model_status_get",
-        "parameters": [
+        "tags": [
+          "settings"
+        ],
+        "summary": "读取模型档位与训练状态占位",
+        "operationId": "getMyFSRSModelStatus",
+        "security": [
           {
-            "name": "authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          },
-          {
-            "name": "x-user-id",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User-Id"
-            }
+            "userAuth": []
           }
         ],
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "成功（统一信封 code=0）",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Fsrs Model Status Users Me Fsrs Model Status Get"
+                  "$ref": "#/components/schemas/FSRSModelStatusResponse"
                 }
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/users/internal/auth/verify": {
-      "post": {
-        "summary": "Internal Verify",
-        "operationId": "internal_verify_users_internal_auth_verify_post",
-        "parameters": [
-          {
-            "name": "x-service",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Service"
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
-          {
-            "name": "x-internal-token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Internal-Token"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": true,
-                "title": "Body"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Internal Verify Users Internal Auth Verify Post"
-                }
-              }
-            }
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
           }
         }
       }
     },
     "/users/internal/settings/{user_id}": {
       "get": {
-        "summary": "Internal Settings",
-        "operationId": "internal_settings_users_internal_settings__user_id__get",
+        "tags": [
+          "internal"
+        ],
+        "summary": "内部读取指定用户设置",
+        "operationId": "getSettingsForUser",
+        "security": [
+          {
+            "serviceAuth": []
+          }
+        ],
+        "description": "仅接受 auth-service 签发的 service token，必须有 users:settings:read scope。路径 user_id 是正整数，不是 uid；首次读会懒建默认行。",
         "parameters": [
           {
             "name": "user_id",
             "in": "path",
             "required": true,
+            "description": "正整数 user_id（对应 auth-service accounts.id / token sub）",
             "schema": {
               "type": "integer",
-              "title": "User Id"
-            }
-          },
-          {
-            "name": "x-service",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Service"
-            }
-          },
-          {
-            "name": "x-internal-token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Internal-Token"
-            }
+              "format": "int64",
+              "minimum": 1
+            },
+            "example": 1
           }
         ],
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "成功（统一信封 code=0）",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Internal Settings Users Internal Settings  User Id  Get"
+                  "$ref": "#/components/schemas/SettingsResponse"
                 }
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/": {
-      "get": {
-        "summary": "Root",
-        "operationId": "root__get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Root  Get"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
           }
         }
       }
     }
   },
   "components": {
+    "securitySchemes": {
+      "userAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "EdDSA JWT",
+        "description": "auth-service 签发的用户 access token。本地 JWKS 验签；校验 alg/kid/iss/aud/exp/iat/token_use=user/sub/uid/sid，仅从正整数 sub 取 user_id。"
+      },
+      "serviceAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "EdDSA JWT",
+        "description": "auth-service 签发的 service token：token_use=service、sub=svc:<cid>、cid 必须匹配，scope 必须含 users:settings:read。"
+      }
+    },
     "schemas": {
-      "HTTPValidationError": {
-        "properties": {
-          "detail": {
-            "items": {
-              "$ref": "#/components/schemas/ValidationError"
-            },
-            "type": "array",
-            "title": "Detail"
-          }
-        },
+      "Settings": {
         "type": "object",
-        "title": "HTTPValidationError"
-      },
-      "LoginRequest": {
-        "properties": {
-          "email": {
-            "type": "string",
-            "title": "Email"
-          },
-          "password": {
-            "type": "string",
-            "title": "Password"
-          }
-        },
-        "type": "object",
+        "additionalProperties": false,
         "required": [
-          "email",
-          "password"
+          "daily_new_words",
+          "current_book_uid",
+          "auto_popup_discern",
+          "hint_enabled",
+          "fsrs_model_kind",
+          "updated_at"
         ],
-        "title": "LoginRequest"
-      },
-      "RegisterRequest": {
-        "properties": {
-          "email": {
-            "type": "string",
-            "maxLength": 128,
-            "minLength": 3,
-            "title": "Email"
-          },
-          "password": {
-            "type": "string",
-            "maxLength": 128,
-            "minLength": 6,
-            "title": "Password"
-          },
-          "nickname": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 64
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Nickname"
-          }
-        },
-        "type": "object",
-        "required": [
-          "email",
-          "password"
-        ],
-        "title": "RegisterRequest"
-      },
-      "SettingsPatch": {
         "properties": {
           "daily_new_words": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 50.0,
-                "minimum": 5.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Daily New Words"
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 50,
+            "description": "每日新词上限，默认 20"
           },
-          "current_book_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+          "current_book_uid": {
+            "type": [
+              "string",
+              "null"
             ],
-            "title": "Current Book Id"
+            "minLength": 1,
+            "maxLength": 32,
+            "pattern": "\\S",
+            "description": "当前词书对外 ID（对应 svc_srs.books.book_uid，如 b_cet4）；无选择时 null。不改书表。"
           },
           "auto_popup_discern": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Auto Popup Discern"
+            "type": "boolean",
+            "default": true
           },
           "hint_enabled": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hint Enabled"
+            "type": "boolean",
+            "default": true
           },
           "fsrs_model_kind": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "universal",
-                  "personalized"
-                ]
-              },
-              {
-                "type": "null"
-              }
+            "type": "string",
+            "enum": [
+              "universal",
+              "personalized"
             ],
-            "title": "Fsrs Model Kind"
+            "default": "universal"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC ISO 8601，毫秒精度，以 Z 结尾"
           }
-        },
-        "type": "object",
-        "title": "SettingsPatch"
+        }
       },
-      "ValidationError": {
+      "SettingsPatch": {
+        "type": "object",
+        "additionalProperties": false,
         "properties": {
-          "loc": {
-            "items": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "integer"
-                }
-              ]
-            },
-            "type": "array",
-            "title": "Location"
+          "daily_new_words": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 50,
+            "description": "必须为 JSON 整数；字符串/小数/指数写法拒绝"
           },
-          "msg": {
+          "current_book_uid": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 32,
+            "pattern": "\\S",
+            "description": "非空且非纯空白的字符串，按 Unicode 字符最多 32 个；显式 null 清空"
+          },
+          "auto_popup_discern": {
+            "type": "boolean"
+          },
+          "hint_enabled": {
+            "type": "boolean"
+          },
+          "fsrs_model_kind": {
             "type": "string",
-            "title": "Message"
-          },
-          "type": {
-            "type": "string",
-            "title": "Error Type"
-          },
-          "input": {
-            "title": "Input"
-          },
-          "ctx": {
-            "type": "object",
-            "title": "Context"
+            "enum": [
+              "universal",
+              "personalized"
+            ]
           }
         },
+        "description": "允许键只有这五个；未知键尤其旧 current_book_id 返回 400/10001；除 current_book_uid 外不允许 null；不做类型强制转换；{} 合法。"
+      },
+      "SettingsResponse": {
         "type": "object",
+        "additionalProperties": false,
         "required": [
-          "loc",
-          "msg",
-          "type"
+          "code",
+          "message",
+          "data"
         ],
-        "title": "ValidationError"
+        "properties": {
+          "code": {
+            "type": "integer",
+            "const": 0
+          },
+          "message": {
+            "type": "string",
+            "const": "ok"
+          },
+          "data": {
+            "$ref": "#/components/schemas/Settings"
+          }
+        }
+      },
+      "FSRSModelStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "model_kind",
+          "training"
+        ],
+        "properties": {
+          "model_kind": {
+            "type": "string",
+            "enum": [
+              "universal",
+              "personalized"
+            ]
+          },
+          "training": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "status",
+              "params_version"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "const": "not_started"
+              },
+              "params_version": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "P2 占位；当前恒为 null，尚未连接 train-service"
+              }
+            }
+          }
+        }
+      },
+      "FSRSModelStatusResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "const": 0
+          },
+          "message": {
+            "type": "string",
+            "const": "ok"
+          },
+          "data": {
+            "$ref": "#/components/schemas/FSRSModelStatus"
+          }
+        }
+      },
+      "HealthData": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "service"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "ok"
+          },
+          "service": {
+            "type": "string",
+            "const": "user-service"
+          }
+        }
+      },
+      "HealthResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "const": 0
+          },
+          "message": {
+            "type": "string",
+            "const": "ok"
+          },
+          "data": {
+            "$ref": "#/components/schemas/HealthData"
+          }
+        }
+      },
+      "ReadyResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "const": 0
+          },
+          "message": {
+            "type": "string",
+            "const": "ok"
+          },
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "const": "ready"
+              }
+            }
+          }
+        }
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "参数/JSON 不合法（通常 code=10001）",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            },
+            "example": {
+              "code": 10001,
+              "message": "daily_new_words 必须是 5–50 的整数",
+              "data": null
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "缺少/无效/过期 token（code=20001 或 20002）",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            },
+            "example": {
+              "code": 20001,
+              "message": "缺少或无效的访问令牌",
+              "data": null
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "token 角色不符或缺少 users:settings:read scope（code=30001）",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            },
+            "example": {
+              "code": 30001,
+              "message": "禁止访问",
+              "data": null
+            }
+          }
+        }
+      },
+      "ServiceUnavailable": {
+        "description": "数据库/JWKS 不可用（code=90002）",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            },
+            "example": {
+              "code": 90002,
+              "message": "数据库未就绪",
+              "data": null
+            }
+          }
+        }
+      },
+      "InternalError": {
+        "description": "内部错误（code=90001）",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            },
+            "example": {
+              "code": 90001,
+              "message": "服务器内部错误",
+              "data": null
+            }
+          }
+        }
+      },
+      "MethodNotAllowed": {
+        "description": "方法不允许（HTTP 405，code=40001）",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            },
+            "example": {
+              "code": 40001,
+              "message": "方法不允许",
+              "data": null
+            }
+          }
+        }
       }
     }
   }

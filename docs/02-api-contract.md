@@ -37,7 +37,7 @@
 
 ### 0.3 分页与幂等
 - 列表接口统一 `page`（从 1）+ `page_size`，响应含 `total`
-- 写操作（评分、保存画布、切换模型）用 `updated_at` 乐观锁，冲突返回 409
+- 写操作（评分、保存画布、切换模型）用 `updated_at` 乐观锁，冲突返回 409；**例外**：`PUT /users/me/settings` 是最后写入者胜（last-writer-wins），不做 `updated_at` 条件更新，见 [§2.2](#22-user-service)
 
 ## 1. 公共结构体
 
@@ -127,7 +127,22 @@
 | GET | `/me/fsrs-model-status` | FSRS 模型状态 + 训练进度 | 用户 |
 | GET | `/internal/settings/{user_id}` | 内部：取用户设置 | service（`users:settings:read`） |
 
-> 原 `/users/auth/register|login`、`/users/me`、`/users/internal/auth/verify` 退役：账号与登录归 auth-service。user-service 只保留设置/模型状态，按 access token 的 `sub` 定位用户；设置行首次读写时按 `user_id` 懒建默认行。 设置为每日新词量、提示开关、`fsrs_model_kind` 与 `current_book_uid`（当前词书唯一来源）；`current_book_uid` 的 v2 读写仍待 user-service 重写（进度看板 B-11）。
+> 原 `/users/auth/register|login`、`/users/me`、`/users/internal/auth/verify` 退役：账号与登录归 auth-service。user-service 只保留设置/模型状态；用户路由只按已验签 access token 的数值 `sub` 定位 `user_id`（`uid` 只是公开用户号，不用于定位）。设置行首次读写时在同一事务里 `INSERT … ON CONFLICT DO NOTHING` 后读取，按 `user_id` 懒建默认行，不删除或重建已有设置。
+
+**设置响应字段**（GET/PUT `/users/me/settings` 与内部 GET `/users/internal/settings/{user_id}` 同形；不返回内部 `id`/`user_id`）：
+
+| 字段 | 类型 / 默认 | 规则 |
+|---|---|---|
+| `daily_new_words` | 整数，20 | 范围 5–50 |
+| `current_book_uid` | 字符串或 `null`，`null` | 当前词书唯一来源；非空字符串最多 32 个字符；`null` 表示清除选择；user-service 不校验词书是否存在（由 srs 校验） |
+| `auto_popup_discern` | 布尔，`true` | 辨析自动弹出开关 |
+| `hint_enabled` | 布尔，`true` | 提示开关 |
+| `fsrs_model_kind` | `"universal"` 或 `"personalized"`，默认 `"universal"` | 模型档位 |
+| `updated_at` | UTC ISO 8601 字符串，毫秒精度、`Z` 结尾 | 服务端维护 |
+
+- `PUT /users/me/settings` 收一个 JSON 对象（不是 JSON Patch）；`{}` 合法且仍会懒建设置行后返回。缺省字段保持不变；只有 `current_book_uid` 允许显式 `null` 来清除。其他字段为 `null`、类型不符、越界、未知字段（包括旧字段 `current_book_id`）一律 400、`code=10001`，不做字符串转数值/布尔等隐式转换。该 PUT 是全局 `updated_at` 乐观锁规则的明确例外：最后写入者胜，不要求也不接受 `updated_at` 作为版本号（[§0.3](#03-分页与幂等)）。
+- `GET /users/me/fsrs-model-status` 当前是 P2 占位：`{ "model_kind": "universal", "training": { "status": "not_started", "params_version": null } }`。设置没有时区字段，不接受时区参数；学习日界由 srs 的 `X-User-TZ` 处理。
+- 内部路由 GET `/users/internal/settings/{user_id}` 只收 service token 且须有 `users:settings:read`；`user_id` 是正整数十进制。常见错误码：参数 10001；未认证 20001；token 过期 20002；无权限 30001；无此接口 40001；内部错误 90001；数据库不可用/未就绪 90002。
 
 ## 3. word-service（前缀 `/words`）
 
@@ -173,7 +188,7 @@
 | GET | `/internal/reviews/export` | 服务 token `srs:reviews:export`；训练导出，见 4.1 |
 | POST | `/internal/notebook/add` | 服务 token `srs:notebook:write`；表未获批，当前 501，read 不应切到该路径 |
 
-- 用户路由只收 auth-service 用户 access token（`uid` 定位用户）；内部路由只收带 scope 的 service token；不信任旧身份头。`X-User-TZ` 可带，缺省/非法回退服务默认时区。
+- 用户路由只收 auth-service 用户 access token（按已验签的数值 `sub` 定位 `user_id`，`uid` 只是公开用户号）；内部路由只收带 scope 的 service token；不信任旧身份头。`X-User-TZ` 可带，缺省/非法回退服务默认时区。
 - 对外 ID 一律字符串（`w_…` / `b_…` / `u_…`）；只有内部协议约定的 `user_id` 可数字。错误用统一信封；游标/状态/非到期冲突 409，参数 400，缺鉴权 401，无权 403，上游不可用 502 且不泄露内部 URL/凭据。
 - 服务端不保存会话、无 `session_id`/`expires_at`。新词续学靠 `daily_draws.cursor`；复习每次重新取当前到期集合。前端必须同步去旧会话字段。
 - 评分每次真实调 train `compute`；失败按降级不本地算 FSRS，并在响应写 `degraded:true`。新词首评写 `user_words(fsrs_state='learning')` + 一条 `review_records`（`state_before:null`、`scheduled_days:0`），同事务 cursor+1；重试/并发冲突 409。

@@ -1,87 +1,107 @@
-# user-service · 用户设置（A 线）
+# user-service
 
-> 目标职责（2026-12-15 定稿）：用户设置（`/users/me/settings`）与 FSRS 模型状态展示（`/users/me/fsrs-model-status`）。
-> 账号、登录、口令、token 签发/校验由独立鉴权服务 `auth-service` 负责；`/users/auth/*` 迁往 `/auth/*`，`/users/me` 迁往 `/auth/me`。
-> 现状：仓库内代码仍是迁移前的 Python 过渡实现（含临时账号/登录/token），待按 Go 重写并按上述边界收敛；下文目录、实现细节与接口暂时对应过渡实现。
-> 不存学习数据（那在 `svc_srs`），不存词条（那在 `svc_word`）。
+用户设置与 FSRS 模型状态展示（A 线）。v2 实现为 Go（chi + pgx），只读写 `svc_user.user_settings`；账号、登录、口令和 token 签发全部归 `auth-service`。设计依据：[user-service v2 对齐重写设计稿](design/user-service-v2重写设计稿.md)；字段契约以 [docs/02 §2.2](../../docs/02-api-contract.md#22-user-service) 为准，机器可读契约见 [user-service.openapi.json](../../docs/api/user-service.openapi.json)。
 
-## 技术选型（按 AGENTS §3.1 记在本文件）
+> 状态：v2 Go 代码与清理 migration 已完成（本 PR）；B 机 `svc_user` 已按获批 migration 清掉旧 `users`、`current_book_id`、旧 FK 与占位行，旧 Python（`app/`、`tests/`、`pyproject.toml`）已删除。**服务尚未部署**（B 机 8002 没有 user-service 进程）。
 
-**Go**（已定，2026-12-15）：chi + pgx/sqlc；数据库迁移 goose。
+## 结构
 
-- 选型理由：身份/用户域，强类型与显式错误处理、标准库加密、并发模型适合鉴权与内部接口。
-- **迁移状态**：仓库现有代码是迁移前的 Python（FastAPI + asyncpg）过渡实现，需按 Go 重写；账号/登录/token 部分按独立鉴权方案迁往 `auth-service`，本服务只保留设置与模型状态。
-- **鉴权**：用户接口由 `auth-service` 签发的 access token 识别身份；内部设置接口使用 service token（scope：`users:settings:read`）。
+| 路径 | 职责 |
+|---|---|
+| `cmd/userd/main.go` | 唯一入口：配置、连接池、JWKS verifier、HTTP server、优雅退出 |
+| `internal/config` | 从环境变量加载必填和可选配置 |
+| `internal/auth` | JWKS 缓存 + EdDSA 验签（用户 token / service token） |
+| `internal/httpapi` | 路由、鉴权中间件、严格 JSON 入参、统一信封与错误映射 |
+| `internal/service` | 设置部分更新校验、用例层 |
+| `internal/repo` | `pgx` 事务与 SQL，只访问 `public.user_settings` |
+| `internal/errs` | 错误码与 HTTP 状态 |
 
-### 迁移前 Python 实现（过渡）
+## 配置
 
-| 项 | 选择 | 理由 |
-|---|---|---|
-| 语言/框架 | Python 3.12 + FastAPI + asyncpg | 与 A 线 `srs-service`/`train-service` 同栈，联调与共用测试夹具成本最低 |
-| 密码哈希 | **stdlib `hashlib.scrypt`**（n=2¹⁴, r=8, p=1） | 不引第三方依赖；`password_hash` 存 `scrypt$n$r$p$salt_b64$digest_b64` |
-| token | **stdlib HS256 JWT**（hmac + sha256），`app/security.py` | 契约要求「user-service 唯一签发」；与 srs 的 `app/auth.py` 同一格式，**密钥必须同值** |
-| 测试 | pytest + `httpx.ASGITransport`（内存仓库）+ 真库集成用例 | 无库可跑 15 个用例；配 `USER_TEST_DATABASE_URL` 再多 1 个真库用例 |
+必填：
 
-## 目录
+| 变量 | 说明 |
+|---|---|
+| `USER_DATABASE_URL` | `svc_user` 的 PostgreSQL DSN；没有默认值 |
+| `USER_AUTH_JWKS_URL` | auth-service 的 JWKS（裸 `{"keys":[...]}`，无 `data` 信封）；没有默认值 |
 
-```
-app/config.py    环境变量（USER_*）
-app/security.py  scrypt 哈希 + HS256 签发/校验
-app/db.py        asyncpg 连接池（会话时区强制 UTC，D-10）
-app/repo.py      SQL 全在这里（users / user_settings）
-app/schemas.py   请求体 + 响应字段（settings_payload / iso）
-app/service.py   业务编排（不写 SQL）
-app/api.py       路由 + 鉴权依赖 + 内部接口校验
-app/main.py      lifespan / 异常处理器
-tests/           15 个接口+安全用例、1 个真库用例
-```
+可选：`USER_LISTEN_ADDR`（默认 `:8002`）、`USER_AUTH_ISSUER`（`auth-service`）、`USER_AUTH_AUDIENCE`（`retain-the-word`）。
 
-## 接口（前缀 `/users`）
+旧 `USER_JWT_SECRET`、`USER_TOKEN_TTL_HOURS`、`USER_INTERNAL_TOKEN`、`USER_INSECURE_DEV_AUTH`、`USER_DEFAULT_DAILY_NEW_WORDS` 已删除，不再读取。日志只记录错误类型，不打印 DSN、Authorization 或 token。
 
-> 迁移说明：下表为过渡实现接口；最终保留 `/users/me/settings` 与 `/users/me/fsrs-model-status`，账号、登录与 `/users/me` 都迁往 `auth-service`（`/auth/*`）。
+## 接口
+
+用户路由（`Authorization: Bearer <auth-service access token>`，EdDSA/JWKS 本地验签；身份只取验签后正整数 `sub`）：
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/auth/register` | 注册；返回 token + 公开用户信息（`user_id` = `u_000001`） |
-| POST | `/auth/login` | 登录；不区分「用户不存在/密码错」，统一 401 |
-| GET | `/me` | 当前用户资料 |
-| GET/PUT | `/me/settings` | 用户设置（`daily_new_words` 5–50、`fsrs_model_kind` 等） |
-| GET | `/me/fsrs-model-status` | 当前模型档位 + 训练进度（训练 P2 前固定 `not_started`） |
-| POST | `/internal/auth/verify` | 服务间：校验 token → `user_id`/`user_uid` |
-| GET | `/internal/settings/{user_id}` | 服务间：srs 读设置用（字段：`daily_new_words`/`hint_enabled`/`fsrs_model_kind`） |
+| GET | `/users/me/settings` | 当前用户设置；首次读懒建默认行 |
+| PUT | `/users/me/settings` | 严格部分更新，返回完整设置 |
+| GET | `/users/me/fsrs-model-status` | 当前模型档位 + P2 训练占位；缺行也先懒建 |
 
-响应统一信封 `{code, message, data}`；错误码按 docs/02 §0.2：`10001` 参数、`20001/20002` 鉴权、`30001` 无权限、`40002` 不存在、`50001` 冲突、`90001` 内部。
+内部路由（`Authorization: Bearer <service token>`，需 `users:settings:read` scope；路径 `user_id` 必须为正整数）：
 
-## 关键实现细节
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/users/internal/settings/{user_id}` | 读完整设置；缺行懒建默认行 |
 
-- **token 的 `sub` 是数字 id**（`str(users.id)`）：srs 的 `_to_user_id` 是 `int(str(raw))`，传 `u_000001` 会 401。对外暴露的 `user_id` 仍是 `u_000001`。
-- **`user_uid` 回填**：`users.user_uid` 是 NOT NULL+UNIQUE，而 uid 依赖自增 id → 同一事务内先插哨兵 `t<uuid4>`，再 `UPDATE user_uid='u_%06d'`。
-- **内部接口**：必须带 `X-Service`；配置 `USER_INTERNAL_TOKEN` 后还要带 `X-Internal-Token`。
-- **时区**：连接池 `server_settings={"timezone":"UTC"}`，`datetime` 按 naive-UTC 序列化成 `...Z`（与 srs/train 一致，D-10）。
+运维（无鉴权）：`GET /healthz` 返回 `{"status":"ok","service":"user-service"}`，不查库；`GET /readyz` 做最多 2 秒的 `SELECT 1`，成功 `{"status":"ready"}`，失败 HTTP 503 / code `90002`。
 
-## 本机启动 / 联调
+成功统一信封 `{"code":0,"message":"ok","data":...}`；错误 `data:null`。设置 `data`：
+
+```json
+{
+  "daily_new_words": 20,
+  "current_book_uid": "b_cet4",
+  "auto_popup_discern": true,
+  "hint_enabled": true,
+  "fsrs_model_kind": "universal",
+  "updated_at": "2026-12-16T08:00:00.000Z"
+}
+```
+
+- 默认：`daily_new_words=20`、`current_book_uid=null`、两个开关 `true`、`fsrs_model_kind=universal`。
+- `PUT` 是原样 JSON 对象（不是信封）：允许键仅 `daily_new_words`（整数 5–50）、`current_book_uid`（非空字符串，按 Unicode 字符最多 32 个，或 `null` 清空）、`auto_popup_discern`（bool）、`hint_enabled`（bool）、`fsrs_model_kind`（`universal` / `personalized`）。缺省键保持原值，`{}` 合法。其它 null、类型不对、越界、未知键（尤其旧 `current_book_id`）一律 400 / `10001`。
+- `current_book_uid` 只做类型/长度校验，不查 SRS 或验证书是否存在；选书入口与书存在性校验由 SRS 负责。
+- `GET /users/me/fsrs-model-status` 返回 `{"model_kind":"universal","training":{"status":"not_started","params_version":null}}`；这是 P2 占位，不调 train-service。
+- 所有设置响应不暴露内部 `id` / `user_id`；数值、布尔为 JSON 原生类型；`updated_at` 是 UTC ISO 8601 毫秒字符串。
+- 设置 PUT 采用最后写者胜（`docs/02 §0.3` 的 `updated_at` 乐观锁通则明确不适用于本接口）。
+
+## 鉴权与数据行为
+
+- 用户 token 必须是 `auth-service` 签发的 EdDSA JWT：校验 `alg`、`kid`、`iss`、`aud`、`exp`、`iat`、`token_use=user`、`sub`、`uid`、`sid`；`sub` 解析为正整数才是 `user_id`，不用 `uid` 或请求头取身份。
+- service token 必须有 `token_use=service`、`sub=svc:<cid>`、`cid` 和 scope `users:settings:read`；错误 scope / token 角色返回 403 / `30001`。
+- JWKS 按 `Cache-Control: max-age` 缓存（默认 5 分钟）；未知 `kid` 只触发一次并发合并的刷新，失败时只保留尚未过期的已缓存键。不接受 HS256 或 `none`，不识别 `X-User-Id` / `X-Service` / `X-Internal-Token`，不提供旧注册/登录/me/internal verify 路由。
+- 错误码：参数/JSON `10001`（400）、缺/无效 token `20001`（401）、过期 `20002`（401）、无权限/scope `30001`（403）、未知路由 `40001`（404）、内部错误 `90001`（500）、依赖（DB/JWKS）不可用 `90002`（503）。
+- `user_settings` 由本服务独占；首次读写在同一短事务里 `INSERT ... ON CONFLICT (user_id) DO NOTHING` 后 `SELECT`，并发首次请求最多一行，已有行不会被重置。目标表已无旧 FK、`current_book_id` 或 `users` 表，清理后为 0 行空表；设置行按用户首次读写懒建。
+- 不存时区字段。日界/时区由 SRS 按 `X-User-TZ` / 默认时区处理。用户 token 为本地验签，登出或禁用后的 access token 在过期前（默认 15 分钟）仍可能被接受；需要即时失效时另议 introspect。
+
+## 本机启动
+
+先按 `db/README.md` 建库并起 auth-service（默认 8001），然后：
 
 ```powershell
-# 1) 建库（首次）：db/README.md 的角色与 baseline 流程
-# 2) 起服务
+cd services/user-service
 $env:USER_DATABASE_URL="postgresql://svc_user:***@127.0.0.1:5432/svc_user"
-$env:USER_JWT_SECRET="dev-only-change-me"   # 必须与 SRS_JWT_SECRET 相同
-python -m uvicorn app.main:app --port 8002
-# 3) 让 srs 用它（并关掉 X-User-Id 直通）
-$env:SRS_USER_SERVICE_URL="http://127.0.0.1:8002"; $env:SRS_INSECURE_DEV_AUTH="false"
+$env:USER_AUTH_JWKS_URL="http://127.0.0.1:8001/auth/.well-known/jwks.json"
+go run ./cmd/userd
+# GET http://127.0.0.1:8002/healthz  /readyz
 ```
+
+端口约定：auth-service 8001，user-service 8002，srs-service 8003，word-service 3002，train-service 8005。
 
 ## 测试
 
 ```powershell
-$env:PYTHONPATH="<repo>/services/user-service;<python>/Lib/site-packages"
-$env:USER_TEST_DATABASE_URL="postgresql://svc_user:***@127.0.0.1:5432/svc_user"  # 可选，加上才跑真库用例
-python -m pytest -q        # 16 passed（15 + 1 真库）
+cd services/user-service
+go vet ./...
+go test ./... -count=1
 ```
 
-## 已知限制 / 待办
+默认 `go test` 运行纯单测（严格 patch 解码、EdDSA/JWKS 验签与缓存、配置）并跳过真库/真 auth 集成用例。真实集成用例需要独立临时库（回放最终 baseline）和真实 auth-service：`USER_TEST_DATABASE_URL`、`USER_TEST_AUTH_BASE_URL`、`USER_TEST_SERVICE_CLIENT_ID`、`USER_TEST_SERVICE_CLIENT_SECRET`；可选 `USER_TEST_NARROW_SERVICE_CLIENT_ID/SECRET` 测错 scope 的 403 分支。测试结束删除临时库与进程；不要把任何真实凭据写进仓库。
 
-- `fsrs-model-status` 的训练进度是占位（`not_started`）：训练管线在 P2（docs/07），届时接 `train-service` 的 `training_tasks`。
-- 没有 refresh token / 邮箱验证 / 找回密码（契约未定义，属于后续迭代）。
-- 没有限流；注册接口公开，部署到公网前要在网关加。
-- `/internal/auth/verify` 目前是「校验 token + 确认用户存在」，其他服务也可以自行验签（srs 就是自行验签）。
+## 已知限制
+
+- `fsrs-model-status` 训练进度仍是 P2 占位 `not_started`，未连接 `train-service`。
+- 本地验签不逐请求 introspect；access token 被吊销/禁用后最长残留至 `exp`（约 15 分钟）。
+- 未实现注册、登录、refresh、改密或 `/auth/me`（归 auth-service）；未做用户自助删除设置；设置接口不校验当前书是否存在（归 SRS 选书入口）。

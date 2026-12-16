@@ -44,11 +44,13 @@ db/
 - 用对应服务的角色执行（`psql -U svc_train -d svc_train -f ...`），顺便验证权限链路
 - 版本化的配置（如 FSRS 参数）**新增行**而不是覆盖：`version + 1`，靠 `enabled_at` 保留生效历史
 
-## 现状（2026-12-11 建库；2026-12-15 新增 svc_auth）
+## 现状（历史快照；2026-12-16 仅更新 svc_user 行）
+
+> 下表除 `svc_user` 外的表数/数据为早期快照，尚未逐项重盘，不代表当前状态。`svc_user` 已按 2026-12-16 清理结果更新。
 
 | 库 | 表数 | 角色 | 数据 |
 |---|---|---|---|
-| svc_user | 2 | `svc_user` | 空 |
+| svc_user | 1 | `svc_user` | 空（只余 `user_settings`；2026-12-16 已删旧 `users` / `current_book_id` / 外键） |
 | svc_word | 4 | `svc_word` | words 6000 / word_inflections 19098 |
 | svc_srs | 10 | `svc_srs` | 空 |
 | svc_train | 3 | `svc_train` | 空 |

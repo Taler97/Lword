@@ -1,8 +1,8 @@
 # srs-service v2 重写设计稿
 
-> 状态：**草案，待评审**。本 PR 只落设计稿，不改代码、DDL、migration、seed 或部署脚本。
+> 状态：**设计已合并；Go 实现 PR #58 已合并（未部署，2026-12-16）**。本文保留设计时的依据与提案；实际实现、最终契约与已知限制以 [README](../README.md)、[API](../API.md)、[进度看板 §1.7](../../../docs/05-progress.md) 为准。文中“草案/待评审/尚未落地/双读”等是设计时状态；user-service 已按 owner 决定直接切换并清理旧列（[user-service v2 设计稿](../../user-service/design/user-service-v2重写设计稿.md)）。
 >
-> 依据：[服务重写设计稿模板](../../../docs/_模板-服务重写设计稿.md)、[v2 跨库改造](../../../docs/15-v2-跨库改造.md)、[数据库设计 v2](../../../docs/14-数据库设计v2.md)、[API 契约](../../../docs/02-api-contract.md)、[SRS 决策与接口增补](../../../docs/08-srs-决策与接口增补.md)、[前端接口冻结清单](../../../docs/09-前端接口冻结清单.md)。文中的新表、新路径、新字段都是**评审提案**，不是已生效契约。
+> 依据：[服务重写设计稿模板](../../../docs/_模板-服务重写设计稿.md)、[v2 跨库改造](../../../docs/15-v2-跨库改造.md)、[数据库设计 v2](../../../docs/14-数据库设计v2.md)、[API 契约](../../../docs/02-api-contract.md)、[SRS 决策与接口增补](../../../docs/08-srs-决策与接口增补.md)、[前端接口冻结清单](../../../docs/09-前端接口冻结清单.md)。文中的新表、新路径、新字段是设计时提案；已生效口径以 [docs/02](../../../docs/02-api-contract.md) 和 [SRS API](../API.md) 为准。
 >
 > **本轮实现口径（2026-12-16）**：测试不用 mock，跨服务直接连真实运行的服务；当前没有用户学习数据，先不验证数据迁移和真实学习数据。优先保证各服务间连通、让前端可联调；完整行为与故障矩阵仍按 §6 后续补齐。
 
@@ -15,8 +15,8 @@
 | 日期 | 2026-12-16 |
 | 服务 | srs-service（涉及 word-service、user-service、auth-service、train-service、read-service 的衔接） |
 | 依据 | 上列文档与各服务当前代码；auth 契约另核对了 [auth-service API](../../auth-service/API.md) |
-| 状态 | 草案，待评审 |
-| 现有事实 | 数据库已是 v2 的 4 张表（`books`、`user_words`、`review_records`、`daily_draws`）+ 8 本 seed；[进度看板 §2](../../../docs/05-progress.md) 的 srs 行标明代码仍是 v1 Python，B-10/B-12 未关闭 |
+| 状态 | 设计已合并，实现见 [README](../README.md) |
+| 设计时事实 | 数据库已是 v2 的 4 张表（`books`、`user_words`、`review_records`、`daily_draws`）+ 8 本 seed；[进度看板 §2](../../../docs/05-progress.md) 的 srs 行标明代码仍是 v1 Python，B-10/B-12 未关闭 |
 
 ## RFC 摘要
 
@@ -34,7 +34,7 @@
   - 键还是 bigint 自增 ID，跨服务只保留整数；v2 要求对外只暴露 `w_…` / `b_…` / `u_…` 字符串 ID，内部外键为 `word_uid`/`user_id`。
   - 单词和“书–词”关系存在 srs 自己的 `book_words`；v2 的 `books.word_uids` 是唯一书单，词性和频段来自 word-service。
   - 每日抽词在 `daily_draw_words` 里逐词记状态，新词学习另用 `sessions`（`session_id`、`expires_at`）。v2 只留 `daily_draws(word_uids,cursor)` 和 `user_words`。
-  - 当前书存在 `user_books.is_current`；v2 归 user-service 的 `current_book_uid`（旧列 `current_book_id` 只作过渡回退）。
+  - 当前书存在 `user_books.is_current`；v2 归 user-service 的 `current_book_uid`（旧列 `current_book_id` 已于 2026-12-16 直接切换时删除）。
   - 旧鉴权自己签 HS256，`exp` 可选；`SRS_INSECURE_DEV_AUTH` 的 `X-User-Id` 可绕过；`_check_internal` 仅在 `X-Internal-Token` 非空时校验；还存在 `SRS_FAKE_COMPUTE` 运行时后门。这些都不能带进新实现。
   - 旧“跳过”是改 `daily_draw_words.skip`；v2 是 `user_words.skipped_at`，不能把已学词退回未学。
 - **旧实现处置**：设计合并后旧代码冻结，只修阻断联调的 bug；新 Go 代码另起入口，不新增旧表功能、不做 Python/Go 双写；切换完成后删除旧实现和对旧表的全部引用。双跑如需只做只读比对，不接用户写入。
@@ -192,11 +192,11 @@
 - **允许的新增**：只有生词本扩展表（建议名 `notebook_entries`，服务自有，无跨库外键）。按 AGENTS §2 先登记 [进度看板 §3](../../../docs/05-progress.md)、取得数据层负责人明确同意，再在同一实现 PR 写 `db/migrations/YYYYMMDDHHMM__srs__…sql` 并同步 `db/baseline/03-svc_srs.sql`。推荐一行一对 （user_id, word_uid），软删 `removed_at`，重加恢复；具体索引/约束在 migration 评审定。**本 PR 不创建表**。
 - **前置依赖（都落地后才可切换）**：
   1. auth-service 资源服务接入 + srs 服务客户端凭证/scope（用户 token、service token、入站 scope）。
-  2. user-service 能读/写 `current_book_uid`（docs/15 规定双读优先新列、旧列回退），并通过用户 token 接受 `/users/me/settings`；srs 内部读设置的路径按当前完整前缀 `/users/internal/settings/{user_id}` 对齐，不能直读其库。
+  2. user-service 能读/写 `current_book_uid`（已于 2026-12-16 实现并直接切换，旧列已删除），并通过用户 token 接受 `/users/me/settings`；srs 内部读设置的路径按当前完整前缀 `/users/internal/settings/{user_id}` 对齐，不能直读其库。
   3. word-service 内部批量接口返回频段（及可选 rank）；在它落地前新词 draw 不能宣称完成。read-service 改调新的内部生词本入口并去掉旧头/用户模拟。
   4. train-service 的管理/服务鉴权已可用，compute 契约与数值版本是否提供确定。
 - **切换步骤**：选维护窗口 → 停止旧 Python 写流量（它已无法在 v2 schema 正常工作）→ 应用获批的扩展表 migration（如还没建）→ 部署新 Go；先跑 `go test ./...` 与合同 smoke → 网关把 `/srs` 全部指向新服务 → 先只读/内部 smoke，再放用户流量。只有新服务是写者，**不双写、不双读用户请求**。回滚窗口内保留上一 Go 镜像和备份，不接受旧 Python 再写 v2。
-- **旧表/旧列**：v2 基线已不含 v1 六类表；新代码不得重建或引用。实现 PR 要删旧 repo/SQL 与 fixtures 中的旧表引用；旧 Python 实现和旧会话的兼容层在验收后删除，不保留“兼容 v1 表”的分支。旧 `current_book_id` 的废弃由 user-service 迁完双读后处理，不归 srs。
+- **旧表/旧列**：v2 基线已不含 v1 六类表；新代码不得重建或引用。实现 PR 要删旧 repo/SQL 与 fixtures 中的旧表引用；旧 Python 实现和旧会话的兼容层在验收后删除，不保留“兼容 v1 表”的分支。旧 `current_book_id` 已由 user-service 直接切换的 migration 删除（2026-12-16），不归 srs。
 - **回滚**：见下节。任何数据快照/导出不得提交到仓库；执行环境凭据不写进文档/日志。
 
 ### 3.7 测试迁移
@@ -278,7 +278,7 @@ DROP TABLE IF EXISTS notebook_entries;
 | 编号 | 问题 | 建议 | 负责人/结论 |
 |---|---|---|---|
 | Q1 | word-service 的 internal batch 尚未返回 `freq_band`，不够做 5:3:2 | 建议在该既有接口 items 加 `freq_band`（和可选 `freq_rank`），每次仍按现有 100 上限分批；srs 不在本地按频率算分位。上游不可用返回依赖错误，不悄悄发错误包 | word-service/B 线确认，未定 |
-| Q2 | user-service 的 `current_book_uid` 与 settings v2 写入尚未落地；当前书的读写是否统一为：写时转发用户 token 调 `PUT /users/me/settings`，内部读用 service token 调 `/users/internal/settings/{user_id}`？ | join 只转发用户自己的 token 设 `current_book_uid`，内部读 `/users/internal/settings/{user_id}`；不读 `svc_user`。prefix 以现有 /users 完整路径和 docs/02 前缀约定为准，契约/返回冲突一并修 | user-service/A 线+契约 owner，未定 |
+| Q2 | user-service 的 `current_book_uid` 与 settings v2 已落地（2026-12-16）；当前书的读写是否统一为：写时转发用户 token 调 `PUT /users/me/settings`，内部读用 service token 调 `/users/internal/settings/{user_id}`？ | join 只转发用户自己的 token 设 `current_book_uid`，内部读 `/users/internal/settings/{user_id}`；不读 `svc_user`。prefix 以现有 /users 完整路径和 docs/02 前缀约定为准，契约/返回冲突一并修 | user-service/A 线+契约 owner，未定 |
 | Q3 | 生词本是否继续由 srs 提供；如继续需新表 | 建议按 docs/14 §9 建 srs 自有 `notebook_entries`：一对 （user_id, word_uid），source 受限、added_at/removed_at 软删恢复，无跨库 FK。先登记 §3、数据层人明确同意、同 PR migration+baseline，未批不做 DDL | srs + 数据层负责人，未定 |
 | Q4 | 旧会话接口是否接受破坏式改 cursor/无 session_id/expires_at；read 改新内部生词本路径 | 建议接受：新词用 persistent cursor，复习取当前到期；新路径 `POST /srs/internal/notebook/add` + `srs:notebook:write`；read 删除旧头/用户 token 模拟。更新前端、read、docs02/09 | 产品/前端 + read/A 线，未定 |
 | Q5 | `fsrs_state` 转移、`review_count/lapse` 的精确口径；`fsrs_version` smallint 无法映射 train 的字符串 parameter version | 建议用 §3.4 状态提案，首评 count=1、之后每次完成 +1（lapse 仅学习建立后的 again 计），提交测试锁定；无 train 数值版本时 fsrs_version=NULL，不猜测/不强填 0；需要版本可追溯则让 train 提供数值版本 | 产品 + train/A 线，未定 |
