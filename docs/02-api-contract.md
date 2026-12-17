@@ -368,7 +368,7 @@
 
 ## 6. read-service（前缀 `/read`）
 
-阅读侧服务：文章列表/详情、生词率、画布、划词、加生词本。字段以本节为准；算法与内部实现见
+阅读侧服务：文章列表/详情、生词率、画布、划词、加生词本、LLM 语法拆分。字段以本节为准；算法与内部实现见
 [services/read-service/design/阅读服务-后端设计稿.md](../services/read-service/design/阅读服务-后端设计稿.md)。
 
 | 方法 | 路径 | 说明 | 阶段 | 状态 |
@@ -384,7 +384,9 @@
 | GET | `/healthz` | 探活，不查库 | 运维 | ✅ |
 | GET | `/readyz` | 就绪，含一次 DB ping | 运维 | ✅ |
 | POST | `/articles/import` | 粘贴文本导入 | P1 | ⬜ |
-| POST | `/articles/{article_uid}/sentences/{idx}/parse` | LLM 语法拆分 | P2 | ⬜ |
+| GET | `/articles/{article_uid}/grammar` | 取语法拆分整层（L2） | P2 | 🚧 已实现，待部署 |
+| POST | `/articles/{article_uid}/grammar/parse` | 对当前整句 / 整段选区调 LLM 拆分并替换相交旧项 | P2 | 🚧 已实现，待部署 |
+| DELETE | `/articles/{article_uid}/grammar/items/{item_id}` | 删除一条 L2 拆分（幂等） | P2 | 🚧 已实现，待部署 |
 
 **鉴权**：除 `/healthz`、`/readyz` 外全部要求 `Authorization: Bearer <user access token>`
 （`token_use=user`；`sub` 必须是正纯数字 user id，不接受 `u_` 前缀或旧 `access` token_use）。
@@ -410,6 +412,7 @@
 | `90001` | 500 | 内部错误（message 带 `request_id`） |
 | `90002` | 503 | 依赖不可用（如数据库 ping 失败） |
 | `90003` | 502 | 下游服务（word / srs）超时或 5xx |
+| `90004` | 502 | 语法拆分失败：LLM 超时 / 上游异常 / 输出校验失败 / 请求中止（见 §6.8） |
 
 ### 6.1 `GET /read/articles`
 
@@ -453,7 +456,7 @@
 |---|---|---|
 | `items[]` | array | 当前页文章 |
 | `total` | int | **筛选后的全量条数**（不是分页数）；列表在应用层排序后切页 |
-| `cache.degraded` | bool | `true` 表示本次生词率走了降级口径（srs 不可用），见 §6.9 |
+| `cache.degraded` | bool | `true` 表示本次生词率走了降级口径（srs 不可用），见 §6.10 |
 | `cache.computed_at` | string | 生词率计算时刻 |
 
 `items[]` 单元素：
@@ -544,7 +547,7 @@
 | `preview[]` | array | 生词预览，按出现次数降序、同频按 lemma 字典序 |
 | `preview_truncated` | bool | `new_word_count > preview_limit` |
 | `preview_degraded` | bool | 拉 word-service 失败时为 `true`，此时 `preview` 为空 |
-| `degraded` | bool | srs 不可用导致生词率降级（§6.9） |
+| `degraded` | bool | srs 不可用导致生词率降级（§6.10） |
 | `degraded_reason` | string | 仅降级时出现，固定 `srs_unavailable` |
 | `partial_counts` | null | 仅降级时出现，保留字段 |
 
@@ -653,12 +656,86 @@ word-service 不可用或超时 → `502` + `90003`（**本端点不降级**：�
 | `total` | int | 去重后的请求条数 |
 | `succeeded` | int | `added.length` |
 
-### 6.8 未实现端点（P1 / P2）
+### 6.8 语法拆分（L2）：`GET` / `POST` / `DELETE`
 
-`POST /read/articles/import`（粘贴导入）与 `POST /read/articles/{article_uid}/sentences/{idx}/parse`
-（LLM 拆句）尚未实现，字段与错误码在实现落地时补进本节；当前调用方按 `404` 处理即可。
+三条路由（均要求用户 token，文章不存在 → `404` + `40401`）：
 
-### 6.9 生词率口径（唯一实现点 `services/read-service/src/domain/rate.ts`）
+- `GET /read/articles/{article_uid}/grammar`
+- `POST /read/articles/{article_uid}/grammar/parse`，请求体 `{ "text": "...", "anchor": { "start": ..., "end": ... } }`
+- `DELETE /read/articles/{article_uid}/grammar/items/{item_id}`（无请求体）
+
+**位置与选区**：位置为 `{para_idx, sentence_idx, offset}`，三个字段都是非负 JSON 整数；`offset` 相对所属
+`sentence.text`，按 JavaScript 字符串 UTF-16 code unit 计数（与 `body_json` 的 token 下标一致）。`anchor` 是
+`{start, end}`，要求 `start < end`。v1 只接受**同一段内的一整个句子**，或**一整个段落**（该段第一句
+`offset=0` 到末句 `offset=sentence.text.length`）；半句、任意连续两句、跨段均 `400` + `10001`。
+
+服务端对选区按阅读顺序直接拼接 `sentence.text`（**不插入额外空格、不 trim**），并与提交的 `text` 做
+逐字符比较；不一致 → `400` + `10001`。合法选区的 `text.length` 必须为 1–2000 个 UTF-16 code unit，超过
+2000 → `400` + `10002`。校验失败不调用模型、不写 L2。
+
+**整层响应 `data`**（三个路由成功时均返回，写操作返回写后整层）：
+
+```json
+{
+  "version": 1,
+  "parser_version": "grammar-v1",
+  "items": [
+    {
+      "item_id": "g_0123456789abcdef0123456789abcdef",
+      "anchor": {
+        "start": { "para_idx": 0, "sentence_idx": 0, "offset": 0 },
+        "end": { "para_idx": 0, "sentence_idx": 0, "offset": 18 }
+      },
+      "text_hash": "64-lowercase-hex-sha256",
+      "parser_version": "grammar-v1",
+      "translation_zh": "狗跑得很快。",
+      "labels": [{ "tag": "主语", "start": 0, "end": 3 }]
+    }
+  ],
+  "stale_item_count": 0
+}
+```
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `version` | int | 层结构版本，固定 `1` |
+| `parser_version` | string | 当前解析器版本（当前 `grammar-v1`）；与词表、输出结构、prompt、模型绑定 |
+| `items` | array | 当前有效的 L2 项，按 `(anchor.start, anchor.end, item_id)` 升序 |
+| `items[].item_id` | string | 服务端生成，`g_` + 32 位小写 hex；对外不暴露数据库自增 `id` |
+| `items[].anchor` | 坐标 | 规范化后的选区（字段同上） |
+| `items[].text_hash` | string | 对选区 `text` 的 UTF-8 字节做 SHA-256 的 64 位小写 hex |
+| `items[].parser_version` | string | 该结果生成时的解析器版本 |
+| `items[].translation_zh` | string | 选区的中文翻译，trim 后非空 |
+| `items[].labels` | array | 语法标签：`{tag, start, end}`；`start` / `end` 相对该 item 的 `text`，左闭右开 |
+| `stale_item_count` | int | 库中被正文变化 / 旧解析器版本 / 损坏结果淘汰的当前用户行数；不返回其旧内容 |
+
+- `tag` 为封闭词表：`主语`、`谓语`、`宾语`、`定语`、`状语`、`补语`、`表语`、`系动词`、`主语从句`、`宾语从句`、
+  `表语从句`、`同位语从句`、`定语从句`、`状语从句`。不接受泛化的 `从句` / `短语` 或额外层级字段。
+- 模型结果必须严格为 `{translation_zh, labels}`，`labels` 最多 200 条；每题 `start` / `end` 为整数且
+  `0 <= start < end <= text.length`，切片须含非空白文本、边界不能切开英文单词（可在连字符 / 标点处断开）。
+  同一 `(start,end)` 只能有一条标签；任意两条须不相交或一个完整包含另一个，不能交叉。通过后服务端按
+  `(start 升序, end 降序, tag)` 规范化排序。
+- GET 按当前正文重建每个 anchor 文本，只有 `parser_version` 为当前版本、重建文本的 hash 与 `text_hash`
+  一致且结果仍通过校验的行进入 `items`；其他行只计入 `stale_item_count`。GET 不调模型、不写库。
+  前端只看 `stale_item_count > 0` 提示重新拆分，不自行校验 hash。
+- POST 的共享缓存按 `(text_hash, parser_version)` 跨用户复用且无过期时间；命中合法缓存不调模型，坏缓存按未命中
+  处理并由合法新结果覆盖。未命中时使用 OpenAI 兼容 Chat Completions、固定 `deepseek-chat`，强制
+  `response_format: {"type":"json_object"}`，只发送静态 system prompt 和本次 `text`；一次请求最多调用一次，
+  不自动重试，不流式。LLM 超时 / 非 2xx / 无合法 JSON / 输出校验失败 → `502` + `90004`，不写 L2。
+- 写 L2 时，服务端在同一用户 × 文章的事务内重新读取正文并校验 anchor；重新验证失败、请求已中止均不写
+  L2。成功时删除该用户 × 文章下所有与新区间相交的旧项（含旧解析器版本），保留不相交项，再插入新项。
+  共享合法缓存可能已在 L2 事务失败前写入，这是文本级可复用结果，不属于用户数据。不同用户的项互不可见。
+- DELETE 只匹配 `user_id + article_id + item_id`；item 不存在或不属于当前用户时同样返回 `200` 与当前整层，
+  不泄露是否存在。删除不碰共享缓存、L1 画布与正文，也不改变 `canvas_version`。
+- 超时：LLM 默认 20 秒（`GRAMMAR_LLM_TIMEOUT_MS`，允许 100–23000ms）；parse 路由处理器上限 25 秒。
+  任一超时或请求中止按 `502` + `90004` 返回（若连接仍可写）。网关 `/read/` 超时保持 30 秒。
+
+### 6.9 未实现端点（P1）
+
+`POST /read/articles/import`（粘贴导入）尚未实现，字段与错误码在实现落地时补进本节；当前调用方按
+`404` 处理即可。旧 `POST /read/articles/{article_uid}/sentences/{idx}/parse` 占位已由 §6.8 取代并移除。
+
+### 6.10 生词率口径（唯一实现点 `services/read-service/src/domain/rate.ts`）
 
 - **分母**：文章去重后的 lemma 数，**包含词库查不到的 OOV**（用 `lemma_index` 当分母会系统性低估）。
 - **分子**：用户没有学习状态的词元 + 状态为 `last_result=again` 的词元；`hard` / `good` / `easy` 都算「已学」。
@@ -668,7 +745,7 @@ word-service 不可用或超时 → `502` + `90003`（**本端点不降级**：�
 - **分级**（边界右闭，PRD §4.3）：`≤3%` easy、`≤7%` moderate、`≤12%` challenging、`>12%` hard；`new_word_rate` 为 `null` 时分级为 `null`。
 - **推荐带**（PRD §4.1，待 B-3 拍板）：2%–5%，常量为 `RECOMMEND_BAND`，改区间只改这一处。
 
-### 6.10 探活
+### 6.11 探活
 
 | 端点 | 响应 `data` | 失败 |
 |---|---|---|
@@ -687,7 +764,7 @@ word-service 不可用或超时 → `502` + `90003`（**本端点不降级**：�
 | GET | `/reading` | P1，⛔阻塞 | 数据源未就绪，**未冻结字段、不注册路由**，见 §7.5 |
 | GET | `/model/effect` | P2，⛔阻塞 | 无可用标识与模型，**未冻结字段、不注册路由**，见 §7.5 |
 
-`stats-service` 只通过内部接口拉数据聚合，不写业务库；P0 也不读写自己的 `svc_stats.daily_snapshots`，现算不落快照（见 [DB §6](03-db-schema.md#6-svc_stats统计服务库)）。未实现的保留路径不返回 HTTP 200 的空壳，路由不注册（按 §6.8 的 404 处理）。
+`stats-service` 只通过内部接口拉数据聚合，不写业务库；P0 也不读写自己的 `svc_stats.daily_snapshots`，现算不落快照（见 [DB §6](03-db-schema.md#6-svc_stats统计服务库)）。未实现的保留路径不返回 HTTP 200 的空壳，路由不注册（按 §6.9 的 404 处理）。
 
 ### 7.1 鉴权、时区与错误
 

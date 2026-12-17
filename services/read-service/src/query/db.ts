@@ -3,7 +3,7 @@ import pg from 'pg';
 import type { Config } from '../config.js';
 
 /**
- * 四张已有表的类型（`db/baseline/05-svc_read.sql`）。
+ * 表类型（`db/baseline/05-svc_read.sql`）。
  * bigint 在 pg 驱动里是 **string**，照实写，不假装是 number。
  */
 type TimestampColumn = ColumnType<Date, string | Date | undefined, string | Date>;
@@ -46,19 +46,33 @@ export type ReadingLogsTable = {
   created_at: TimestampColumn;
 };
 
-export type SentenceParseCacheTable = {
+export type GrammarParseCacheTable = {
+  text_hash: string;
+  parser_version: string;
+  result_json: ColumnType<unknown, unknown, unknown>;
+  created_at: TimestampColumn;
+};
+
+export type UserArticleGrammarItemsTable = {
   id: ColumnType<string, never, never>;
+  item_id: string;
+  user_id: ColumnType<string, string, never>;
   article_id: ColumnType<string, string, never>;
-  sentence_idx: number;
-  parse_json: ColumnType<unknown, unknown, unknown>;
-  parsed_at: TimestampColumn;
+  anchor: ColumnType<unknown, unknown, unknown>;
+  anchor_hash: string;
+  text_hash: string;
+  parser_version: string;
+  result_json: ColumnType<unknown, unknown, unknown>;
+  created_at: TimestampColumn;
+  updated_at: TimestampColumn;
 };
 
 export type Database = {
   articles: ArticlesTable;
   user_article_canvases: UserArticleCanvasesTable;
   reading_logs: ReadingLogsTable;
-  sentence_parse_cache: SentenceParseCacheTable;
+  grammar_parse_cache: GrammarParseCacheTable;
+  user_article_grammar_items: UserArticleGrammarItemsTable;
 };
 
 export function createPool(config: Config): pg.Pool {

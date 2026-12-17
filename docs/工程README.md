@@ -49,7 +49,7 @@
 
 当前后端 7 个服务与开发期网关已部署；状态和验收证据看 [docs/05-progress.md](05-progress.md)，字段契约看 [docs/02-api-contract.md](02-api-contract.md)，各服务本地启动见 [services/](../services/) 下各自的 README。
 
-前端开发从 [docs/09-前端接口冻结清单.md](09-前端接口冻结清单.md) 开始：其中列了已上线接口、缺口，以及当前网关的同源/CORS/请求体限制。机器可读快照的覆盖范围见 [docs/api/README.md](api/README.md)。
+前端开发从 [docs/09-前端接口冻结清单.md](09-前端接口冻结清单.md) 开始：其中列了已上线接口、缺口，以及当前网关的同源/CORS/请求体限制。机器可读快照的覆盖范围见 [docs/api/README.md](api/README.md)。阅读画布与 L2 语法拆分前端见 [apps/reader](../apps/reader/README.md)。
 
 > `scripts/dev-up.ps1` 与 `scripts/smoke_srs.py` 是 v1 Python 过渡期的本地脚本，不再代表当前 Go v2 的启动或冒烟方式；不要按旧脚本判断当前服务能否启动。
 

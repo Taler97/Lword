@@ -1,0 +1,345 @@
+import { createHash } from 'node:crypto';
+import { parseBody } from './body.js';
+
+export const MAX_GRAMMAR_TEXT_LENGTH = 2000;
+export const MAX_GRAMMAR_LABELS = 200;
+
+/** 封闭词表：具体成分 / 从句名，不接受泛化「从句」「短语」。 */
+export const GRAMMAR_TAGS = [
+  '主语',
+  '谓语',
+  '宾语',
+  '定语',
+  '状语',
+  '补语',
+  '表语',
+  '系动词',
+  '主语从句',
+  '宾语从句',
+  '表语从句',
+  '同位语从句',
+  '定语从句',
+  '状语从句',
+] as const;
+
+export type GrammarTag = (typeof GRAMMAR_TAGS)[number];
+const TAG_SET: ReadonlySet<string> = new Set(GRAMMAR_TAGS);
+
+export type GrammarPosition = { para_idx: number; sentence_idx: number; offset: number };
+export type GrammarAnchor = { start: GrammarPosition; end: GrammarPosition };
+export type GrammarLabel = { tag: GrammarTag; start: number; end: number };
+export type GrammarResult = { translation_zh: string; labels: GrammarLabel[] };
+
+/** 用户 L2 行中参与校验 / 返回的部分；数据库行还带时间等审计字段。 */
+export type GrammarStoredItem = {
+  item_id: string;
+  anchor: unknown;
+  text_hash: string;
+  parser_version: string;
+  result_json: unknown;
+};
+
+export type GrammarLayerItem = {
+  item_id: string;
+  anchor: GrammarAnchor;
+  text_hash: string;
+  parser_version: string;
+  translation_zh: string;
+  labels: GrammarLabel[];
+};
+
+export type GrammarLayer = {
+  version: 1;
+  parser_version: string;
+  items: GrammarLayerItem[];
+  stale_item_count: number;
+};
+
+export type GrammarValidationReason = 'anchor' | 'input_limit' | 'output';
+
+export class GrammarValidationError extends Error {
+  constructor(
+    readonly reason: GrammarValidationReason,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'GrammarValidationError';
+  }
+}
+
+export function sha256Hex(text: string): string {
+  return createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+export function comparePosition(a: GrammarPosition, b: GrammarPosition): number {
+  return a.para_idx - b.para_idx || a.sentence_idx - b.sentence_idx || a.offset - b.offset;
+}
+
+/** 规范化六元组 → SHA-256；只用于唯一约束 / 快速比较，不对外返回。 */
+export function anchorHash(anchor: GrammarAnchor): string {
+  return sha256Hex(
+    JSON.stringify([
+      anchor.start.para_idx,
+      anchor.start.sentence_idx,
+      anchor.start.offset,
+      anchor.end.para_idx,
+      anchor.end.sentence_idx,
+      anchor.end.offset,
+    ]),
+  );
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
+  const actual = Object.keys(value);
+  return actual.length === keys.length && keys.every((key) => Object.prototype.hasOwnProperty.call(value, key));
+}
+
+function parsePosition(value: unknown): GrammarPosition | null {
+  if (!isPlainObject(value) || !exactKeys(value, ['para_idx', 'sentence_idx', 'offset'])) {
+    return null;
+  }
+  const { para_idx, sentence_idx, offset } = value;
+  if (![para_idx, sentence_idx, offset].every((part) => Number.isSafeInteger(part) && (part as number) >= 0)) {
+    return null;
+  }
+  return { para_idx: para_idx as number, sentence_idx: sentence_idx as number, offset: offset as number };
+}
+
+/** 只解析规范化 anchor 结构（不访问正文）；DB 里坏 anchor 返回 null。 */
+export function parseGrammarAnchor(value: unknown): GrammarAnchor | null {
+  if (!isPlainObject(value) || !exactKeys(value, ['start', 'end'])) {
+    return null;
+  }
+  const start = parsePosition(value.start);
+  const end = parsePosition(value.end);
+  if (!start || !end || comparePosition(start, end) >= 0) {
+    return null;
+  }
+  return { start, end };
+}
+
+export type AnchorResolution =
+  | { ok: true; anchor: GrammarAnchor; text: string }
+  | { ok: false; message: string };
+
+/**
+ * 纯函数：先验证位置 / 长度 / 形状，再从当前 body 逐句取文本（不 trim、不补空格）。
+ * v1 只接受整句或整段；任意连续两句 / 跨段都按 anchor 非法处理。
+ */
+export function resolveAnchor(bodyInput: unknown, anchorInput: unknown): AnchorResolution {
+  if (!isPlainObject(anchorInput) || !exactKeys(anchorInput, ['start', 'end'])) {
+    return { ok: false, message: 'anchor must have exactly start and end' };
+  }
+  const start = parsePosition(anchorInput.start);
+  const end = parsePosition(anchorInput.end);
+  if (!start || !end) {
+    return { ok: false, message: 'anchor positions must contain non-negative integer para_idx, sentence_idx and offset' };
+  }
+  if (comparePosition(start, end) >= 0) {
+    return { ok: false, message: 'anchor start must be before end' };
+  }
+  const body = parseBody(bodyInput);
+  if (start.para_idx !== end.para_idx) {
+    return { ok: false, message: 'v1 grammar anchor cannot span paragraphs' };
+  }
+  const paragraph = body.paragraphs[start.para_idx];
+  if (!paragraph) {
+    return { ok: false, message: 'anchor paragraph out of range' };
+  }
+  const startSentence = paragraph.sentences[start.sentence_idx];
+  const endSentence = paragraph.sentences[end.sentence_idx];
+  if (!startSentence || !endSentence) {
+    return { ok: false, message: 'anchor sentence out of range' };
+  }
+  if (start.offset > startSentence.text.length || end.offset > endSentence.text.length) {
+    return { ok: false, message: 'anchor offset out of range' };
+  }
+
+  const sameSentence = start.sentence_idx === end.sentence_idx;
+  const wholeSentence = start.offset === 0 && end.offset === endSentence.text.length;
+  const lastSentence = paragraph.sentences.length - 1;
+  const wholeParagraph =
+    start.sentence_idx === 0 &&
+    start.offset === 0 &&
+    end.sentence_idx === lastSentence &&
+    end.offset === endSentence.text.length;
+
+  if (sameSentence) {
+    if (!wholeSentence) {
+      return { ok: false, message: 'v1 grammar only accepts a whole sentence or a whole paragraph' };
+    }
+  } else if (!wholeParagraph) {
+    return { ok: false, message: 'v1 grammar only accepts a whole sentence or a whole paragraph' };
+  }
+
+  let text = '';
+  if (sameSentence) {
+    text = startSentence.text.slice(start.offset, end.offset);
+  } else {
+    text += startSentence.text.slice(start.offset);
+    for (let index = start.sentence_idx + 1; index < end.sentence_idx; index += 1) {
+      text += paragraph.sentences[index].text;
+    }
+    text += endSentence.text.slice(0, end.offset);
+  }
+  if (text.length === 0) {
+    return { ok: false, message: 'anchor selects empty text' };
+  }
+  return {
+    ok: true,
+    anchor: { start: { ...start }, end: { ...end } },
+    text,
+  };
+}
+
+export function validateAnchor(body: unknown, anchor: unknown): { anchor: GrammarAnchor; text: string } {
+  const resolved = resolveAnchor(body, anchor);
+  if (!resolved.ok) {
+    throw new GrammarValidationError('anchor', resolved.message);
+  }
+  return { anchor: resolved.anchor, text: resolved.text };
+}
+
+export function assertTextLength(text: string): void {
+  if (text.length > MAX_GRAMMAR_TEXT_LENGTH) {
+    throw new GrammarValidationError(
+      'input_limit',
+      `grammar text exceeds ${MAX_GRAMMAR_TEXT_LENGTH} UTF-16 code units`,
+    );
+  }
+}
+
+/**
+ * 严格校验模型输出；任何额外字段、非法 tag、越界 / 交叉 / 半词边界都拒绝。
+ * 通过后按 (start asc, end desc, tag) 规范化排序并 trim 翻译。
+ */
+export function validateGeneratedResult(value: unknown, text: string): GrammarResult {
+  if (!isPlainObject(value) || !exactKeys(value, ['translation_zh', 'labels'])) {
+    throw new GrammarValidationError('output', 'grammar output must contain exactly translation_zh and labels');
+  }
+  if (typeof value.translation_zh !== 'string' || value.translation_zh.trim().length === 0) {
+    throw new GrammarValidationError('output', 'translation_zh must be a non-empty string');
+  }
+  if (!Array.isArray(value.labels)) {
+    throw new GrammarValidationError('output', 'labels must be an array');
+  }
+  if (value.labels.length > MAX_GRAMMAR_LABELS) {
+    throw new GrammarValidationError('output', `labels exceeds ${MAX_GRAMMAR_LABELS} entries`);
+  }
+
+  // 英文词元区间只用于边界检查；连字符 / 标点本身不是词的一部分，允许在其处断开。
+  const wordTokens: Array<{ start: number; end: number }> = [];
+  for (const match of text.matchAll(/[A-Za-z]+(?:['’][A-Za-z]+)*/g)) {
+    const start = match.index ?? 0;
+    wordTokens.push({ start, end: start + match[0].length });
+  }
+  const crossesWordBoundary = (boundary: number): boolean =>
+    wordTokens.some((token) => token.start < boundary && boundary < token.end);
+
+  const labels: GrammarLabel[] = [];
+  const seenSpans = new Set<string>();
+  for (const raw of value.labels) {
+    if (!isPlainObject(raw) || !exactKeys(raw, ['tag', 'start', 'end'])) {
+      throw new GrammarValidationError('output', 'each label must contain exactly tag, start and end');
+    }
+    const { tag, start, end } = raw;
+    if (typeof tag !== 'string' || !TAG_SET.has(tag)) {
+      throw new GrammarValidationError('output', 'label tag is not in the closed grammar vocabulary');
+    }
+    if (!Number.isInteger(start) || !Number.isInteger(end)) {
+      throw new GrammarValidationError('output', 'label start/end must be integers');
+    }
+    const from = start as number;
+    const to = end as number;
+    if (from < 0 || to > text.length || from >= to) {
+      throw new GrammarValidationError('output', 'label range is outside the selected text');
+    }
+    const slice = text.slice(from, to);
+    if (slice.length === 0 || slice.trim().length === 0) {
+      throw new GrammarValidationError('output', 'label range must cover non-whitespace text');
+    }
+    if (crossesWordBoundary(from) || crossesWordBoundary(to)) {
+      throw new GrammarValidationError('output', 'label boundary splits an English word');
+    }
+    const spanKey = `${from}:${to}`;
+    if (seenSpans.has(spanKey)) {
+      throw new GrammarValidationError('output', 'only one label is allowed per span');
+    }
+    seenSpans.add(spanKey);
+    labels.push({ tag: tag as GrammarTag, start: from, end: to });
+  }
+
+  for (let i = 0; i < labels.length; i += 1) {
+    for (let j = i + 1; j < labels.length; j += 1) {
+      const a = labels[i];
+      const b = labels[j];
+      const crossing =
+        (a.start < b.start && b.start < a.end && a.end < b.end) ||
+        (b.start < a.start && a.start < b.end && b.end < a.end);
+      if (crossing) {
+        throw new GrammarValidationError('output', 'label ranges may be disjoint or nested, not crossing');
+      }
+    }
+  }
+
+  labels.sort((a, b) => a.start - b.start || b.end - a.end || (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0));
+  return { translation_zh: value.translation_zh.trim(), labels };
+}
+
+export function overlaps(a: GrammarAnchor, b: GrammarAnchor): boolean {
+  return comparePosition(a.start, b.end) < 0 && comparePosition(b.start, a.end) < 0;
+}
+
+/**
+ * GET / 写后返回共用的整层构建：当前 parser_version + 当前正文重建 + hash 都对才展示。
+ * 其余行保留在库中，只贡献 stale_item_count。
+ */
+export function buildGrammarLayer(
+  body: unknown,
+  rows: readonly GrammarStoredItem[],
+  parserVersion: string,
+): GrammarLayer {
+  const items: GrammarLayerItem[] = [];
+  let stale = 0;
+  for (const row of rows) {
+    if (row.parser_version !== parserVersion) {
+      stale += 1;
+      continue;
+    }
+    const resolved = resolveAnchor(body, row.anchor);
+    if (!resolved.ok || sha256Hex(resolved.text) !== row.text_hash) {
+      stale += 1;
+      continue;
+    }
+    let result: GrammarResult;
+    try {
+      result = validateGeneratedResult(row.result_json, resolved.text);
+    } catch {
+      stale += 1;
+      continue;
+    }
+    items.push({
+      item_id: row.item_id,
+      anchor: resolved.anchor,
+      text_hash: row.text_hash,
+      parser_version: row.parser_version,
+      translation_zh: result.translation_zh,
+      labels: result.labels,
+    });
+  }
+  items.sort(
+    (a, b) =>
+      comparePosition(a.anchor.start, b.anchor.start) ||
+      comparePosition(a.anchor.end, b.anchor.end) ||
+      (a.item_id < b.item_id ? -1 : a.item_id > b.item_id ? 1 : 0),
+  );
+  return { version: 1, parser_version: parserVersion, items, stale_item_count: stale };
+}

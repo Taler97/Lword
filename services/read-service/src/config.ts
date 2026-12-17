@@ -15,6 +15,10 @@ const EnvSchema = z.object({
   SERVICE_CLIENT_SECRET: z.string().min(1).optional(),
   WORD_TIMEOUT_MS: z.coerce.number().int().min(100).default(2000),
   SRS_TIMEOUT_MS: z.coerce.number().int().min(100).default(3000),
+  /** 语法拆分固定绑定 deepseek-chat（见 domain/grammar-version.ts），模型 ID 不走环境变量。 */
+  GRAMMAR_LLM_BASE_URL: z.string().url().default('https://api.deepseek.com'),
+  GRAMMAR_LLM_API_KEY: z.string().min(1).optional(),
+  GRAMMAR_LLM_TIMEOUT_MS: z.coerce.number().int().min(100).max(23_000).default(20_000),
   READING_WPM: z.coerce.number().int().min(50).max(400).default(130),
   RATE_CACHE_TTL_MS: z.coerce.number().int().min(0).default(60_000),
   DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(50).default(10),
@@ -39,6 +43,9 @@ export type Config = {
   serviceClientSecret: string | null;
   wordTimeoutMs: number;
   srsTimeoutMs: number;
+  grammarLlmBaseUrl: string;
+  grammarLlmApiKey: string | null;
+  grammarLlmTimeoutMs: number;
   readingWpm: number;
   rateCacheTtlMs: number;
   databasePoolMax: number;
@@ -73,6 +80,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     serviceClientSecret: e.SERVICE_CLIENT_SECRET ?? null,
     wordTimeoutMs: e.WORD_TIMEOUT_MS,
     srsTimeoutMs: e.SRS_TIMEOUT_MS,
+    grammarLlmBaseUrl: e.GRAMMAR_LLM_BASE_URL,
+    grammarLlmApiKey: e.GRAMMAR_LLM_API_KEY ?? null,
+    grammarLlmTimeoutMs: e.GRAMMAR_LLM_TIMEOUT_MS,
     readingWpm: e.READING_WPM,
     rateCacheTtlMs: e.RATE_CACHE_TTL_MS,
     databasePoolMax: e.DATABASE_POOL_MAX,

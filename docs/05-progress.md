@@ -1,7 +1,7 @@
 # 05 · 进度看板
 
 > **唯一事实来源。** 每次 PR 顺手改自己那一行，review 时进度自动同步，不用开会问"你做到哪了"。
-> 最后更新：2026-12-17 11:56 CST（§1.15 学习流程设计稿更新为 v2，含 HTML 骨架，待评审）｜维护：两人共同
+> 最后更新：2026-12-17 20:53 CST（§1.16 阅读画布 + L2 语法拆分本地实现与测试，待部署）｜维护：两人共同
 
 ## 0. 图例与"完成"的判定标准
 
@@ -25,7 +25,7 @@
 | word-service | B | ✅ | ✅ 4 表（v2 重建） | ✅ 17,178 词 / 8 词书 / 71,434 例句 / 21,723 关系 / 3,713 词素 | ✅ TS/Fastify/Kysely：详情/搜索/内部接口 + EdDSA/JWKS + service scope + 统一信封；59 passed / 8 skipped（67 用例） | ✅ 已部署并与 srs 真实抽词/查词联通；网关 `/words/*` | ✅ B 机 systemd（`word-service.service`，127.0.0.1:3002，网关 `/words/*`；见 §1.9） | B |
 | srs-service | A | ✅ | ✅ 5 表（v2：books/user_words/review_records/daily_draws/notebook_entries） | ✅ 8 本书（v2 装载） | ✅ v2 Go 已合并 PR #58：读写 5 张 v2 表，领域/仓储测试与真实 PostgreSQL 用例通过；生词本实现见 §1.13 | ✅ 主链路真实：选书→抽 20 词→首评→到期复习→评分→train 推进间隔；word 停机仍可复习、train 停机降级不推进；生词本 list/add/delete 经网关真实通过（69/69，§1.13）。已批准 D2/D6 不创建学习记录、不进入复习队列，原 P0 第2条仍不称全通过；降级样本标识待决策 | ✅ B 机 systemd（srs-service.service，127.0.0.1:8003，网关 /srs/*；见 §1.8/§1.9/§1.13） | A |
 | train-service | A | ✅ | ✅ 3 表 | ✅ `fsrs_params_universal` v1（FSRS-6 / 21 权重） | ✅ FSRS-6 + compute/params、switch/import + EdDSA 服务鉴权；54 passed / 4 skipped（无库） | ✅ 真实复习提交触发 compute 并推进间隔；写入接口生产已关闭（403/40005） | ✅ B 机 systemd（`train-service.service`，127.0.0.1:8005；仅回环，不经网关；见 §1.9） | A |
-| read-service | B | ✅ | ✅ 4 表（`articles` 加 `author`/`source_url`/`license`） | ✅ 55 篇公版文章（4 级） | ✅ TS/Fastify/Kysely：8 接口 + EdDSA/JWKS + service token 自取 + 统一信封/降级；86 passed / 6 skipped（92 用例），typecheck/build 通过 | ✅ 8/8 接口真实可用；生词本改走 srs internal add 并经网关验收（69/69，§1.13；D2/D6 不进入复习队列，原始 P0 第2条仍不称全通过） | ✅ B 机 systemd（`read-service.service`，127.0.0.1:3003，网关 `/read/*`；旧 8010 实例已替换；见 §1.9/§1.13） | B |
+| read-service | B | ✅ | ✅ 5 表（`articles` 加 `author`/`source_url`/`license`；新增 `grammar_parse_cache`、`user_article_grammar_items`，baseline/migration 已回放） | ✅ 55 篇公版文章（4 级） | ✅ TS/Fastify/Kysely：8 P0 接口 + 3 条 L2 语法接口 + EdDSA/JWKS + service token + 统一信封/降级；113 passed / 6 skipped（119 用例），typecheck/build 通过；阅读画布与语法前端在 `apps/reader` | ✅ 8/8 接口真实可用；生词本改走 srs internal add 并经网关验收（69/69，§1.13；D2/D6 不进入复习队列，原始 P0 第2条仍不称全通过）。语法拆分与阅读画布待部署 / 真实链路验收（§1.16） | ✅ B 机 systemd（`read-service.service`，127.0.0.1:3003，网关 `/read/*`；旧 8010 实例已替换；见 §1.9/§1.13；§1.16 的新版本尚未上线） | B |
 | stats-service | A | ✅ P0 设计已合并（[设计稿](../services/stats-service/design/stats-service-设计稿.md)；docs/02 §7 字段级定义） | ✅ 1 表（P0 不读不写，见 docs/03 §6） | — | ✅ Python 3.12 / FastAPI + asyncpg：P0 today/curve、EdDSA 用户鉴权、service token 取 SRS；109 passed | ✅ `/stats/today`、`/stats/learning/curve` 经网关真实数据 | ✅ B 机 systemd（`stats-service.service`，127.0.0.1:8004，网关 `/stats/*`；见 §1.10） | A |
 
 > 负责人按 [04-dev-handbook.md](04-dev-handbook.md) 第 1 节填的 A/B 代号，**请两位确认后替换成名字**。
@@ -167,6 +167,15 @@
 - **触发/范围**：主链路 UX 讨论定稿「一条学习流程、三条队列、用户只设一个数 N」；v2 把新词学习与队尾首次回忆纳入。更新 [20-学习流程设计稿 v2](20-学习流程设计稿.md)、配图 [SVG](img/20-study-flow.svg)，新增 [可点击 HTML 骨架](20-学习流程骨架/index.html)；只改文档，**不改代码、契约、DDL、seed 或部署**。阅读链路不在本稿。
 - **定稿要点（v2）**：待复习队列 / 新词队列 → 今日任务队列（当地自然日首次进入时构建、当天固定，总量 ≤ N）；顺序 复习段 → 新词学习段 → 队尾回看段。新词学习只学，学完入队尾「待首次回忆」，不占新名额、不写 FSRS；队尾首次回忆三档（没想起 → again / 想得费劲 → hard / 直接想起 → good），这是 `state_before=null` 的首次评分，得到 S0/D0，`next_review_at`=当地次日 00:00；Again 也写，不计「记住」、当天不重测、次日到期。复习评「忘记」仍回队尾，离开时用最后一次评分送 FSRS；当天没做完的 N 不滚存。
 - **待评审**：评审通过后再同步 [00-PRD](00-PRD.md)、[06-fsrs](06-fsrs.md)、[02-api-contract](02-api-contract.md)、[09 前端接入索引](09-前端接口冻结清单.md) 与实现；本轮不改现行契约。§3 无新增阻塞。
+
+### 1.16 阅读画布与 L2 语法拆分本地实现（2026-12-17，待部署）
+
+- **范围与依据**：按 [22-阅读画布与语法拆分实施设计稿](22-阅读画布与语法拆分实施设计稿.md) 实现阅读器前端与 read-service L2；不改 FSRS/SRS 调度，不新增 L3、自动收集或第三方标注插件。
+- **数据层**：新增 `svc_read.grammar_parse_cache`（共享 `(text_hash,parser_version)` 结果缓存）与 `user_article_grammar_items`（用户×文章 L2，`item_id`、anchor/hash、版本、结果 JSON）；migration [202612172010__read__grammar_layers.sql](../db/migrations/202612172010__read__grammar_layers.sql) 与 [05-svc_read baseline](../db/baseline/05-svc_read.sql) 同步。临时 PostgreSQL 回放了空库 baseline、旧 baseline + migration，结构与对象数一致；未动 B 机真库。
+- **后端**：`read-service` 现有 8 条 P0 + 3 条 L2（GET 整层、POST 按选区拆分、DELETE 幂等）；LLM 走 OpenAI 兼容 Chat Completions，固定 `deepseek-chat`、`response_format:{"type":"json_object"}`、单次调用无自动重试，20s 上游超时 / 25s 路由上限；缓存、严格 JSON schema 校验、旧项相交替换与正文变更淘汰均在服务端。API/字段/错误码见 [docs/02 §6.8](02-api-contract.md#68-语法拆分l2get--post--delete)，表结构见 [docs/03 §5.4–§5.5](03-db-schema.md)。
+- **前端**：[apps/reader](../apps/reader/README.md)（React+TypeScript+Vite，base `/reader/`）提供文章列表、阅读页、真实 DOM 正文 + 同坐标系 SVG 层、L0/L1/L2 图层开关、画布工具、自动保存/409 冲突、选区整句/整段扩展与显式语法解析（30s 客户端中止），异常不吞 L1 数据。交互编辑范围为文本高亮，其他既有标注类型只读渲染并原样保留。
+- **验证**：read-service `vitest` **113 passed / 6 skipped（119）**，`typecheck`、`build` 通过；新增语法领域 11、LLM 客户端 2、HTTP 契约 14 用例。`apps/reader` Vitest **63 passed（8 文件）**，`typecheck`、`build` 通过；Playwright 用本机 Edge 与模拟同源接口跑 **5 passed**（登录/原 History、选区与单飞/重开、失败保留旧层/重试、overlay 几何对齐、409 两动作）。未调用真实 LLM / B 机网关，不宣称已部署。
+- **配置/上线待办**：新增 `GRAMMAR_LLM_BASE_URL`、`GRAMMAR_LLM_API_KEY`、`GRAMMAR_LLM_TIMEOUT_MS` 已进 [env 示例](../services/read-service/deploy/read-service.env.example)；上线前需在受保护 env 配真实 key，并部署 `/reader/` 静态站（不新增 CORS）。
 
 ## 2. 交汇接口（改动必须双方确认）
 
