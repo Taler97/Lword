@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>04 队尾首次回忆 · 学习流程骨架 v2</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <a href="index.html">骨架总览</a>
+  <a href="01-today.html">01 今日</a>
+  <a href="02-review.html">02 复习段</a>
+  <a href="03-new-word.html">03 新词学习</a>
+  <a href="04-tail-recall.html" aria-current="page">04 队尾回看</a>
+  <a href="05-finish.html">05 今日结束</a>
+</header>
+
+<p class="kicker">04 · 队尾回看</p>
+<h1>队尾轮到它：新词首次回忆</h1>
+<p class="progress" id="progress">今日已记住 0 / 20 · 队尾回看 · 新词待首次回忆</p>
+<p class="note">这是今天在<strong>新词学习段</strong>学过的词。现在才第一次回忆：先看词想义，再显示答案。</p>
+
+<div class="card">
+  <p class="word" lang="en">abandon</p>
+  <p class="small">先别点开答案，在脑子里想它的意思。</p>
+  <button id="show-answer" type="button">显示答案</button>
+
+  <div id="answer" hidden>
+    <p><span class="phonetic">/əˈbændən/</span> · v. 放弃；抛弃；离弃</p>
+    <p>例句：They had to abandon the plan because of the storm.</p>
+    <p class="small">这是新词的<strong>第一次回忆，不是复习</strong>。只评价这一次回忆：</p>
+    <div class="choices" role="group" aria-label="新词首次回忆三档">
+      <button type="button" data-first="again"><span class="choice-label">没想起</span><span class="choice-sub">again (1)</span></button>
+      <button type="button" data-first="hard"><span class="choice-label">想得费劲</span><span class="choice-sub">hard (2)</span></button>
+      <button type="button" data-first="good"><span class="choice-label">直接想起</span><span class="choice-sub">good (3)</span></button>
+    </div>
+    <p class="small">只用这三档，没有「简单」。</p>
+  </div>
+
+  <div id="outcome" class="message" role="status" hidden></div>
+  <div id="next-actions" hidden>
+    <p><a class="btn" href="05-finish.html">走到今日结束 →</a> <a class="btn" href="04-tail-recall.html">重放本页</a></p>
+  </div>
+</div>
+
+<div class="card">
+  <h2>队尾有两类词，各用各的按钮</h2>
+  <ul>
+    <li><strong>A · 复习忘记回流</strong>：复习四档（忘记 / 困难 / 良好 / 简单）。</li>
+    <li><strong>B · 新词待首次回忆</strong>：三档（没想起 / 想得费劲 / 直接想起）——本页演示这一种。</li>
+  </ul>
+  <p class="small">两类共用同一个队尾，先到先看，可以穿插；不要把新词首次回忆套进复习四档。</p>
+</div>
+
+<p class="small"><a href="03-new-word.html">← 上一段：新词学习</a> · <a href="index.html">骨架总览</a></p>
+<noscript><p class="small">需要启用 JavaScript 才能查看评分后的结果。</p></noscript>
+
+<footer>队尾回看 · 示例词 abandon（今天学的新词）· 首次回忆三档</footer>
+<script>
+  (function () {
+    var show = document.getElementById('show-answer');
+    var answer = document.getElementById('answer');
+    var outcome = document.getElementById('outcome');
+    var next = document.getElementById('next-actions');
+    var progress = document.getElementById('progress');
+    var messages = {
+      again: '<p><strong>已写入首次评分：没想起 → Again（1）。</strong></p><p>已用 <code>state_before = null</code> 的首次学习评分初始化 FSRS：<strong>S0 / D0 已写入</strong>，<code>next_review_at</code> = 当地次日 00:00（沿用 no_same_day_review）。</p><p>今日「记住」不 +1（仍是 <strong>0 / 20</strong>）；今天不重测、不回队尾；不再回新词池，明天按到期进入待复习队列。</p>',
+      hard: '<p><strong>已写入首次评分：想得费劲 → Hard（2）。</strong></p><p>已用 <code>state_before = null</code> 的首次学习评分初始化 FSRS：<strong>S0 / D0 已写入</strong>，<code>next_review_at</code> = 当地次日 00:00。</p><p>今日「记住」+1：<strong>1 / 20</strong>。这个词离开今日任务队列。</p>',
+      good: '<p><strong>已写入首次评分：直接想起 → Good（3）。</strong></p><p>已用 <code>state_before = null</code> 的首次学习评分初始化 FSRS：<strong>S0 / D0 已写入</strong>，<code>next_review_at</code> = 当地次日 00:00。</p><p>今日「记住」+1：<strong>1 / 20</strong>。这个词离开今日任务队列。</p>'
+    };
+    show.addEventListener('click', function () {
+      answer.hidden = false;
+      show.hidden = true;
+    });
+    var buttons = document.querySelectorAll('[data-first]');
+    buttons.forEach(function (button) {
+      button.addEventListener('click', function () {
+        var result = button.getAttribute('data-first');
+        buttons.forEach(function (b) { b.disabled = true; });
+        outcome.innerHTML = messages[result];
+        outcome.hidden = false;
+        next.hidden = false;
+        if (result !== 'again') {
+          progress.textContent = '今日已记住 1 / 20 · 队尾回看 · 新词首次回忆已评分';
+        }
+      });
+    });
+  })();
+</script>
+</body>
+</html>

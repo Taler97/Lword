@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>05 今日结束 · 学习流程骨架 v2</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <a href="index.html">骨架总览</a>
+  <a href="01-today.html">01 今日</a>
+  <a href="02-review.html">02 复习段</a>
+  <a href="03-new-word.html">03 新词学习</a>
+  <a href="04-tail-recall.html">04 队尾回看</a>
+  <a href="05-finish.html" aria-current="page">05 今日结束</a>
+</header>
+
+<p class="kicker">05 · 今日结束</p>
+<h1>今日结束：记住 17 / 20</h1>
+<p class="progress">队列走空 · 今天提前结束 · 没用完的 3 不滚存 · 按当地自然日（X-User-TZ）</p>
+
+<div class="card">
+  <h2>这一组样例怎么走到 17</h2>
+  <table>
+    <thead><tr><th>今天发生</th><th>数量</th><th>日终结果</th></tr></thead>
+    <tbody>
+      <tr><td>复习完成</td><td>12</td><td>最后一次评分送 FSRS；今日记住 +12</td></tr>
+      <tr><td>新词首次回忆：Hard / Good</td><td>5</td><td>已写 S0 / D0；今日记住 +5；次日到期</td></tr>
+      <tr><td>新词首次回忆：Again</td><td>3</td><td>已写 S0 / D0；<strong>不 +1</strong>；次日到期；今天不重测</td></tr>
+      <tr><th colspan="2">今日已记住</th><th>17 / 20</th></tr>
+    </tbody>
+  </table>
+  <p class="note"><strong>记录 ≠ 记住。</strong>3 个 Again 的首次评分照实写了 FSRS 初始状态，但不算完成，占过的今日名额不补。今天队列已走空，所以 17 / 20 就结束；余下 3 不滚存。</p>
+</div>
+
+<h2>日终：其他没做完的怎么处理</h2>
+<table>
+  <thead><tr><th>日终状态</th><th>处理</th></tr></thead>
+  <tbody>
+    <tr><td>只学了、还没轮到首次回忆，或没学</td><td>没有 FSRS 状态；回新词池</td></tr>
+    <tr><td>复习评过「忘记」但当天没再完成</td><td>不送 FSRS；仍留在待复习队列（继续到期）</td></tr>
+    <tr><td>没复习的旧词</td><td>留在 FSRS 待复习队列</td></tr>
+    <tr><td>当天没用完的 N</td><td>不滚存</td></tr>
+    <tr><td>已评 Again 的新词</td><td>不回新词池；次日按到期进待复习队列</td></tr>
+  </tbody>
+</table>
+
+<p class="note">日切按当地自然日。第二天重新构建今日任务队列：照旧先取到期，再按余额补新词。当天退出再进不会重算今日队列。</p>
+
+<p><a class="btn" href="index.html">回到总览</a> <a class="btn" href="01-today.html">重看今日</a></p>
+<hr>
+<p class="small">对应资料：<a href="../20-学习流程设计稿.md">20 · 学习流程设计稿 v2</a> · <a href="../img/20-study-flow.svg">学习流程总览 SVG</a></p>
+
+<footer>示例：今日任务 20 = 复习 12 + 新词 8；今日已记住 17 / 20。</footer>
+</body>
+</html>

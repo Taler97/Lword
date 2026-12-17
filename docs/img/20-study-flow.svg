@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="850" viewBox="0 0 1600 850" role="img" aria-labelledby="sf-title sf-desc">
 <title id="sf-title">一条学习流程，三条队列</title>
-<desc id="sf-desc">学习流程设计稿总览：待复习队列与新词队列合成今日任务队列，复习段完成后是新词段与忘记回流段；当天没做完时只采已完成数据。</desc>
+<desc id="sf-desc">学习流程设计稿 v2 总览：待复习队列与新词队列合成今日任务队列，顺序为复习段、新词学习段、队尾回看段。新词只学，学完入队尾待首次回忆；队尾首次回忆三档初始化 FSRS，复习评忘记也回队尾。</desc>
 <style>
 text{font-family:"Microsoft YaHei","Noto Sans SC","Segoe UI",sans-serif;fill:#211d18}
 .card{fill:#fffdf8;stroke:#d8d0c1;stroke-width:1.5}
@@ -11,9 +11,9 @@ text{font-family:"Microsoft YaHei","Noto Sans SC","Segoe UI",sans-serif;fill:#21
 </style>
 <rect width="1600" height="850" fill="#f5f0e7"/>
 <g id="header">
-<text x="48" y="64" font-size="17" font-weight="700" fill="#8a3a2c" letter-spacing="1.2">20 · 学习流程设计稿 · 2026-12-17</text>
+<text x="48" y="64" font-size="17" font-weight="700" fill="#8a3a2c" letter-spacing="1.2">20 · 学习流程设计稿 v2 · 2026-12-17</text>
 <text x="48" y="141" font-size="62" font-weight="800">一条学习流程，三条队列</text>
-<text x="48" y="185" font-size="22" fill="#4c4438">用户只设一个数：<tspan fill="#8f2318" font-weight="700">每日「记住」上限 N</tspan>（默认 20）——复习 + 新词共用。完成一个词，才算 +1。</text>
+<text x="48" y="185" font-size="22" fill="#4c4438">用户只设一个数：<tspan fill="#8f2318" font-weight="700">每日「记住」上限 N</tspan>（默认 20），复习 + 新词共用。新词先学，队尾首次回忆才初始化 FSRS。</text>
 <rect x="1322" y="42" width="230" height="100" rx="12" fill="none" stroke="#8f2318" stroke-width="2"/>
 <text x="1437" y="84" font-size="24" font-weight="700" fill="#8f2318" text-anchor="middle">已定稿</text>
 <text x="1437" y="118" font-size="24" font-weight="700" fill="#8f2318" text-anchor="middle">待评审</text>
@@ -77,12 +77,13 @@ text{font-family:"Microsoft YaHei","Noto Sans SC","Segoe UI",sans-serif;fill:#21
 <text x="558" y="339" class="segsub">到期词 · 逾期优先 · 按到期时间升序</text>
 <rect x="540" y="372" width="448" height="78" rx="12" fill="#f7ead8"/>
 <rect x="540" y="372" width="7" height="78" rx="3" fill="#c06a3a"/>
-<text x="558" y="402" font-size="21" font-weight="800">新词段</text>
-<text x="558" y="429" class="segsub">只填余额 N − 到期复习数；复习满 N 则新词 0</text>
+<text x="558" y="402" font-size="21" font-weight="800">新词学习段</text>
+<text x="558" y="429" class="segsub">只填余额 N − 到期复习数；只学，不测，不写 FSRS</text>
 <rect x="540" y="462" width="448" height="78" rx="12" fill="#eee8dc"/>
 <rect x="540" y="462" width="7" height="78" rx="3" fill="#57463c"/>
-<text x="558" y="492" font-size="21" font-weight="800">忘记回流</text>
-<text x="558" y="519" class="segsub">评「忘记」→ 看答案 → 排到队尾（新词之后）</text>
+<text x="558" y="492" font-size="21" font-weight="800">队尾回看</text>
+<text x="558" y="514" class="segsub">A 复习「忘记」回流 → 复习四档</text>
+<text x="558" y="535" class="segsub">B 新词待首次回忆 → 三档：again / hard / good</text>
 <line x1="540" y1="552" x2="988" y2="552" stroke="#d7cbb9" stroke-dasharray="4 4"/>
 <text x="540" y="579" font-size="15" fill="#6f6356">例：N = 20 · 逾期 30 · 今日到期 20</text>
 <text x="540" y="600" font-size="15" font-weight="700" fill="#8f2318">→ 今日任务 20 = 复习 20 · 新词 0</text>
@@ -90,43 +91,45 @@ text{font-family:"Microsoft YaHei","Noto Sans SC","Segoe UI",sans-serif;fill:#21
 </g>
 <g id="learning-rules">
 <rect class="card" x="1088" y="222" width="464" height="338" rx="18"/>
-<text x="1110" y="252" font-size="15" font-weight="700" fill="#8f2318" letter-spacing="0.8">学习中</text>
-<text x="1110" y="290" font-size="20" font-weight="800">评「忘记」</text>
-<text x="1110" y="314" class="segsub">看答案 → 回今日任务队尾，不算完成</text>
-<line x1="1110" y1="332" x2="1530" y2="332" stroke="#d7cbb9" stroke-dasharray="4 4"/>
-<text x="1110" y="366" font-size="20" font-weight="800">困难 / 良好 / 简单</text>
-<text x="1110" y="390" class="segsub">离开队列 → 算完成</text>
-<text x="1110" y="428" font-size="16" font-weight="700">完成 = 用最后一次评分送 FSRS</text>
-<text x="1110" y="452" font-size="15.5" fill="#3e342b">「记住」+1 · 按词不按次 · 达到 N 即今日完成</text>
-<text x="1110" y="506" font-size="16" font-weight="700">今日 8 / 20</text>
-<rect x="1215" y="493" width="317" height="13" rx="6.5" fill="#e6dccd"/>
-<rect x="1215" y="493" width="126.8" height="13" rx="6.5" fill="#8f2318"/>
+<text x="1110" y="252" font-size="20" font-weight="800">复习段 · 复习四档</text>
+<text x="1110" y="279" class="segsub">忘记 → 看答案 → 回队尾，不算完成</text>
+<text x="1110" y="304" class="segsub">困难 / 良好 / 简单 → 离开时送 FSRS，记住 +1</text>
+<line x1="1110" y1="320" x2="1530" y2="320" stroke="#d7cbb9" stroke-dasharray="4 4"/>
+<text x="1110" y="350" font-size="20" font-weight="800">新词学习段 · 只学</text>
+<text x="1110" y="377" class="segsub">学完 → 队尾「待首次回忆」· 不占新名额</text>
+<text x="1110" y="402" class="segsub">不评分、不写 FSRS、不算「记住」</text>
+<line x1="1110" y1="418" x2="1530" y2="418" stroke="#d7cbb9" stroke-dasharray="4 4"/>
+<text x="1110" y="448" font-size="20" font-weight="800">队尾首次回忆 · 三档</text>
+<text x="1110" y="475" class="segsub">没想起 again · 想得费劲 hard · 直接想起 good</text>
+<text x="1110" y="500" font-size="15.5" fill="#3e342b">首次评分 = <tspan font-weight="700">state_before=null</tspan> 的 S0/D0</text>
+<text x="1110" y="524" class="segsub">三档都写 · Again 也写 · 不 +1 · 当天不重测 · 次日到期</text>
+<text x="1110" y="548" font-size="14.5" font-weight="700">按词不按次 · 达 N 或队列走空 → 今日结束</text>
 </g>
 <g id="today-done">
 <rect x="1088" y="574" width="464" height="86" rx="18" fill="#2b241d"/>
-<text x="1110" y="612" font-size="23" font-weight="800" fill="#fcf6e9">完成数 = N → 今日完成</text>
-<text x="1110" y="640" font-size="15" fill="#d9ccb8">当天没用完的 N 不滚存</text>
+<text x="1110" y="609" font-size="20" font-weight="800" fill="#fcf6e9">记录 ≠ 记住 · 队尾两类各用各的按钮</text>
+<text x="1110" y="638" font-size="15" fill="#d9ccb8">新词三档 Again 也写 S0/D0；不 +1，当天不重测</text>
 </g>
 <g id="day-end">
 <line x1="48" y1="672" x2="1552" y2="672" stroke="#2b241d" stroke-width="2"/>
 <text x="48" y="704" font-size="24" font-weight="800">当天没做完</text>
 <text x="184" y="704" font-size="16" fill="#6f6356">当地自然日切日</text>
 <rect class="tile" x="48.0" y="716" width="292.8" height="62" rx="12"/>
-<text x="62" y="741" font-size="18" font-weight="800">已完成</text>
-<text x="62" y="762" font-size="14.5" fill="#5c5145">最后一次评分送 FSRS</text>
+<text x="62" y="741" font-size="18" font-weight="800">复习已完成</text>
+<text x="62" y="762" font-size="14.5" fill="#5c5145">最后评分送 FSRS</text>
 <rect class="tile" x="350.8" y="716" width="292.8" height="62" rx="12"/>
 <text x="364.8" y="741" font-size="18" font-weight="800">忘记未完成</text>
 <text x="364.8" y="762" font-size="14.5" fill="#5c5145">不送 FSRS，仍留待复习</text>
 <rect class="tile" x="653.6" y="716" width="292.8" height="62" rx="12"/>
-<text x="667.6" y="741" font-size="18" font-weight="800">没学的新词</text>
-<text x="667.6" y="762" font-size="14.5" fill="#5c5145">回到新词池</text>
+<text x="667.6" y="741" font-size="18" font-weight="800">新词未首次回忆</text>
+<text x="667.6" y="762" font-size="14.5" fill="#5c5145">无 FSRS 状态 → 回新词池</text>
 <rect class="tile" x="956.4" y="716" width="292.8" height="62" rx="12"/>
 <text x="970.4" y="741" font-size="18" font-weight="800">没复习的旧词</text>
 <text x="970.4" y="762" font-size="14.5" fill="#5c5145">留在待复习队列</text>
 <rect class="tile" x="1259.2" y="716" width="292.8" height="62" rx="12"/>
 <text x="1273.2" y="741" font-size="18" font-weight="800">没用完的 N</text>
 <text x="1273.2" y="762" font-size="14.5" fill="#5c5145">不滚存</text>
-<text x="48" y="808" font-size="14" fill="#7a6e60">待复习 50（今日已排 20，还剩 30）｜今日任务 20 · 复习 20 · 新词 0</text>
+<text x="48" y="808" font-size="14" fill="#7a6e60">新词首次回忆评 Again：已写 S0/D0，不计「记住」，当天不再测，次日到期；不进新词池</text>
 <text x="1552" y="808" font-size="14" fill="#7a6e60" text-anchor="end">色阶：已逾期（深）→ 今日到期 → 未到期（浅）· 文字数字同时标注</text>
 </g>
 </svg>

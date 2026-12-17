@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>学习流程骨架 v2 · 总览</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <a href="index.html" aria-current="page">骨架总览</a>
+  <a href="01-today.html">01 今日</a>
+  <a href="02-review.html">02 复习段</a>
+  <a href="03-new-word.html">03 新词学习</a>
+  <a href="04-tail-recall.html">04 队尾回看</a>
+  <a href="05-finish.html">05 今日结束</a>
+</header>
+
+<p class="kicker">20 · 学习流程设计稿 v2 的 HTML 骨架 · 2026-12-17</p>
+<h1>一条学习流程，五步走完</h1>
+<p>评审用骨架：只有基础内容、按钮和最基本样式。不接后端，不是最终页面。</p>
+<p class="note">示例数据：N = 20，今日任务 20 = 复习 12 + 新词 8。待复习池 30 = 已逾期 5 + 今日到期 7 + 未到期 18。</p>
+
+<h2>v2 最重要的变化</h2>
+<ol class="steps">
+  <li><strong>新词学习段只学，不测。</strong> 没有「认识 / 不认识 / 模糊」，没有评分，也不写 FSRS。</li>
+  <li><strong>学完一个，就追加到今日任务队尾</strong>，状态是「待首次回忆」。它不另占 N 名额，也还不算「记住」。</li>
+  <li><strong>队尾轮到它，才第一次回忆。</strong> 看词想义 → 显示答案 → 三档：没想起（again）/ 想得费劲（hard）/ 直接想起（good）。</li>
+  <li><strong>这一次回忆就是 FSRS 的首次评分。</strong> 三档都写（Again 也写），初始化 S0 / D0；Next review 是当地次日 00:00。</li>
+  <li><strong>评 Again 不算「记住」，今天不重测，次日到期。</strong> 不补名额、不回新词池。</li>
+</ol>
+
+<h2>按顺序点一遍</h2>
+<ol class="steps">
+  <li><a href="01-today.html">01 · 今日</a> —— 待复习池、今日任务与 N；点「开始今日学习」。</li>
+  <li><a href="02-review.html">02 · 复习段</a> —— 看词 → 显示答案 → 复习四档；「忘记」回队尾，不算完成。</li>
+  <li><a href="03-new-word.html">03 · 新词学习段</a> —— 只显示学习材料；只有一个「学完了，稍后回忆」按钮。</li>
+  <li><a href="04-tail-recall.html">04 · 队尾首次回忆</a> —— 新词先看词想义，再显示答案；三档首次评分。</li>
+  <li><a href="05-finish.html">05 · 今日结束</a> —— 记住 17 / 20 的样例；没做完的词怎么处理。</li>
+</ol>
+<p class="small">四档「困难 / 良好 / 简单」的复习段和「忘记回流」见 02；新词首次回忆没有「简单」这一档。</p>
+
+<hr>
+<h2>关联设计资料</h2>
+<ul>
+  <li><a href="../20-学习流程设计稿.md">20 · 学习流程设计稿 v2</a></li>
+  <li><a href="../img/20-study-flow.svg">学习流程总览（SVG）</a></li>
+</ul>
+
+<footer>评审骨架，非实现。所有页面直接用浏览器打开即可，无需构建、无需网络请求。</footer>
+</body>
+</html>
