@@ -1,7 +1,7 @@
 # 05 · 进度看板
 
 > **唯一事实来源。** 每次 PR 顺手改自己那一行，review 时进度自动同步，不用开会问"你做到哪了"。
-> 最后更新：2026-12-17 20:53 CST（§1.16 阅读画布 + L2 语法拆分本地实现与测试，待部署）｜维护：两人共同
+> 最后更新：2026-12-17 23:16 CST（§1.16 阅读画布 + L2 语法拆分本地实现与测试；§1.17 v2 学习流程后端落地设计稿已合并）｜维护：两人共同
 
 ## 0. 图例与"完成"的判定标准
 
@@ -176,6 +176,10 @@
 - **前端**：[apps/reader](../apps/reader/README.md)（React+TypeScript+Vite，base `/reader/`）提供文章列表、阅读页、真实 DOM 正文 + 同坐标系 SVG 层、L0/L1/L2 图层开关、画布工具、自动保存/409 冲突、选区整句/整段扩展与显式语法解析（30s 客户端中止），异常不吞 L1 数据。交互编辑范围为文本高亮，其他既有标注类型只读渲染并原样保留。
 - **验证**：read-service `vitest` **113 passed / 6 skipped（119）**，`typecheck`、`build` 通过；新增语法领域 11、LLM 客户端 2、HTTP 契约 14 用例。`apps/reader` Vitest **63 passed（8 文件）**，`typecheck`、`build` 通过；Playwright 用本机 Edge 与模拟同源接口跑 **5 passed**（登录/原 History、选区与单飞/重开、失败保留旧层/重试、overlay 几何对齐、409 两动作）。未调用真实 LLM / B 机网关，不宣称已部署。
 - **配置/上线待办**：新增 `GRAMMAR_LLM_BASE_URL`、`GRAMMAR_LLM_API_KEY`、`GRAMMAR_LLM_TIMEOUT_MS` 已进 [env 示例](../services/read-service/deploy/read-service.env.example)；上线前需在受保护 env 配真实 key，并部署 `/reader/` 静态站（不新增 CORS）。
+### 1.17 v2 学习流程后端落地设计稿（2026-12-17，仅文档，已合并 PR #74）
+
+- **触发/范围**：回答「按 v2 做，后端影响面多大、具体怎么改」。[22 · v2 学习流程后端落地设计稿](22-v2学习流程-后端落地设计稿.md) 给出固定计划快照、计划项状态机、study_attempts 幂等账本，以及 user 的 N 设置和 stats 指标口径。**只新增设计文档**，不改代码、配置、契约、DDL 或部署。
+- **结论**：主改 srs-service（日计划、会话、评分、降级语义重做），连带 user-service（daily_new_words → daily_remember_limit）与 stats-service（日指标不再从 review_records 推，改看 study_attempts）；不改 FSRS 算法，不新增服务。待评审：compute 不可用 fail-closed、统计与 streak 口径、skip 下线、设置字段命名；三张新表只为结构提案，数据层另走审批。
 
 ## 2. 交汇接口（改动必须双方确认）
 
