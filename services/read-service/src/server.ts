@@ -2,13 +2,15 @@ import { buildApp, verifierFromConfig } from './app.js';
 import { loadConfig } from './config.js';
 import { createDb, createPool } from './query/db.js';
 import { KyselyReadRepository } from './query/kysely-repository.js';
+import { KyselyGrammarRepository } from './query/grammar-repository.js';
 
 async function main(): Promise<void> {
   const config = loadConfig();
   const pool = createPool(config);
   const db = createDb(pool);
   const repo = new KyselyReadRepository(db);
-  const app = buildApp({ config, repo, verifier: verifierFromConfig(config) });
+  const grammarRepo = new KyselyGrammarRepository(db);
+  const app = buildApp({ config, repo, grammarRepo, verifier: verifierFromConfig(config) });
 
   const shutdown = async (signal: string): Promise<void> => {
     app.log.info({ signal }, 'shutting down');

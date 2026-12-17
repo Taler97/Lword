@@ -42,12 +42,12 @@ type testEnvelope struct {
 }
 
 type settingsDTO struct {
-	DailyNewWords    *int    `json:"daily_new_words"`
-	CurrentBookUID   *string `json:"current_book_uid"`
-	AutoPopupDiscern *bool   `json:"auto_popup_discern"`
-	HintEnabled      *bool   `json:"hint_enabled"`
-	FSRSModelKind    *string `json:"fsrs_model_kind"`
-	UpdatedAt        *string `json:"updated_at"`
+	DailyRememberLimit *int    `json:"daily_remember_limit"`
+	CurrentBookUID     *string `json:"current_book_uid"`
+	AutoPopupDiscern   *bool   `json:"auto_popup_discern"`
+	HintEnabled        *bool   `json:"hint_enabled"`
+	FSRSModelKind      *string `json:"fsrs_model_kind"`
+	UpdatedAt          *string `json:"updated_at"`
 }
 
 func httpJSON(t *testing.T, client *http.Client, method, url, bearer string, body string) (int, testEnvelope) {
@@ -91,7 +91,7 @@ func decodeSettings(t *testing.T, raw json.RawMessage) (settingsDTO, map[string]
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		t.Fatalf("settings data is not an object: %v", err)
 	}
-	for _, k := range []string{"daily_new_words", "current_book_uid", "auto_popup_discern", "hint_enabled", "fsrs_model_kind", "updated_at"} {
+	for _, k := range []string{"daily_remember_limit", "current_book_uid", "auto_popup_discern", "hint_enabled", "fsrs_model_kind", "updated_at"} {
 		if _, ok := fields[k]; !ok {
 			t.Fatalf("settings response missing field %q", k)
 		}
@@ -103,7 +103,7 @@ func decodeSettings(t *testing.T, raw json.RawMessage) (settingsDTO, map[string]
 	if err := json.Unmarshal(raw, &out); err != nil {
 		t.Fatalf("decode settings response: %v", err)
 	}
-	if out.DailyNewWords == nil || out.AutoPopupDiscern == nil || out.HintEnabled == nil || out.FSRSModelKind == nil || out.UpdatedAt == nil {
+	if out.DailyRememberLimit == nil || out.AutoPopupDiscern == nil || out.HintEnabled == nil || out.FSRSModelKind == nil || out.UpdatedAt == nil {
 		fatalNilSettings(out)
 	}
 	if _, err := time.Parse("2006-01-02T15:04:05.000Z", *out.UpdatedAt); err != nil || !strings.HasSuffix(*out.UpdatedAt, "Z") {
@@ -226,7 +226,7 @@ func TestHTTPAgainstRealAuthAndPostgres(t *testing.T) {
 	status, env = httpJSON(t, client, http.MethodGet, srv.URL+"/users/me/settings", userToken, "")
 	expectAPI(t, status, env, 200, 0)
 	s, fields := decodeSettings(t, env.Data)
-	if *s.DailyNewWords != 20 || *s.AutoPopupDiscern != true || *s.HintEnabled != true || *s.FSRSModelKind != "universal" || string(fields["current_book_uid"]) != "null" {
+	if *s.DailyRememberLimit != 20 || *s.AutoPopupDiscern != true || *s.HintEnabled != true || *s.FSRSModelKind != "universal" || string(fields["current_book_uid"]) != "null" {
 		t.Fatalf("default settings = %s", env.Data)
 	}
 	var n int
@@ -235,44 +235,44 @@ func TestHTTPAgainstRealAuthAndPostgres(t *testing.T) {
 	}
 
 	// Partial update, explicit null clear, empty object, and boundaries.
-	status, env = httpJSON(t, client, http.MethodPut, srv.URL+"/users/me/settings", userToken, `{"daily_new_words":25,"fsrs_model_kind":"personalized"}`)
+	status, env = httpJSON(t, client, http.MethodPut, srv.URL+"/users/me/settings", userToken, `{"daily_remember_limit":25,"fsrs_model_kind":"personalized"}`)
 	expectAPI(t, status, env, 200, 0)
 	s, _ = decodeSettings(t, env.Data)
-	if *s.DailyNewWords != 25 || *s.FSRSModelKind != "personalized" || *s.HintEnabled != true || s.CurrentBookUID != nil {
+	if *s.DailyRememberLimit != 25 || *s.FSRSModelKind != "personalized" || *s.HintEnabled != true || s.CurrentBookUID != nil {
 		t.Fatalf("partial update response = %s", env.Data)
 	}
 	status, env = httpJSON(t, client, http.MethodPut, srv.URL+"/users/me/settings", userToken, `{"current_book_uid":"b_cet4","hint_enabled":false,"auto_popup_discern":false}`)
 	expectAPI(t, status, env, 200, 0)
 	s, _ = decodeSettings(t, env.Data)
-	if s.CurrentBookUID == nil || *s.CurrentBookUID != "b_cet4" || *s.HintEnabled != false || *s.AutoPopupDiscern != false || *s.DailyNewWords != 25 {
+	if s.CurrentBookUID == nil || *s.CurrentBookUID != "b_cet4" || *s.HintEnabled != false || *s.AutoPopupDiscern != false || *s.DailyRememberLimit != 25 {
 		t.Fatalf("set fields response = %s", env.Data)
 	}
 	status, env = httpJSON(t, client, http.MethodPut, srv.URL+"/users/me/settings", userToken, `{}`)
 	expectAPI(t, status, env, 200, 0)
 	s, _ = decodeSettings(t, env.Data)
-	if s.CurrentBookUID == nil || *s.CurrentBookUID != "b_cet4" || *s.DailyNewWords != 25 {
+	if s.CurrentBookUID == nil || *s.CurrentBookUID != "b_cet4" || *s.DailyRememberLimit != 25 {
 		t.Fatalf("empty PUT changed settings = %s", env.Data)
 	}
 	status, env = httpJSON(t, client, http.MethodPut, srv.URL+"/users/me/settings", userToken, `{"current_book_uid":null}`)
 	expectAPI(t, status, env, 200, 0)
 	s, _ = decodeSettings(t, env.Data)
-	if s.CurrentBookUID != nil || *s.DailyNewWords != 25 {
+	if s.CurrentBookUID != nil || *s.DailyRememberLimit != 25 {
 		t.Fatalf("null clear response = %s", env.Data)
 	}
-	for _, raw := range []string{`{"daily_new_words":5}`, `{"daily_new_words":50}`} {
+	for _, raw := range []string{`{"daily_remember_limit":5}`, `{"daily_remember_limit":50}`} {
 		status, env = httpJSON(t, client, http.MethodPut, srv.URL+"/users/me/settings", userToken, raw)
 		expectAPI(t, status, env, 200, 0)
 	}
 	// Return to a distinctive final state observed through the internal API.
-	status, env = httpJSON(t, client, http.MethodPut, srv.URL+"/users/me/settings", userToken, `{"daily_new_words":50,"current_book_uid":"b_cet4","fsrs_model_kind":"personalized"}`)
+	status, env = httpJSON(t, client, http.MethodPut, srv.URL+"/users/me/settings", userToken, `{"daily_remember_limit":50,"current_book_uid":"b_cet4","fsrs_model_kind":"personalized"}`)
 	expectAPI(t, status, env, 200, 0)
 	status, env = httpJSON(t, client, http.MethodGet, srv.URL+"/users/me/settings", userToken, "")
 	expectAPI(t, status, env, 200, 0)
 	finalSettings, _ := decodeSettings(t, env.Data)
 
 	invalid := []string{
-		`{"daily_new_words":4}`, `{"daily_new_words":51}`, `{"daily_new_words":"20"}`,
-		`{"daily_new_words":20.0}`, `{"daily_new_words":null}`, `{"current_book_id":4}`,
+		`{"daily_remember_limit":4}`, `{"daily_remember_limit":51}`, `{"daily_remember_limit":"20"}`,
+		`{"daily_remember_limit":20.0}`, `{"daily_remember_limit":null}`, `{"current_book_id":4}`,
 		`{"timezone":"Asia/Shanghai"}`, `{"current_book_uid":""}`, `{"current_book_uid":"   "}`,
 		`{"current_book_uid":1}`, `{"current_book_uid":"` + strings.Repeat("a", 33) + `"}`,
 		`{"hint_enabled":null}`, `{"hint_enabled":"true"}`, `{"fsrs_model_kind":"other"}`,
@@ -285,7 +285,7 @@ func TestHTTPAgainstRealAuthAndPostgres(t *testing.T) {
 	status, env = httpJSON(t, client, http.MethodGet, srv.URL+"/users/me/settings", userToken, "")
 	expectAPI(t, status, env, 200, 0)
 	afterInvalid, _ := decodeSettings(t, env.Data)
-	if *afterInvalid.DailyNewWords != *finalSettings.DailyNewWords || *afterInvalid.FSRSModelKind != *finalSettings.FSRSModelKind || afterInvalid.CurrentBookUID == nil || finalSettings.CurrentBookUID == nil || *afterInvalid.CurrentBookUID != *finalSettings.CurrentBookUID || *afterInvalid.HintEnabled != *finalSettings.HintEnabled {
+	if *afterInvalid.DailyRememberLimit != *finalSettings.DailyRememberLimit || *afterInvalid.FSRSModelKind != *finalSettings.FSRSModelKind || afterInvalid.CurrentBookUID == nil || finalSettings.CurrentBookUID == nil || *afterInvalid.CurrentBookUID != *finalSettings.CurrentBookUID || *afterInvalid.HintEnabled != *finalSettings.HintEnabled {
 		t.Fatal("an invalid PUT mutated stored settings")
 	}
 
@@ -309,7 +309,7 @@ func TestHTTPAgainstRealAuthAndPostgres(t *testing.T) {
 	status, env = httpJSON(t, client, http.MethodGet, srv.URL+"/users/internal/settings/"+subject, serviceToken, "")
 	expectAPI(t, status, env, 200, 0)
 	internal, _ := decodeSettings(t, env.Data)
-	if *internal.DailyNewWords != *finalSettings.DailyNewWords || *internal.HintEnabled != *finalSettings.HintEnabled || *internal.FSRSModelKind != *finalSettings.FSRSModelKind || internal.CurrentBookUID == nil || finalSettings.CurrentBookUID == nil || *internal.CurrentBookUID != *finalSettings.CurrentBookUID {
+	if *internal.DailyRememberLimit != *finalSettings.DailyRememberLimit || *internal.HintEnabled != *finalSettings.HintEnabled || *internal.FSRSModelKind != *finalSettings.FSRSModelKind || internal.CurrentBookUID == nil || finalSettings.CurrentBookUID == nil || *internal.CurrentBookUID != *finalSettings.CurrentBookUID {
 		t.Fatal("internal settings differ from user-visible settings")
 	}
 
@@ -335,7 +335,7 @@ func TestHTTPAgainstRealAuthAndPostgres(t *testing.T) {
 	status, env = httpJSON(t, client, http.MethodGet, srv.URL+"/users/internal/settings/"+strconv.FormatInt(otherID, 10), serviceToken, "")
 	expectAPI(t, status, env, 200, 0)
 	other, _ := decodeSettings(t, env.Data)
-	if *other.DailyNewWords != 20 || *other.FSRSModelKind != "universal" || other.CurrentBookUID != nil {
+	if *other.DailyRememberLimit != 20 || *other.FSRSModelKind != "universal" || other.CurrentBookUID != nil {
 		t.Fatal("internal GET did not lazily create defaults")
 	}
 	for _, bad := range []string{"abc", "0", "-1", "9223372036854775808"} {

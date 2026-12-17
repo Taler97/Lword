@@ -26,7 +26,7 @@ func ParseSettingsPatch(raw []byte) (repo.Patch, *errs.E) {
 		return repo.Patch{}, errs.Paramf("请求体必须是单个 JSON 对象")
 	}
 	allowed := map[string]bool{
-		"daily_new_words": true, "current_book_uid": true, "auto_popup_discern": true,
+		"daily_remember_limit": true, "current_book_uid": true, "auto_popup_discern": true,
 		"hint_enabled": true, "fsrs_model_kind": true,
 	}
 	unknown := make([]string, 0)
@@ -40,16 +40,16 @@ func ParseSettingsPatch(raw []byte) (repo.Patch, *errs.E) {
 		return repo.Patch{}, errs.Paramf("未知或已废弃字段: %s", strings.Join(unknown, ", "))
 	}
 	var p repo.Patch
-	if v, ok := fields["daily_new_words"]; ok {
+	if v, ok := fields["daily_remember_limit"]; ok {
 		n, ok := decodeJSONInt(v)
 		if !ok {
-			return repo.Patch{}, errs.Paramf("daily_new_words 必须为 JSON 整数")
+			return repo.Patch{}, errs.Paramf("daily_remember_limit 必须为 JSON 整数")
 		}
 		if n < 5 || n > 50 {
-			return repo.Patch{}, errs.Paramf("daily_new_words 必须在 5–50 之间")
+			return repo.Patch{}, errs.Paramf("daily_remember_limit 必须在 5–50 之间")
 		}
 		nv := int(n)
-		p.DailyNewWords = &nv
+		p.DailyRememberLimit = &nv
 	}
 	if v, ok := fields["current_book_uid"]; ok {
 		p.CurrentBookUIDSet = true

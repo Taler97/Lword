@@ -178,10 +178,18 @@ def create_app(
 
     async def load_snapshot(request: Request, user_id: int, computed_at: datetime):
         client = request.app.state.srs_client
-        records = await client.export_reviews(user_id, computed_at)
-        word_ids = sorted({record.word_id for record in records})
+        attempts = await client.export_study_attempts(user_id, computed_at)
+        # learn-complete alone does not create a user_word. Only graded stages
+        # have FSRS state; asking states/batch about a learn-only word would 502.
+        word_ids = sorted(
+            {
+                attempt.word_id
+                for attempt in attempts
+                if attempt.stage in ("review", "first_recall")
+            }
+        )
         states = await client.get_states(user_id, word_ids) if word_ids else []
-        return records, states
+        return attempts, states
 
     @app.get("/healthz")
     async def healthz() -> dict[str, Any]:
@@ -204,8 +212,8 @@ def create_app(
         reject_query(request, "/stats/today")
         computed_at = computed_at_for(request)
         tz = timezone_for(request)
-        records, states = await load_snapshot(request, user_id, computed_at)
-        summary = aggregate.build_review_summary(records, tz)
+        attempts, states = await load_snapshot(request, user_id, computed_at)
+        summary = aggregate.build_study_summary(attempts, tz)
         today = computed_at.astimezone(tz).date()
         distribution, mastered_count = aggregate.mastery_distribution(states)
         metrics = aggregate.day_metrics(summary, today)
@@ -229,8 +237,8 @@ def create_app(
         days = parse_days(request)
         computed_at = computed_at_for(request)
         tz = timezone_for(request)
-        records, states = await load_snapshot(request, user_id, computed_at)
-        summary = aggregate.build_review_summary(records, tz)
+        attempts, states = await load_snapshot(request, user_id, computed_at)
+        summary = aggregate.build_study_summary(attempts, tz)
         today = computed_at.astimezone(tz).date()
         start = today - timedelta(days=days - 1)
         points = []

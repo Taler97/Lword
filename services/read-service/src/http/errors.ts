@@ -11,6 +11,7 @@ export const Codes = {
   INTERNAL: 90001,
   UNAVAILABLE: 90002,
   DOWNSTREAM: 90003,
+  GRAMMAR_PARSE_FAILED: 90004,
 } as const;
 
 export type Envelope<T> = { code: number; message: string; data: T };
@@ -59,6 +60,9 @@ export const unavailable = (message = 'database unavailable'): AppError =>
 /** 下游（word/srs）超时或 5xx：调用方应当降级，不是本服务的 bug。 */
 export const downstream = (message: string, details?: unknown): AppError =>
   new AppError(502, Codes.DOWNSTREAM, message, details);
+
+export const grammarParseFailed = (message = 'grammar parse failed'): AppError =>
+  new AppError(502, Codes.GRAMMAR_PARSE_FAILED, message);
 
 /** 把任意异常折算成 (HTTP 状态, 信封)。未分类异常不回细节，只留 request_id。 */
 export function toErrorResponse(err: unknown, requestId: string): { status: number; body: ErrorBody } {

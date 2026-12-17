@@ -20,7 +20,7 @@
 | 频率 | 每 30 天或数据 +30% | 每次评分 |
 | 耗时 | 分钟级 | 微秒级 |
 | 依赖 | PyTorch | 无（纯算术） |
-| 失败影响 | 没人受影响，下次再训 | 复习降级（见 §7） |
+| 失败影响 | 没人受影响，下次再训 | 需要的评分 fail-closed，不写半成品（见 §7） |
 
 三条硬理由：
 
@@ -39,6 +39,7 @@
 | `training_tasks` | svc_train | `train-service` | stats |
 | `learning_states` | svc_srs | **`srs-service`** | stats；compute 不碰 |
 | `review_records` | svc_srs | **`srs-service`** | trainer 只读导出、stats |
+| `study_plans` / `study_items` / `study_attempts` | svc_srs | **`srs-service`** | stats 只经 internal attempts export 只读 |
 
 **为什么不让 trainer 直连库**（哪怕网络通了也不行）：
 
@@ -87,23 +88,25 @@
 
 `import` 只负责"存成候选"，**不负责启用**。启用永远走 `model/switch`，这样回滚就是再切一次。
 
-## 7. 降级策略（取代原来的「srs 兜底计算」）
+## 7. compute 不可用时的 fail-closed 策略（v2 取代旧降级提交）
 
 **旧约定**（04-dev-handbook §4）："train 挂了 srs 用默认参数兜底"。
 **问题**：兜底要求 srs 自己实现公式，等于公式有两份，而且兜底会用**通用参数**悄悄绕过用户的专属模型，污染 `model_kind`。
 
-**新约定**：compute 不可用时，srs **降级，不计算**。
+**新约定（v2）**：`first_recall` 或 `review` 最终通过需要 compute 时，compute 超时/失败/返回空 `new_stability` 或 `new_difficulty` → srs **fail-closed，不在本地计算**：本次不写 `user_words`/`review_records`/`study_attempts`，不改计划项、记住数或队首，返回 `503/90002`。客户端使用**同一个 `operation_id`** 重试，失败不占幂等键。
 
-| 项 | 降级时的行为 |
+| 项 | compute 不可用时 |
 |---|---|
-| `learning_states.stability / difficulty` | 保持不变，不推进 |
-| `next_review_at` | 顺延到**次日同一时刻** |
-| `last_result` | 正常记录（用户答了什么就是什么） |
-| `review_records` | 照写，`interval_after = interval_before`（标记"本次未推进"），`model_kind = universal` |
+| `user_words` / `learning_states` | 不变，不写空 S/D，不假装评分成功 |
+| `next_review_at` | 不变；不把队列推到次日 |
+| `review_records` | 不写；旧降级行没有 `degraded` 列，不能用 interval 相等猜 |
+| `study_attempts` | 不写；该动作尚未被接受 |
+| 计划项 / 记住数 / 队首 | 不变，可重试 |
+| 不依赖 compute 的动作 | 新词 `learn-complete` 与旧词 `review again` 照常接受并入账 |
 
-这样：复习不中断、数据可解释（`interval_after == interval_before` 一眼看出降级）、且**公式永远只有一份**。
+这样失败不会污染训练样本、不会把「没保存」当成功，且**公式永远只有一份**。
 
-> 代价：compute 长时间不可用会让复习间隔停滞。接受——因为 B 机上 compute 与 srs 同机回环，可用性由 systemd 自愈保证，比"两份公式算得不一样"更可控。
+> 代价：compute 长时间不可用会卡住需要 FSRS 结算的队首；前端看到 503/90002 用同一 `operation_id` 重试。B 机上 compute 与 srs 同机回环，可用性由 systemd 自愈保证，比写两份公式或静默降级更可控。
 
 ## 8. 三个反例（为什么单一写者不是官腔）
 
@@ -118,7 +121,7 @@
 | 原表述 | 新表述 |
 |---|---|
 | "FSRS 的间隔计算只在 train-service" | **保留**，含义是"只有一份实现、一个写者"，不是"只有一台机器" |
-| "srs 绝对不能硬编码 FSRS 间隔算法" | **升级**：srs 不实现任何 FSRS 公式，不可用时降级 |
+| "srs 绝对不能硬编码 FSRS 间隔算法" | **保留并强化**：srs 不实现任何 FSRS 公式；v2 compute 不可用时 fail-closed 503，不降级落库 |
 | "train-service 绝对不能写学习记录" | **保留**，且 trainer 更严格——连数据库都不连 |
 
 ## 10. 遗留待办

@@ -288,7 +288,7 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "daily_new_words",
+          "daily_remember_limit",
           "current_book_uid",
           "auto_popup_discern",
           "hint_enabled",
@@ -296,11 +296,11 @@
           "updated_at"
         ],
         "properties": {
-          "daily_new_words": {
+          "daily_remember_limit": {
             "type": "integer",
             "minimum": 5,
             "maximum": 50,
-            "description": "每日新词上限，默认 20"
+            "description": "今日记住上限 N，默认 20，范围 5–50；仅在 srs 当日学习计划首次建立时读取"
           },
           "current_book_uid": {
             "type": [
@@ -339,7 +339,7 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "daily_new_words": {
+          "daily_remember_limit": {
             "type": "integer",
             "minimum": 5,
             "maximum": 50,
@@ -556,7 +556,7 @@
             },
             "example": {
               "code": 10001,
-              "message": "daily_new_words 必须是 5–50 的整数",
+              "message": "daily_remember_limit 必须是 5–50 的整数",
               "data": null
             }
           }

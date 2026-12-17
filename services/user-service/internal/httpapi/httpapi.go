@@ -157,17 +157,17 @@ func New(svc *service.Service, verifier *auth.Verifier, log *slog.Logger) http.H
 }
 
 type settingsResponse struct {
-	DailyNewWords    int     `json:"daily_new_words"`
-	CurrentBookUID   *string `json:"current_book_uid"`
-	AutoPopupDiscern bool    `json:"auto_popup_discern"`
-	HintEnabled      bool    `json:"hint_enabled"`
-	FSRSModelKind    string  `json:"fsrs_model_kind"`
-	UpdatedAt        string  `json:"updated_at"`
+	DailyRememberLimit int     `json:"daily_remember_limit"`
+	CurrentBookUID     *string `json:"current_book_uid"`
+	AutoPopupDiscern   bool    `json:"auto_popup_discern"`
+	HintEnabled        bool    `json:"hint_enabled"`
+	FSRSModelKind      string  `json:"fsrs_model_kind"`
+	UpdatedAt          string  `json:"updated_at"`
 }
 
 func toSettingsResponse(s repo.Settings) settingsResponse {
 	return settingsResponse{
-		DailyNewWords: s.DailyNewWords, CurrentBookUID: s.CurrentBookUID,
+		DailyRememberLimit: s.DailyRememberLimit, CurrentBookUID: s.CurrentBookUID,
 		AutoPopupDiscern: s.AutoPopupDiscern, HintEnabled: s.HintEnabled,
 		FSRSModelKind: s.FSRSModelKind, UpdatedAt: s.UpdatedAt.UTC().Format("2006-01-02T15:04:05.000Z"),
 	}

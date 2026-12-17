@@ -56,14 +56,14 @@ SET default_table_access_method = heap;
 CREATE TABLE public.user_settings (
     id bigint NOT NULL,
     user_id bigint NOT NULL,
-    daily_new_words integer DEFAULT 20 NOT NULL,
+    daily_remember_limit integer DEFAULT 20 NOT NULL,
     auto_popup_discern boolean DEFAULT true NOT NULL,
     hint_enabled boolean DEFAULT true NOT NULL,
     fsrs_model_kind character varying(16) DEFAULT 'universal'::character varying NOT NULL,
     created_at timestamp without time zone DEFAULT now() NOT NULL,
     updated_at timestamp without time zone DEFAULT now() NOT NULL,
     current_book_uid character varying(32),
-    CONSTRAINT user_settings_daily_new_words_check CHECK (((daily_new_words >= 5) AND (daily_new_words <= 50))),
+    CONSTRAINT user_settings_daily_remember_limit_check CHECK (((daily_remember_limit >= 5) AND (daily_remember_limit <= 50))),
     CONSTRAINT user_settings_fsrs_model_kind_check CHECK (((fsrs_model_kind)::text = ANY (ARRAY[('universal'::character varying)::text, ('personalized'::character varying)::text])))
 );
 
@@ -78,10 +78,10 @@ COMMENT ON TABLE public.user_settings IS '用户设置，一人一行';
 
 
 --
--- Name: COLUMN user_settings.daily_new_words; Type: COMMENT; Schema: public; Owner: svc_user
+-- Name: COLUMN user_settings.daily_remember_limit; Type: COMMENT; Schema: public; Owner: svc_user
 --
 
-COMMENT ON COLUMN public.user_settings.daily_new_words IS '每日新词量，范围 5-50';
+COMMENT ON COLUMN public.user_settings.daily_remember_limit IS '每日新词量，范围 5-50';
 
 
 --

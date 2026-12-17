@@ -17,7 +17,7 @@ type Config struct {
 	TrainTimeout                                                                time.Duration
 	TrainRetries                                                                int
 	DefaultTZ                                                                   string
-	DefaultDailyNewWords                                                        int
+	DefaultDailyRememberLimit                                                   int
 	DefaultHintEnabled                                                          bool
 	DefaultModelKind                                                            string
 	InternalBatchLimit, InternalPageSize, SessionReviewLimit, ExportMaxPageSize int
@@ -80,7 +80,7 @@ func Load() (Config, error) {
 		return c, err
 	}
 	c.DefaultTZ = env("SRS_DEFAULT_TZ", "Asia/Shanghai")
-	c.DefaultDailyNewWords, err = envInt("SRS_DEFAULT_DAILY_NEW_WORDS", 20)
+	c.DefaultDailyRememberLimit, err = envInt("SRS_DEFAULT_DAILY_REMEMBER_LIMIT", 20)
 	if err != nil {
 		return c, err
 	}

@@ -1,42 +1,44 @@
 from datetime import date, datetime, timedelta, timezone
+from itertools import count
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from app import aggregate
 from app.errors import ApiError
-from app.srs import ReviewRecord, StateItem
+from app.srs import StateItem, StudyAttempt
+
+_OPERATION_SEQ = count(1)
 
 
-def rec(word_id: str, at: datetime, state_before: str | None = None, rating: str = "good") -> ReviewRecord:
-    return ReviewRecord(
+def attempt(
+    word_id: str,
+    at: datetime,
+    stage: str = "review",
+    rating: str | None = "good",
+) -> StudyAttempt:
+    number = next(_OPERATION_SEQ)
+    return StudyAttempt(
         word_id=word_id,
+        stage=stage,
         rating=rating,
-        hint_level="none",
-        reviewed_at=at,
-        state_before=state_before,
-        state_after="review",
-        interval_before=0,
-        interval_after=1,
-        stability_before=None,
-        stability_after=1.0,
-        difficulty_before=None,
-        difficulty_after=1.0,
-        elapsed_days=0,
-        scheduled_days=1,
-        model_kind="universal",
-        fsrs_version=None,
+        operation_id=f"00000000-0000-4000-8000-{number:012d}",
+        created_at=at,
     )
+
+
+def rec(word_id: str, at: datetime) -> StudyAttempt:
+    return attempt(word_id, at, "first_recall", "good")
 
 
 def test_local_day_boundaries_use_iana_timezone_not_utc() -> None:
     tz = ZoneInfo("Asia/Shanghai")
-    records = [
-        rec("w_00000001", datetime(2026, 12, 15, 15, 59, 59, 999000, tzinfo=timezone.utc)),
-        rec("w_00000002", datetime(2026, 12, 15, 16, 0, 0, tzinfo=timezone.utc)),
-        rec("w_00000002", datetime(2026, 12, 15, 16, 5, 0, tzinfo=timezone.utc), "learning", "hard"),
+    attempts = [
+        attempt("w_00000001", datetime(2026, 12, 15, 15, 59, 59, 999000, tzinfo=timezone.utc), "first_recall", "hard"),
+        attempt("w_00000002", datetime(2026, 12, 15, 16, 0, 0, tzinfo=timezone.utc), "first_recall", "again"),
+        attempt("w_00000002", datetime(2026, 12, 15, 16, 5, 0, tzinfo=timezone.utc), "review", "hard"),
     ]
-    summary = aggregate.build_review_summary(records, tz)
+    summary = aggregate.build_study_summary(attempts, tz)
     assert set(summary.days) == {date(2026, 12, 15), date(2026, 12, 16)}
     assert aggregate.day_metrics(summary, date(2026, 12, 15)) == {
         "new_learned": 1,
@@ -50,14 +52,14 @@ def test_local_day_boundaries_use_iana_timezone_not_utc() -> None:
     }
 
 
-def test_first_evaluations_count_as_new_words_but_not_reviews() -> None:
+def test_first_recalls_count_as_new_words_even_with_again_and_not_as_reviews() -> None:
     at = datetime(2026, 12, 16, 2, 0, tzinfo=timezone.utc)
-    records = [
-        rec("w_00000001", at, None, "again"),
-        rec("w_00000001", at + timedelta(seconds=1), None, "good"),
-        rec("w_00000002", at + timedelta(seconds=2), None, "good"),
+    attempts = [
+        attempt("w_00000001", at, "first_recall", "again"),
+        attempt("w_00000001", at + timedelta(seconds=1), "first_recall", "hard"),
+        attempt("w_00000002", at + timedelta(seconds=2), "first_recall", "good"),
     ]
-    summary = aggregate.build_review_summary(records, ZoneInfo("Asia/Shanghai"))
+    summary = aggregate.build_study_summary(attempts, ZoneInfo("Asia/Shanghai"))
     assert aggregate.day_metrics(summary, date(2026, 12, 16)) == {
         "new_learned": 2,
         "reviewed_count": 0,
@@ -65,15 +67,39 @@ def test_first_evaluations_count_as_new_words_but_not_reviews() -> None:
     }
 
 
+def test_learn_complete_only_marks_the_day_active() -> None:
+    tz = ZoneInfo("UTC")
+    at = datetime(2026, 12, 16, 2, 0, tzinfo=timezone.utc)
+    attempts = [
+        attempt("w_00000001", at, "learn", None),
+        attempt("w_00000002", at + timedelta(seconds=1), "review", "again"),
+    ]
+    summary = aggregate.build_study_summary(attempts, tz)
+    assert summary.active_dates == {date(2026, 12, 16)}
+    assert aggregate.day_metrics(summary, date(2026, 12, 16)) == {
+        "new_learned": 0,
+        "reviewed_count": 1,
+        "correct_rate": 0.0,
+    }
+    assert aggregate.current_streak(summary.active_dates, date(2026, 12, 16)) == 1
+
+
 def test_attempt_metrics_and_round_half_up() -> None:
     tz = ZoneInfo("UTC")
     at = datetime(2026, 12, 16, 2, 0, tzinfo=timezone.utc)
-    records = []
+    attempts = []
     for index in range(32):
-        # A non-first attempt exists for the same word each time; one hard is correct,
-        # 31 again are wrong. 1/32 == 0.03125 -> HALF_UP 0.0313 (not banker's 0.0312).
-        records.append(rec("w_00000001", at + timedelta(seconds=index), "learning", "hard" if index == 0 else "again"))
-    summary = aggregate.build_review_summary(records, tz)
+        # One hard is correct, 31 again are wrong. 1/32 == 0.03125 ->
+        # HALF_UP 0.0313 (not banker's 0.0312).
+        attempts.append(
+            attempt(
+                "w_00000001",
+                at + timedelta(seconds=index),
+                "review",
+                "hard" if index == 0 else "again",
+            )
+        )
+    summary = aggregate.build_study_summary(attempts, tz)
     assert aggregate.day_metrics(summary, date(2026, 12, 16))["new_learned"] == 0
     assert aggregate.day_metrics(summary, date(2026, 12, 16))["reviewed_count"] == 32
     assert aggregate.correct_rate(32, 1) == 0.0313
@@ -125,11 +151,11 @@ def test_dst_fall_back_keeps_local_calendar_days_distinct_from_24h_utc_buckets()
         datetime(2026, 11, 2, 4, 30, tzinfo=timezone.utc),   # Nov 1 23:30 EST
         datetime(2026, 11, 2, 5, 30, tzinfo=timezone.utc),   # Nov 2 00:30 EST
     ]
-    records = [
+    attempts = [
         rec(f"w_{index:08d}", timestamp)
         for index, timestamp in enumerate(timestamps, start=1)
     ]
-    summary = aggregate.build_review_summary(records, tz)
+    summary = aggregate.build_study_summary(attempts, tz)
     assert set(summary.days) == {date(2026, 10, 31), date(2026, 11, 1), date(2026, 11, 2)}
     assert aggregate.day_metrics(summary, date(2026, 11, 1))["new_learned"] == 3
 

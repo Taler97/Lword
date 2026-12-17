@@ -123,10 +123,10 @@ func (c *Client) callService(ctx context.Context, service, method, target string
 }
 
 type Settings struct {
-	DailyNewWords  *int    `json:"daily_new_words"`
-	CurrentBookUID *string `json:"current_book_uid"`
-	HintEnabled    *bool   `json:"hint_enabled"`
-	FSRSModelKind  *string `json:"fsrs_model_kind"`
+	DailyRememberLimit *int    `json:"daily_remember_limit"`
+	CurrentBookUID     *string `json:"current_book_uid"`
+	HintEnabled        *bool   `json:"hint_enabled"`
+	FSRSModelKind      *string `json:"fsrs_model_kind"`
 }
 
 func (c *Client) Settings(ctx context.Context, userID int64) (Settings, error) {

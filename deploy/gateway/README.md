@@ -15,6 +15,7 @@
 | `/words/*` | `127.0.0.1:3002` word-service | 词条详情、搜索等用户读接口 |
 | `/read/*` | `127.0.0.1:3003` read-service | 文章、报告、画布、划词、生词本等用户接口 |
 | `/stats/*` | `127.0.0.1:8004` stats-service | P0 只读统计（today / learning curve） |
+| `/reader/*` | `/opt/reader` 静态文件 | 新阅读器 SPA（`apps/reader/dist/`），同源访问 `/read/*`；history fallback 到 `/reader/index.html`，hash 资源长缓存 |
 | `/` | `127.0.0.1:8090` gift-web | 静态站（回环，不直接对外） |
 
 - `^/(users|srs|words|read|stats)/internal(/|$)` 在网关统一 403/30001；`/auth/service-token`、`/auth/introspect`、`/auth/healthz`、`/words/healthz|readyz` 也 403。服务自身仍校验 token/scope；网关不是唯一防线。
@@ -26,6 +27,18 @@
 - **B-20，跨域与 TLS**：只监听 HTTP `:80`，无域名/证书，无 CORS 响应头；开发期请用同源反向代理，正式上线需配置域名、HTTPS 和明确的 CORS 策略。
 - **B-21，请求体上限**：`client_max_body_size 64k`，但 [docs/02 §6.5](../../docs/02-api-contract.md) 允许 read 画布序列化 ≤256KB（≤2000 项）。当前较大的画布经网关保存可能被 nginx 413 拒绝（非服务 JSON 信封）。需单独评审并验证网关上限，不要假定契约的 256KB 已可通过网关。
 - 登录/注册限流：网关按 IP 记 `429/20005`；接口自身错误码仍以 [docs/02](../../docs/02-api-contract.md) 为准。
+
+## 阅读器静态入口（2026-12-17 配置，待部署）
+
+- 构建：在 `apps/reader` 执行 `npm ci && npm run build`；把 `dist/` **内容**复制到网关机 `/opt/reader/`
+  （使 `/opt/reader/index.html`、`/opt/reader/assets/` 就位），确认目录与文件对 nginx worker 可读。
+- Nginx：`location = /reader` → 308 `/reader/`；`/reader/assets/` 只服务存在文件并带
+  `Cache-Control: public, max-age=31536000, immutable`；其余 `/reader/*` 使用 `try_files`
+  回退 `/reader/index.html`，并对 index 返回 `Cache-Control: no-cache`。不新增 CORS、不改 `/read/`
+  代理与 30 秒超时；`reader` 的 API 仍是同源 `/read/...`。
+- 验证：`nginx -t` 后 reload；`/reader/` 与深链 `/reader/articles/<uid>` 返回 HTML（均 200），
+  `/reader/assets/<hash>.js` 200 且带长缓存，`/read/articles` 行为不变；无 token 直接请求 API 仍
+  401/20001。本次只改仓库配置，**没有部署到 B 机**。
 
 ## B 机部署（2026-12-15）
 
@@ -50,6 +63,8 @@
 
 - 备案域名就绪后：在网关上启用 443 + 证书，把 80 重定向到 443；删除“开发期 HTTP”说明。
 - 其他服务上线时在 `nginx.conf` 中按同样方式加 route，不要把服务端口直接暴露公网。
+- 部署 `/reader/` 时先 `nginx -t` 并备份旧配置；回滚可移除阅读器静态块或恢复旧 `/opt/reader`，
+  不影响既有 `/read/*` API。
 
 ## 待办 / 注意
 

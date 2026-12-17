@@ -1,6 +1,6 @@
 # read-service
 
-文章库、阅读前分析、画布标注、生词率计算。
+文章库、阅读前分析、画布标注、生词率计算、L2 语法拆分。
 
 ## 技术栈
 
@@ -8,7 +8,8 @@
 
 - 选型理由：文章 `body_json`、画布标注与视图状态是整块 JSON 文档，配合乐观锁并编排 word / srs 调用；TypeScript 对 JSON 形状与下游接口的表达最自然，也便于与前端共享类型。
 - **鉴权**：作为资源服务校验 auth-service 签发的 EdDSA access token（远端 JWKS；校验 iss/aud/exp/iat/jti/token_use，user sub 只能是正纯数字，过期 401/20002、无效 401/20001）。调用 word / srs states 时用 auth-service 的 client-credentials 换 service token（ServiceTokenProvider 缓存、合并并发刷新）。生词本 add 已按批准的 [srs 生词本设计稿](../srs-service/design/srs-notebook-设计稿.md) §2.4–§2.5 改为 `ServiceTokenProvider.getToken()` 调 internal `/srs/internal/notebook/add`，只给 read-service 增 `srs:notebook:write`，不再透传用户 Authorization。
-- SQL 全部走 Kysely builder；上游设计稿里写的 `node-pg-migrate` 暂不需要——本服务 P0 没有新增表，baseline 即现状。
+- SQL 全部走 Kysely builder；语法拆分新增的 `grammar_parse_cache` / `user_article_grammar_items` 已由
+  [migration](../../db/migrations/202612172010__read__grammar_layers.sql) 同步到 baseline，并在临时库回放验证。
 
 ## 职责
 
@@ -17,7 +18,8 @@
 - 生词率计算（词元去重口径）：调 word 归一 + 调 srs 查学习状态
 - 画布阅读器：标注工具集（高亮/下划线/圈选/便签/连线/画笔）、缩放平移、自动保存、隐藏标注
 - 划词查询
-- P1：句子/短语翻译；P2：LLM 单句语法拆分
+- P2：LLM 语法拆分（整句 / 整段选区，强制 JSON 输出）
+- P1：句子/短语翻译
 
 ## 不做
 
@@ -39,24 +41,30 @@
 | `src/http/guards.ts` | 全局并发上限与令牌桶限流（`acquire` / `release` / `RateLimiter`） |
 | `src/http/routes/articles.ts` | 文章列表、详情 |
 | `src/http/routes/reading.ts` | 阅读前报告、实时生词率、画布 GET/PUT、划词 lookup、生词本 notebook |
+| `src/http/routes/grammar.ts` | 语法拆分整层 GET、按选区 POST 解析、单条 DELETE |
 | `src/service/readings.ts` | 编排层：正文解析缓存、states 视图缓存、生词率计算、降级标记、画布快照 |
+| `src/service/grammar.ts` | 语法编排：选区校验、共享缓存、强制 JSON 模型调用、L2 事务写入、幂等删除 |
 | `src/domain/body.ts` | 纯函数：`parseBody`、`distinctLemmas`、`countOccurrences`、`wordCount` |
+| `src/domain/grammar.ts` | 纯函数：选区解析、hash、输出校验、封闭标签词表与整层投影 |
+| `src/domain/grammar-version.ts` | 解析器版本 / prompt / schema / 模型绑定与静态 prompt |
 | `src/domain/rate.ts` | 纯函数：生词率口径、可读性分级、舒适带、两种排序（推荐 / 最新） |
 | `src/domain/canvas.ts` | 纯函数：标注 JSON v1 校验（range 越界、画笔最少两点、便签必须有字、条数与体积上限） |
 | `src/domain/time.ts` | 整篇阅读时长估算（按 `READING_WPM`） |
-| `src/query/db.ts` | 连接池与 Kysely 实例；`Database` 四张表的类型 |
+| `src/query/db.ts` | 连接池与 Kysely 实例；`Database` 五张表的类型 |
 | `src/query/repository.ts` | `ReadRepository` 接口（不暴露 SQL 方言） |
 | `src/query/kysely-repository.ts` | Kysely 实现：列表/详情查询、`canvas_version` 乐观锁写入（撞唯一键按冲突处理） |
+| `src/query/grammar-repository.ts` | Kysely 语法仓储：共享结果缓存、按用户×文章事务替换相交项、幂等删除 |
 | `src/clients/word.ts` | `WordPort` + HTTP 实现：GET `/words/internal/normalize`（划词）、POST `/words/internal/batch`（预览取词，按 100 分块；service token，5xx/网络重试一次） |
 | `src/clients/srs.ts` | `SrsPort` + HTTP 实现：`/srs/internal/states/batch`（service token，numeric user_id，按 2000 分块）、`/srs/internal/notebook/add`（service token，numeric `user_id`，`source: reading`，不再透传用户 Bearer） |
+| `src/clients/grammar.ts` | OpenAI 兼容 Chat Completions 客户端，固定模型 + `response_format: {type:"json_object"}`，超时中止，不自动重试 |
 | `test/unit/` | 生词率黄金用例 1–9、正文解析、标注校验，以及鉴权与下游 HTTP 客户端单测（`auth.test.ts`、`clients.test.ts`） |
-| `test/contract/` | 应用级测试：鉴权、信封、8 条路由的成功/降级/错误路径（假 repo + 假下游，不连库）；`test/integration/` 可选真库测试 |
+| `test/contract/` | 应用级测试：鉴权、信封、8 条阅读接口及 3 条语法接口的成功/降级/错误路径（假 repo + 假下游，不连库）；`test/integration/` 可选真库测试 |
 | `design/阅读服务-后端设计稿.md` | 设计依据：契约、口径、缓存与降级策略、交付切片 |
 | `db/`（仓库根） | 表结构在 `db/baseline/05-svc_read.sql`，本服务不新增迁移 |
 
 ## 接口
 
-8 条 P0 接口，前缀 `/read`。路径表见 [docs/02-api-contract.md](../../docs/02-api-contract.md) §6；字段级定义见 [设计稿](design/阅读服务-后端设计稿.md) §2（含 §2.14 请求/响应示例）。
+8 条 P0 接口与 3 条 P2 语法接口，前缀 `/read`。路径表见 [docs/02-api-contract.md](../../docs/02-api-contract.md) §6；字段级定义见该节（语法拆分见 §6.8）。
 
 | 方法 | 路径 | 失败语义 |
 |---|---|---|
@@ -68,6 +76,9 @@
 | PUT | `/articles/{uid}/canvas` | `base_version` 过期 → 409 / `40901`，`data` 为服务端最新画布 |
 | POST | `/articles/{uid}/lookup` | 词库未收录 → 200 + `found=false`（不 404）；word 不可用 → 502 |
 | POST | `/articles/{uid}/notebook` | 部分失败：`added[]` + `failed[{word_id,code}]`，整体仍 200 |
+| GET | `/articles/{uid}/grammar` | 返回当前有效 L2 整层；旧版本 / 正文失配 / 损坏项只计入 `stale_item_count` |
+| POST | `/articles/{uid}/grammar/parse` | 只接受整句 / 整段选区；共享缓存命中不调模型；LLM / JSON / 校验失败 → 502 / `90004`，不写 L2 |
+| DELETE | `/articles/{uid}/grammar/items/{item_id}` | 只删当前用户该文章的项；不存在或属于他人也 200（幂等），不动 L1 与缓存 |
 
 信封、错误码、`request_id` 见设计稿 §2.12–§2.13；超时与限额见下面环境变量（下游 word 2s / srs 3s，各重试 1 次）。
 
@@ -88,12 +99,18 @@
 | `DATABASE_POOL_MAX` / `DB_STATEMENT_TIMEOUT_MS` | `10` / `2000` | 单条 SQL 超时，避免慢查询拖住连接池 |
 | `REQUEST_TIMEOUT_MS` | `5000` | Fastify 请求超时 |
 | `RATE_LIMIT_RPS` / `CONCURRENCY_MAX` | `60` / `200` | 单实例令牌桶与并发上限；`0` = 关闭 |
+| `GRAMMAR_LLM_BASE_URL` | `https://api.deepseek.com` | OpenAI 兼容 Chat Completions 基址；生产可指向受控上游 |
+| `GRAMMAR_LLM_API_KEY` | 可空 | LLM API key；未配时语法解析失败为 502 / `90004`（其余阅读接口可用） |
+| `GRAMMAR_LLM_TIMEOUT_MS` | `20000` | LLM 单次调用超时（100–23000ms）；parse 路由处理器上限 25s，网关 `/read/` 超时保持 30s |
 | `LOG_LEVEL` | `info` | |
 
 `src/config.ts` 对非法数字/超时 fail-fast；缺 `AUTH_JWKS_URL` 表现为受保护路由 401；缺 client 凭据时无法换 service token，相关下游调用报错（不伪造数据）。
 
 ## 验证状态（2026-12-16）
 
+- **2026-12-17 语法拆分**：`vitest` **113 passed / 6 skipped（共 119）**，unit + contract 全过、无真库环境变量时
+  integration 仍跳过；`typecheck` 与 `build` 通过。新增领域测试 11、LLM 客户端 2、HTTP 契约 14；强制 JSON
+  请求体、共享缓存、输出校验与超时均以假客户端验证，**尚未调用真实 LLM 或上线**。
 - `npm run typecheck` ✅、`npm run build` ✅、`npm test` ✅ **86 passed | 6 skipped（共 92）**；unit + contract 全过，未设真库环境变量时 integration 跳过。
 - 新增 `test/unit/auth.test.ts`（数字 sub、EdDSA claims、过期 20002）与 `test/unit/clients.test.ts`（service-token 缓存/并发合并、word normalize GET·batch POST 与一次重试、srs numeric user_id、notebook 已改 service token 调 internal（不再透传用户 Bearer）、下游失败 502 映射）。
 - **B 机上线验收（2026-12-16）**：read-service 以 127.0.0.1:3003 运行（旧 8010 已替换），网关 `/read/*` 可达、无 token 401/20001。真实用户 article a_000037：列表 55 篇、report、new-word-rate 均 200 且 degraded false；canvas PUT 0→1、旧 base 409/40901、GET 回读一致；lookup `{form:"once"}` 返回 found=true、matched 数组；word/srs states 真实调用成功。
@@ -101,7 +118,8 @@
 
 ## 已知限制
 
-- P0 只做 8 条接口；`articles/import`（P1）与句子语法拆分（P2）未实现。
+- `articles/import`（P1）与整层句子/短语翻译未实现；语法拆分 v1 只接受同段整句或整段，不支持任意连续两句或跨段。
+- 语法缓存按 `(text_hash, parser_version)` 全局复用、无过期；L2 按用户 × 文章隔离，只存 L2，不自动收集/划线，也不影响 FSRS。
 - `lookup` 以 word-service `/words/internal/normalize` 判 `found`；`matched` 是数组、`ambiguous` 是布尔；未收录返回 200 + `found=false`。
 - `srs` states 返回 `word_id` 与 `last_result`（v2 字符串）；word/srs 失败按设计映射/降级，不本地兜底。
 - **生词本边界**：已实现并上线，read 用内部 service token 调 `/srs/internal/notebook/add`，公开/内部 4 路由不再 501；但按已批准设计 D2/D6，只做收藏，不创建 `user_words` / `review_records` / `daily_draws`，不调用 train、不自动进入次日复习队列。原始 P0 判定第 2 条的后半段仍未单独验收。
@@ -109,9 +127,11 @@
 
 ## 自有库
 
-`svc_read`：`articles`、`user_article_canvases`、`reading_logs`、`sentence_parse_cache`。详见 [docs/03-db-schema.md](../../docs/03-db-schema.md) 与 [docs/15-v2-跨库改造.md](../../docs/15-v2-跨库改造.md)。
+`svc_read`：`articles`、`user_article_canvases`、`reading_logs`、`grammar_parse_cache`、`user_article_grammar_items`。详见 [docs/03-db-schema.md](../../docs/03-db-schema.md) 与 [docs/15-v2-跨库改造.md](../../docs/15-v2-跨库改造.md)。
 
 **关键设计**：`articles.body_json` 预切好段落→句子→词 token，画布标注的 `range` 引用 `para_idx + char_start/end`，不存像素坐标，跨设备缩放仍能定位原文。`user_article_canvases` 整列 JSON 覆盖写，用 `canvas_version` 乐观锁。
+
+语法拆分（L2）的 anchor 引用正文坐标，`grammar_parse_cache` 是跨用户文本级缓存，`user_article_grammar_items` 存每用户结果。POST 用用户×文章 advisory transaction lock 串行化，并删除所有与新区间相交的旧项后插入；DELETE 不改变 `canvas_version`。
 
 **约束**：加生词本只能调 srs-service 内部接口 `/srs/internal/notebook/add`（service token + `srs:notebook:write`，见 [srs 生词本设计稿](../srs-service/design/srs-notebook-设计稿.md)），绝不能直写 srs 的表。
 
@@ -129,6 +149,7 @@
 - [x] 画布 GET/PUT（乐观锁、整包覆盖）
 - [x] 划词查询
 - [x] 生词本批量加入（read 侧部分失败语义保持；已改 service-token 内部 add，真实网关复验通过，见 [docs/05 §1.13](../../docs/05-progress.md)；D2/D6 不进入复习队列）
+- [x] 语法拆分：共享缓存、强制 JSON 输出的 LLM 调用、按选区替换 L2、幂等删除与旧层淘汰
 - [ ] 小屏浏览器降级为单页阅读 + 侧边批注（前端）
 - [x] 单测 + 契约测试 + 可选真库用例
 - [x] 真实库 / word / srs 联调（B 机 2026-12-16；生词本已实现并通过 §1.13 复验）

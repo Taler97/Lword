@@ -101,7 +101,7 @@ func TestStoreAgainstRealPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first Get: %v", err)
 	}
-	if got.DailyNewWords != 20 || got.CurrentBookUID != nil || !got.AutoPopupDiscern || !got.HintEnabled || got.FSRSModelKind != "universal" {
+	if got.DailyRememberLimit != 20 || got.CurrentBookUID != nil || !got.AutoPopupDiscern || !got.HintEnabled || got.FSRSModelKind != "universal" {
 		t.Fatalf("defaults = %+v", got)
 	}
 	if got.UpdatedAt.IsZero() {
@@ -139,7 +139,7 @@ func TestStoreAgainstRealPostgres(t *testing.T) {
 				readErrs <- e
 				return
 			}
-			if s.DailyNewWords != 20 || s.FSRSModelKind != "universal" || s.CurrentBookUID != nil {
+			if s.DailyRememberLimit != 20 || s.FSRSModelKind != "universal" || s.CurrentBookUID != nil {
 				readErrs <- errors.New("unexpected default from concurrent first read")
 			}
 		}()
@@ -159,17 +159,17 @@ func TestStoreAgainstRealPostgres(t *testing.T) {
 	// Partial updates preserve untouched fields and explicit null clears the book.
 	value := 25
 	model := "personalized"
-	if got, err = store.Update(ctx, ids[0], Patch{DailyNewWords: &value, FSRSModelKind: &model}); err != nil {
+	if got, err = store.Update(ctx, ids[0], Patch{DailyRememberLimit: &value, FSRSModelKind: &model}); err != nil {
 		t.Fatalf("partial Update: %v", err)
 	}
-	if got.DailyNewWords != 25 || got.FSRSModelKind != "personalized" || got.CurrentBookUID != nil || !got.HintEnabled || !got.AutoPopupDiscern {
+	if got.DailyRememberLimit != 25 || got.FSRSModelKind != "personalized" || got.CurrentBookUID != nil || !got.HintEnabled || !got.AutoPopupDiscern {
 		t.Fatalf("partial Update result = %+v", got)
 	}
 	book := "b_cet4"
 	if got, err = store.Update(ctx, ids[0], Patch{CurrentBookUIDSet: true, CurrentBookUID: &book}); err != nil {
 		t.Fatalf("set book: %v", err)
 	}
-	if got.CurrentBookUID == nil || *got.CurrentBookUID != "b_cet4" || got.DailyNewWords != 25 {
+	if got.CurrentBookUID == nil || *got.CurrentBookUID != "b_cet4" || got.DailyRememberLimit != 25 {
 		t.Fatalf("set book result = %+v", got)
 	}
 	if got, err = store.Update(ctx, ids[0], Patch{CurrentBookUIDSet: true, CurrentBookUID: nil}); err != nil {
@@ -182,7 +182,7 @@ func TestStoreAgainstRealPostgres(t *testing.T) {
 	if got, err = store.Update(ctx, ids[0], Patch{}); err != nil {
 		t.Fatalf("empty Update: %v", err)
 	}
-	if !got.UpdatedAt.Equal(beforeEmpty.UpdatedAt) || got.DailyNewWords != beforeEmpty.DailyNewWords || got.FSRSModelKind != beforeEmpty.FSRSModelKind {
+	if !got.UpdatedAt.Equal(beforeEmpty.UpdatedAt) || got.DailyRememberLimit != beforeEmpty.DailyRememberLimit || got.FSRSModelKind != beforeEmpty.FSRSModelKind {
 		t.Fatalf("empty Update changed row: before=%+v after=%+v", beforeEmpty, got)
 	}
 
@@ -197,7 +197,7 @@ func TestStoreAgainstRealPostgres(t *testing.T) {
 	if count != 0 {
 		t.Fatalf("failed Update left %d rows, want rollback to 0", count)
 	}
-	if got, err = store.Get(ctx, ids[2]); err != nil || got.DailyNewWords != 20 {
+	if got, err = store.Get(ctx, ids[2]); err != nil || got.DailyRememberLimit != 20 {
 		t.Fatalf("Get after failed Update = %+v, %v", got, err)
 	}
 }

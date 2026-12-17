@@ -115,30 +115,30 @@ I = clamp(I, 1, maximum_interval)
 **单测要保留一条「改变 desired_retention 会改变间隔」的用例**——把 retention 提到 0.95 要求记得更牢，
 间隔必须变短；如果简化写法写死了，这条测试会红。
 
-## 6. 评分映射（已确认决策）
+## 6. 评分映射（v2 已确认决策）
 
 | 来源 | 值 | 映射到 G |
 |---|---|---|
-| 新词三态自评 | `unknown` | `1` again |
-| | `vague` | `2` hard |
-| | `known` | `3` good |
+| 新词首评（`first_recall`） | `again` | `1` again |
+| | `hard` | `2` hard |
+| | `good` | `3` good |
 | 复习四档 | `again / hard / good / easy` | `1 / 2 / 3 / 4` |
 | 提示通过（hint_level ≠ none 且答对） | — | 强制 `2` hard，且 `consecutive_correct_no_hint = 0` |
 | 三级提示 / 未通过 | — | `1` again |
 
-`G = 4`（easy）目前只可能来自复习四档，新词三态映射不到它。
+`G = 4`（easy）只可能来自旧词复习四档，新词首评不接受 `easy`。提示强度先收窄评分：`again` 恒为 `again`，`l3` 把非 again 收窄为 `again`，`l1/l2` 把 `good/easy` 收窄为 `hard`；落到 attempt 与 compute 的是收窄后的有效评分。新词先经过 `learn-complete`（无评分、不调 compute），其后的首评才开始 FSRS。旧 `unknown/vague/known` 自评和 `initial_self_eval` 已退役。
 
 ## 7. 与「次日起复习」的适配
 
-产品决策是**首评当天不进复习队列**，FSRS 原版同一卡片当天可多次复习。适配方式：
+产品决策是**首评当天不进复习队列**，FSRS 原版同一卡片当天可多次复习。v2 的适配：
 
-1. **首评**：srs 调 `compute`，但只用返回的 `S0` / `D0`；`next_review_at` 置为**用户本地时区的次日 00:00**，
-   忽略 `next_interval_days`。
-2. **复习**：`next_review_at = 用户本地「今日 00:00」+ I 天`。
+1. **新词学习（`learn-complete`）**：不调 `compute`、不写 `user_words`/`review_records`，只把计划项送到队尾等待首评。
+2. **首评（`first_recall`）**：`again` / `hard` / `good` 都调 `compute`（此时无旧状态，`stability`/`difficulty` 传 null），只用返回的初始 S/D；`next_review_at` 置为**用户本地时区的次日 00:00**，忽略 `next_interval_days`。三个评分都写初始 `user_words` 与一条 `state_before=null` 的 `review_records`；`again` 记为「没记住」并结束该项（`done_not_remembered`，不回队尾），`hard/good` 记入 `remembered_count`。
+3. **复习**：`next_review_at = 用户本地「今日 00:00」+ I 天`。旧词 `again` 只在 v2 队尾重排，不调 compute、不改 `user_words`、不写 `review_records`；其他三档调 compute 并落库。
 
    不按 `reviewed_at + I 天` 算，是为了让到期时间落在固定的本地清晨：
    否则晚上复习会把后续所有到期时刻越推越晚，队列扫描出来的时间会逐渐漂到深夜。
-3. 因为此后 `t ≥ 1`，5.4 里的 `S_short` 分支正常不会生效；实现仍保留 `min()`，防止补录或时钟异常导致 `t < 1` 时算出负数。
+4. 因为此后 `t ≥ 1`，5.4 里的 `S_short` 分支正常不会生效；实现仍保留 `min()`，防止补录或时钟异常导致 `t < 1` 时算出负数。
 
 ## 8. `compute` 契约
 
@@ -159,8 +159,8 @@ I = clamp(I, 1, maximum_interval)
 }
 ```
 
-- `stability` / `difficulty` 为 `null` 表示首次学习，走 5.1。
-- `hint_level ∈ {none, l1, l2, l3}`，用于 6 的覆盖规则（调用方也可直接传映射后的 rating，本字段仅作留痕）。
+- `stability` / `difficulty` 为 `null` 表示首评（5.1 初始状态）；旧词复习传已有状态。
+- `hint_level ∈ {none, l1, l2, l3}`，SRS 已按 §6 收窄 rating，仍把原始 hint 传入供留痕。
 
 响应 `data`：
 
@@ -173,12 +173,10 @@ I = clamp(I, 1, maximum_interval)
 }
 ```
 
-- 首次学习时 `next_interval_days` 也照算返回，但 srs 按第 7 节忽略它。
-- 首次学习时 `retrievability` 返回 `null`——还没有"上次复习"，保留率无从谈起，不要伪造成 `1.0`。
+- 首评时 `next_interval_days` 也照算返回，但 srs 按第 7 节忽略它。
+- 首评时 `retrievability` 返回 `null`——还没有"上次复习"，保留率无从谈起，不要伪造成 `1.0`。
 - 参数不存在（表空）→ `500 / 90001`，**不要**用硬编码兜底悄悄算。
-- `compute` 整体不可用 → **srs 降级，不在本地算**：不推进间隔、`next_review_at` 顺延到次日、
-  `review_records` 照写但 `interval_after = interval_before` 且 `model_kind = universal`。
-  详见 [07](07-fsrs-architecture.md) §7。
+- `compute` 整体不可用或返回空 `new_stability`/`new_difficulty` → **srs fail-closed，不在本地算**：本次不写 `user_words`/`review_records`/attempt，不改变计划项与记住数，返回 `503/90002`；客户端用同一个 `operation_id` 重试。不把降级提交记为成功，也不写空 S/D。`learn-complete` 与旧词 `again` 不依赖 compute，照常成功。详见 [07](07-fsrs-architecture.md) §7。
 
 ## 9. 黄金用例（契约测试基线）
 
@@ -187,12 +185,12 @@ compute 与 trainer 两侧的实现及测试都必须逐项对上（`S`、`D`、
 
 **首评**
 
-| 自评 | G | S0 | D0 |
+| 首评评分 | G | S0 | D0 |
 |---|---|---|---|
-| unknown | 1 | 0.2120 | 6.4133 |
-| vague | 2 | 1.2931 | 5.1122 |
-| known | 3 | 2.3065 | 2.1181 |
-| （easy，当前用不到） | 4 | 8.2956 | 1.0000 |
+| again（旧自评 unknown） | 1 | 0.2120 | 6.4133 |
+| hard（旧自评 vague） | 2 | 1.2931 | 5.1122 |
+| good（旧自评 known） | 3 | 2.3065 | 2.1181 |
+| easy（v2 首评不接受；仅公式保留） | 4 | 8.2956 | 1.0000 |
 
 **复习**（起始 `S=2.3065, D=2.1178`，即一个刚学会的词）
 
