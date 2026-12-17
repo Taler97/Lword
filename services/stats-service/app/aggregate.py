@@ -18,7 +18,7 @@ class DayCounts:
 
 
 @dataclass(slots=True)
-class ReviewSummary:
+class StudySummary:
     days: dict[date, DayCounts] = field(default_factory=dict)
     active_dates: set[date] = field(default_factory=set)
 
@@ -35,21 +35,26 @@ def resolve_timezone(header_value: str | None, default_tz: str) -> ZoneInfo:
             raise ApiError(500, 90001, "stats-service 默认时区配置无效") from exc
 
 
-def build_review_summary(records: list, tz: ZoneInfo) -> ReviewSummary:
-    """Aggregate all history by local review date; a first evaluation is not a review."""
-    summary = ReviewSummary()
-    for record in records:
-        local_date = record.reviewed_at.astimezone(tz).date()
+def build_study_summary(attempts: list, tz: ZoneInfo) -> StudySummary:
+    """Aggregate accepted v2 actions by local date.
+
+    A first recall counts as a new word even when remembered with "again"; only
+    review-stage actions count toward reviewed_count and correct_rate. Every
+    accepted action, including learn-complete, marks its local day active.
+    """
+    summary = StudySummary()
+    for attempt in attempts:
+        local_date = attempt.created_at.astimezone(tz).date()
         day = summary.days.get(local_date)
         if day is None:
             day = DayCounts()
             summary.days[local_date] = day
         summary.active_dates.add(local_date)
-        if record.state_before is None:
-            day.new_words.add(record.word_id)
-        else:
+        if attempt.stage == "first_recall":
+            day.new_words.add(attempt.word_id)
+        elif attempt.stage == "review":
             day.reviewed_count += 1
-            if record.rating in ("hard", "good", "easy"):
+            if attempt.rating != "again":
                 day.correct_count += 1
     return summary
 
@@ -62,7 +67,7 @@ def correct_rate(reviewed_count: int, correct_count: int) -> float | None:
     return float(rounded)
 
 
-def day_metrics(summary: ReviewSummary, day: date) -> dict[str, int | float | None]:
+def day_metrics(summary: StudySummary, day: date) -> dict[str, int | float | None]:
     counts = summary.days.get(day)
     if counts is None:
         return {"new_learned": 0, "reviewed_count": 0, "correct_rate": None}

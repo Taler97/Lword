@@ -64,7 +64,7 @@
 |---|---|---|
 | id | bigint PK | |
 | user_id | bigint UNIQUE | 对应 `svc_auth.accounts.id`（跨库引用，不建外键） |
-| daily_new_words | int | 默认 20，范围 5–50 |
+| daily_remember_limit | int NOT NULL | 今日记住上限 N，默认 20，范围 5–50；只在 `study/enter` 生成新计划时读取，旧计划不受后续改设置影响 |
 | current_book_uid | varchar(32)，可空 | 当前词书（对应 `svc_srs.books.book_uid`）；`NULL` 表示未选择；旧 `current_book_id` 已于 2026-12-16 删除 |
 | auto_popup_discern | bool | 默认 true |
 | hint_enabled | bool | 默认 true |
@@ -138,75 +138,57 @@
 
 ## 3. svc_srs（学习复习服务库）—— 心脏
 
-### 3.1 books / book_words / user_books
-- `books`：词书元信息（name、description、total_count、category、difficulty）
-- `book_words`：词书-词绑定（book_id, word_id, freq_band），索引 `(book_id, freq_band)`、`uk_book_word`
-- `user_books`：用户加入的词书（user_id, book_id, is_current, progress），索引 `(user_id, is_current)`
+### 3.1 books
+`books` 为词书元信息：`id`、`book_uid`（对外 `b_...`，唯一）、`name`、`category`、`difficulty`、`kind`（static/dynamic）、`rule jsonb`、`word_uids text[]`、`total_count`、`created_at/updated_at`；索引 `idx_books_words` (word_uids gin)。当前词书由 `svc_user.user_settings.current_book_uid` 指向本表 `book_uid`。
 
-### 3.2 daily_draws / daily_draw_words（每日抽词快照）
-- `daily_draws`：user_id + draw_date（唯一），状态
-- `daily_draw_words`：draw_id, word_id, freq_band, status（pending/learned/skipped）
-- 作用：跨天去重、断点续学、今日任务可解释
+### 3.2 daily_draws（v1 每日抽词快照）
+v1 旧流程表：`id`、`user_id`、`draw_date`、`book_uid`、`word_uids text[]`、`cursor`、`created_at/updated_at`，唯一 `(user_id, draw_date, book_uid)`。v2 队列改由 `study_plans/study_plan_items` 持有，本表只保留历史数据，新流程不读写。
 
-### 3.3 learning_states（用户 × 单词，每词一行）—— 调度核心
+### 3.3 user_words（用户 × 单词，每词一行）—— 调度核心
 | 列 | 类型 | 说明 |
 |---|---|---|
-| id | bigint PK | |
-| user_id | bigint | |
-| word_id | bigint | |
-| mastery | varchar(16) | new/learning/familiar/mastered（展示用） |
-| stability | double | FSRS 稳定度（天） |
-| difficulty | double | FSRS 难度 |
-| retrievability | double | 保留率 |
-| next_review_at | timestamp | **下次复习时间，队列表扫描此字段** |
-| last_reviewed_at | timestamp | |
-| consecutive_correct_no_hint | int | 连续无提示答对 |
-| total_hints | int | 累计提示次数 |
-| last_result | varchar(16) | again/hard/good/easy |
-| lapses | int | 忘记次数 |
+| id / user_id / word_uid | bigint / bigint / varchar(32) | 唯一 `(user_id, word_uid)`；无跨库 FK |
+| fsrs_state | varchar(12)，可空 | learning / review / relearning；空表示尚未首评 |
+| stability / difficulty | double，可空 | FSRS 状态 |
+| next_review_at / last_review_at | timestamp，可空 | **下次复习时间，队列表扫描此字段** |
+| review_count / lapse_count | int NOT NULL | 成功评分次数 / 忘记次数 |
+| last_rating | varchar(8) | again/hard/good/easy |
+| consecutive_correct_no_hint / total_hints | int NOT NULL | 连续无提示答对 / 累计提示 |
+| mastery | varchar(16) | 展示用 |
+| initial_self_eval | varchar(8)，可空 | v1 遗留，CHECK 仍限 unknown/vague/known；v2 不再写 |
+| book_uid / skipped_at | varchar(32) / timestamp，可空 | 来源词书 / 跳过；跳过行无 FSRS 状态 |
 | created_at / updated_at | timestamp | |
 
-索引：`uk_user_word` (user_id, word_id)、`idx_user_next_review` (user_id, next_review_at) —— **复习队列扫描走这个索引**。
+CHECK：跳过时 `fsrs_state` 与 `next_review_at` 必为空；有 `fsrs_state` 时 `next_review_at` 必非空；非跳过行必须有 `fsrs_state`。索引：`idx_uw_due (user_id, next_review_at) WHERE fsrs_state IS NOT NULL`（到期扫描）、`idx_uw_skip`、`idx_uw_state`。
 
-### 3.4 review_records（每次评分一条）
+### 3.4 review_records（每次成功的 FSRS 评分推导一条）
 | 列 | 类型 | 说明 |
 |---|---|---|
-| id | bigint PK | |
-| user_id | bigint | |
-| word_id | bigint | |
-| rating | varchar(16) | again/hard/good/easy |
+| id / user_id / word_uid | bigint / bigint / varchar(32) | 无跨库 FK |
+| rating | varchar(8) | again/hard/good/easy |
 | hint_level | varchar(8) | none/l1/l2/l3 |
-| interval_before | int | 评分前间隔（天） |
-| interval_after | int | 评分后间隔 |
-| stability_before / stability_after | double | |
+| state_before | varchar(12)，可空 | 首评前为 NULL |
+| stability_before / difficulty_before | double，可空 | 首评前为 NULL |
+| interval_before / elapsed_days | int，可空 | |
+| state_after | varchar(12) | learning/review/relearning |
+| stability_after / difficulty_after | double | |
+| scheduled_days | int | 本次计算出的计划间隔 |
 | model_kind | varchar(16) | universal/personalized |
-| reviewed_at | timestamp | |
-| created_at | timestamp | |
+| fsrs_version | smallint，可空 | |
+| reviewed_at / created_at | timestamp | |
 
-索引：`idx_user_word_time` (user_id, word_id, reviewed_at)、`idx_user_time` (user_id, reviewed_at) —— 训练导出走这个。
+`learn` 与旧词 `review` 的 `again` 不写本表；`first_recall` 的 `again/hard/good` 都写一条首评 FSRS 记录（见 docs/02 §4）。索引：`idx_rr_user_word (user_id, word_uid, reviewed_at)`、`idx_rr_user_time (user_id, reviewed_at)`。
 
-### 3.5 new_word_records（新词自评）
-| 列 | 类型 | 说明 |
-|---|---|---|
-| id | bigint PK | |
-| user_id | bigint | |
-| word_id | bigint | |
-| self_eval | varchar(16) | unknown/vague/known |
-| created_at | timestamp | |
+### 3.5 study_plans / study_plan_items / study_attempts（v2 学习流程）
+- `study_plans`：`id`、`plan_uid uuid` 唯一、`user_id`、`local_date`、`timezone text`、`book_uid`、`planned_n CHECK 5–50`、`initial_review_count`、`initial_new_count`、`created_at/updated_at`（UTC 语义）；唯一 `(user_id, local_date)`；CHECK 两个 initial 计数 ≥0 且 `initial_review_count + initial_new_count = planned_n`（候选不足仍按名额记 `initial_new_count`，队列可早耗尽）。每日计划在 `study/enter` 首次写入后冻结；`planned_n` 取当时的 `daily_remember_limit`。
+- `study_plan_items`：`id`、`plan_id FK study_plans`、`word_uid`、`kind`（review/new）、`state`（waiting_review/waiting_learn/waiting_recall/done_remembered/done_not_remembered）、`queue_rank >0`、`created_at/updated_at`；唯一 `(plan_id, word_uid)`、`(plan_id, queue_rank)`；review 只能 waiting_review/done_remembered，new 只能 waiting_learn/waiting_recall/done_remembered/done_not_remembered。索引 `idx_spi_plan_queue (plan_id, queue_rank)`、`idx_spi_plan_state (plan_id, state)`。队首是未结束项里 `queue_rank` 最小者；学完/复习 again 回队尾按真实队列重排。
+- `study_attempts`：`id`、`user_id`、`plan_id FK`、`word_uid`、`stage`（review/first_recall/learn）、`rating` 可空（learn 为 NULL；review 四档；first_recall 仅 again/hard/good）、`operation_id uuid`、`created_at`、`review_record_id bigint FK review_records` 可空；唯一 `(user_id, operation_id)`；索引 `idx_sa_user_time (user_id, created_at, id)`、`idx_sa_plan (plan_id, id)`。每个已接受动作一条；learn/复习 again 无 review 记录，首评三档与最终通过旧词复习有 `review_record_id`。
 
-### 3.6 sessions（断点续学）
-| 列 | 类型 | 说明 |
-|---|---|---|
-| session_uid | varchar(32) PK | |
-| user_id | bigint | |
-| kind | varchar(16) | new/review |
-| word_ids | json | 剩余词 ID 列表 |
-| cursor | int | 进度游标 |
-| expires_at | timestamp | |
+migration：[202612172230__srs__study_plans.sql](../db/migrations/202612172230__srs__study_plans.sql)；基线 [03-svc_srs.sql](../db/baseline/03-svc_srs.sql) 现为 8 张表。
 
 ### 3.7 notebook_entries（v2 生词本扩展表，已建表并部署）
 
-> **当前状态（2026-12-16）**：owner 批准 [srs 生词本设计稿](../services/srs-service/design/srs-notebook-设计稿.md) §2.2 后已实现。migration [202612161540__srs__add_notebook_entries.sql](../db/migrations/202612161540__srs__add_notebook_entries.sql) 与 [svc_srs baseline](../db/baseline/03-svc_srs.sql) 同步，`svc_srs` baseline 现为 5 张表；B 机已迁移，4 条生词本路由可用（[docs/05 §1.13](05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)）。原 §3.7 的 v1 `word_id bigint` / `uk_user_word_active` 已作废。
+> **当前状态（2026-12-16）**：owner 批准 [srs 生词本设计稿](../services/srs-service/design/srs-notebook-设计稿.md) §2.2 后已实现。migration [202612161540__srs__add_notebook_entries.sql](../db/migrations/202612161540__srs__add_notebook_entries.sql) 与 [svc_srs baseline](../db/baseline/03-svc_srs.sql) 同步（2026-12-17 学习流程三表加入后 baseline 为 8 张表，见 §3.5）；B 机已迁移，4 条生词本路由可用（[docs/05 §1.13](05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)）。原 §3.7 的 v1 `word_id bigint` / `uk_user_word_active` 已作废。
 
 | 列 | 类型 | 说明 |
 |---|---|---|
@@ -356,7 +338,7 @@ P1 `/stats/review/forecast` 从 SRS `states/batch` 当前 `next_review_at` 实�
 
 ## 8. 索引性能注意事项
 
-- `learning_states.idx_user_next_review`：复习队列高频扫描，必须命中；数据量大后按 user_id 分库分表
+- `user_words.idx_uw_due`：到期词高频扫描，必须命中；数据量大后按 user_id 分库分表
 - `word_inflections.idx_form`：阅读每篇文章都要词元归一，命中决定生词率计算速度
-- `review_records`：训练导出走时间范围扫描，`idx_user_time` 覆盖
+- `review_records`：训练导出走时间范围扫描，`idx_rr_user_time` 覆盖；v2 学习动作导出走 `study_attempts.idx_sa_user_time`
 - 所有对外查询走 `string_id`，内部 JOIN 走 bigint 主键

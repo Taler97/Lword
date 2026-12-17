@@ -54,7 +54,7 @@
 ```
 
 - 默认有效期 15 分钟（`AUTH_SERVICE_TOKEN_TTL_SECONDS=900`）。
-- 初始 scope：`users:settings:read`、`word:internal:read`、`srs:states:read`、`srs:notebook:write`、`srs:reviews:export`、`train:compute`、`train:model:import`、`auth:introspect`。
+- 初始 scope：`users:settings:read`、`word:internal:read`、`srs:states:read`、`srs:attempts:export`、`srs:notebook:write`、`srs:reviews:export`、`train:compute`、`train:model:import`、`auth:introspect`。
 
 ### 1.3 JWKS
 

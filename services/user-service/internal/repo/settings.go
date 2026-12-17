@@ -34,30 +34,30 @@ func (s *Store) Close() { s.pool.Close() }
 func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
 
 type Settings struct {
-	DailyNewWords    int
-	CurrentBookUID   *string
-	AutoPopupDiscern bool
-	HintEnabled      bool
-	FSRSModelKind    string
-	UpdatedAt        time.Time
+	DailyRememberLimit int
+	CurrentBookUID     *string
+	AutoPopupDiscern   bool
+	HintEnabled        bool
+	FSRSModelKind      string
+	UpdatedAt          time.Time
 }
 
 // Patch carries only fields present in a PUT request. CurrentBookUIDSet
 // distinguishes an absent key from an explicit null, which clears the book.
 type Patch struct {
-	DailyNewWords     *int
-	CurrentBookUIDSet bool
-	CurrentBookUID    *string
-	AutoPopupDiscern  *bool
-	HintEnabled       *bool
-	FSRSModelKind     *string
+	DailyRememberLimit *int
+	CurrentBookUIDSet  bool
+	CurrentBookUID     *string
+	AutoPopupDiscern   *bool
+	HintEnabled        *bool
+	FSRSModelKind      *string
 }
 
-const settingsCols = `daily_new_words, current_book_uid, auto_popup_discern, hint_enabled, fsrs_model_kind, updated_at`
+const settingsCols = `daily_remember_limit, current_book_uid, auto_popup_discern, hint_enabled, fsrs_model_kind, updated_at`
 
 func scanSettings(row pgx.Row) (Settings, error) {
 	var out Settings
-	err := row.Scan(&out.DailyNewWords, &out.CurrentBookUID, &out.AutoPopupDiscern, &out.HintEnabled, &out.FSRSModelKind, &out.UpdatedAt)
+	err := row.Scan(&out.DailyRememberLimit, &out.CurrentBookUID, &out.AutoPopupDiscern, &out.HintEnabled, &out.FSRSModelKind, &out.UpdatedAt)
 	return out, err
 }
 
@@ -102,8 +102,8 @@ func (s *Store) Update(ctx context.Context, userID int64, p Patch) (Settings, er
 		args = append(args, val)
 		sets = append(sets, fmt.Sprintf("%s = $%d", col, len(args)))
 	}
-	if p.DailyNewWords != nil {
-		add("daily_new_words", *p.DailyNewWords)
+	if p.DailyRememberLimit != nil {
+		add("daily_remember_limit", *p.DailyRememberLimit)
 	}
 	if p.CurrentBookUIDSet {
 		add("current_book_uid", p.CurrentBookUID)

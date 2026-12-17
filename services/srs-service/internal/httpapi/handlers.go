@@ -66,32 +66,8 @@ func queryInt(r *http.Request, key string, def int) (int, error) {
 	return n, nil
 }
 
-func (a *API) draw(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		BookID *string `json:"book_id"`
-	}
-	if err := decodeJSON(w, r, &req, true); err != nil {
-		a.fail(w, r, err)
-		return
-	}
-	bookID := ""
-	if req.BookID != nil {
-		bookID = strings.TrimSpace(*req.BookID)
-		if bookID == "" {
-			a.fail(w, r, errs.Paramf("book_id 不能为空"))
-			return
-		}
-	}
-	out, err := a.Svc.Draw(r.Context(), currentUserID(r), bookID)
-	if err != nil {
-		a.fail(w, r, err)
-		return
-	}
-	writeOK(w, out)
-}
-
 func (a *API) today(w http.ResponseWriter, r *http.Request) {
-	out, err := a.Svc.Today(r.Context(), currentUserID(r))
+	out, err := a.Svc.StudyToday(r.Context(), currentUserID(r))
 	if err != nil {
 		a.fail(w, r, err)
 		return
@@ -99,21 +75,8 @@ func (a *API) today(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, out)
 }
 
-func (a *API) sessionNew(w http.ResponseWriter, r *http.Request) {
-	var cursor *int
-	if vals, ok := r.URL.Query()["cursor"]; ok {
-		raw := ""
-		if len(vals) > 0 {
-			raw = strings.TrimSpace(vals[0])
-		}
-		n, err := strconv.Atoi(raw)
-		if err != nil {
-			a.fail(w, r, errs.Paramf("cursor 必须是非负整数"))
-			return
-		}
-		cursor = &n
-	}
-	out, err := a.Svc.SessionNew(r.Context(), currentUserID(r), cursor)
+func (a *API) studyEnter(w http.ResponseWriter, r *http.Request) {
+	out, err := a.Svc.StudyEnter(r.Context(), currentUserID(r))
 	if err != nil {
 		a.fail(w, r, err)
 		return
@@ -121,25 +84,16 @@ func (a *API) sessionNew(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, out)
 }
 
-func (a *API) sessionReview(w http.ResponseWriter, r *http.Request) {
-	out, err := a.Svc.SessionReview(r.Context(), currentUserID(r))
-	if err != nil {
-		a.fail(w, r, err)
-		return
-	}
-	writeOK(w, out)
-}
-
-func (a *API) submitNew(w http.ResponseWriter, r *http.Request) {
+func (a *API) studyLearnComplete(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		WordID   string `json:"word_id"`
-		SelfEval string `json:"self_eval"`
+		WordUID     string `json:"word_uid"`
+		OperationID string `json:"operation_id"`
 	}
 	if err := decodeJSON(w, r, &req, false); err != nil {
 		a.fail(w, r, err)
 		return
 	}
-	out, err := a.Svc.SubmitNew(r.Context(), currentUserID(r), req.WordID, req.SelfEval)
+	out, err := a.Svc.SubmitStudyLearn(r.Context(), currentUserID(r), strings.TrimSpace(req.WordUID), strings.TrimSpace(req.OperationID))
 	if err != nil {
 		a.fail(w, r, err)
 		return
@@ -147,29 +101,18 @@ func (a *API) submitNew(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, out)
 }
 
-func (a *API) submitReview(w http.ResponseWriter, r *http.Request) {
+func (a *API) studyGrade(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		WordID    string `json:"word_id"`
-		Rating    string `json:"rating"`
-		HintLevel string `json:"hint_level"`
+		WordUID     string `json:"word_uid"`
+		Rating      string `json:"rating"`
+		HintLevel   string `json:"hint_level"`
+		OperationID string `json:"operation_id"`
 	}
 	if err := decodeJSON(w, r, &req, false); err != nil {
 		a.fail(w, r, err)
 		return
 	}
-	if req.HintLevel == "" {
-		req.HintLevel = "none"
-	}
-	out, err := a.Svc.SubmitReview(r.Context(), currentUserID(r), req.WordID, req.Rating, req.HintLevel)
-	if err != nil {
-		a.fail(w, r, err)
-		return
-	}
-	writeOK(w, out)
-}
-
-func (a *API) skip(w http.ResponseWriter, r *http.Request) {
-	out, err := a.Svc.Skip(r.Context(), currentUserID(r), chi.URLParam(r, "word_id"))
+	out, err := a.Svc.SubmitStudyGrade(r.Context(), currentUserID(r), strings.TrimSpace(req.WordUID), strings.TrimSpace(req.Rating), strings.TrimSpace(req.HintLevel), strings.TrimSpace(req.OperationID))
 	if err != nil {
 		a.fail(w, r, err)
 		return
@@ -333,6 +276,50 @@ func (a *API) internalExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out, err := a.Svc.InternalExport(r.Context(), uid, since, until, page, pageSize)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeOK(w, out)
+}
+
+func (a *API) internalStudyAttemptsExport(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	uid, err := strconv.ParseInt(strings.TrimSpace(q.Get("user_id")), 10, 64)
+	if err != nil || uid <= 0 {
+		a.fail(w, r, errs.Paramf("user_id 非法"))
+		return
+	}
+	rawSince := strings.TrimSpace(q.Get("since"))
+	if rawSince == "" {
+		a.fail(w, r, errs.Paramf("since 必填"))
+		return
+	}
+	since, err := parseRFC3339Param(rawSince, "since")
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	var until *time.Time
+	if raw := strings.TrimSpace(q.Get("until")); raw != "" {
+		t, err := parseRFC3339Param(raw, "until")
+		if err != nil {
+			a.fail(w, r, err)
+			return
+		}
+		until = &t
+	}
+	page, err := queryInt(r, "page", 1)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	pageSize, err := queryInt(r, "page_size", 1000)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	out, err := a.Svc.InternalStudyAttemptsExport(r.Context(), uid, since, until, page, pageSize)
 	if err != nil {
 		a.fail(w, r, err)
 		return
