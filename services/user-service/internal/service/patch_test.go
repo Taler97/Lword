@@ -17,11 +17,11 @@ func TestParseSettingsPatchValid(t *testing.T) {
 		{name: "empty object is valid no-op", raw: " {} "},
 		{
 			name: "all fields",
-			raw:  `{"daily_new_words":25,"current_book_uid":"b_cet4","auto_popup_discern":false,"hint_enabled":true,"fsrs_model_kind":"personalized"}`,
-			want: repo.Patch{DailyNewWords: intPtr(25), CurrentBookUIDSet: true, CurrentBookUID: strPtr("b_cet4"), AutoPopupDiscern: boolPtr(false), HintEnabled: boolPtr(true), FSRSModelKind: strPtr("personalized")},
+			raw:  `{"daily_remember_limit":25,"current_book_uid":"b_cet4","auto_popup_discern":false,"hint_enabled":true,"fsrs_model_kind":"personalized"}`,
+			want: repo.Patch{DailyRememberLimit: intPtr(25), CurrentBookUIDSet: true, CurrentBookUID: strPtr("b_cet4"), AutoPopupDiscern: boolPtr(false), HintEnabled: boolPtr(true), FSRSModelKind: strPtr("personalized")},
 		},
-		{name: "lower bound", raw: `{"daily_new_words":5}`, want: repo.Patch{DailyNewWords: intPtr(5)}},
-		{name: "upper bound", raw: `{"daily_new_words":50}`, want: repo.Patch{DailyNewWords: intPtr(50)}},
+		{name: "lower bound", raw: `{"daily_remember_limit":5}`, want: repo.Patch{DailyRememberLimit: intPtr(5)}},
+		{name: "upper bound", raw: `{"daily_remember_limit":50}`, want: repo.Patch{DailyRememberLimit: intPtr(50)}},
 		{name: "null clears current book", raw: `{"current_book_uid":null}`, want: repo.Patch{CurrentBookUIDSet: true, CurrentBookUID: nil}},
 		{name: "32 ascii characters", raw: `{"current_book_uid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`, want: repo.Patch{CurrentBookUIDSet: true, CurrentBookUID: strPtr("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")}},
 		{name: "32 unicode characters", raw: `{"current_book_uid":"一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二"}`, want: repo.Patch{CurrentBookUIDSet: true, CurrentBookUID: strPtr("一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二")}},
@@ -52,13 +52,13 @@ func TestParseSettingsPatchRejects(t *testing.T) {
 		{"legacy current_book_id", `{"current_book_id":4}`},
 		{"unknown field", `{"timezone":"Asia/Shanghai"}`},
 		{"unknown field mixed with valid", `{"hint_enabled":false,"password":"x"}`},
-		{"daily string", `{"daily_new_words":"20"}`},
-		{"daily float", `{"daily_new_words":20.0}`},
-		{"daily exponent", `{"daily_new_words":2e1}`},
-		{"daily bool", `{"daily_new_words":true}`},
-		{"daily null", `{"daily_new_words":null}`},
-		{"daily below lower bound", `{"daily_new_words":4}`},
-		{"daily above upper bound", `{"daily_new_words":51}`},
+		{"daily string", `{"daily_remember_limit":"20"}`},
+		{"daily float", `{"daily_remember_limit":20.0}`},
+		{"daily exponent", `{"daily_remember_limit":2e1}`},
+		{"daily bool", `{"daily_remember_limit":true}`},
+		{"daily null", `{"daily_remember_limit":null}`},
+		{"daily below lower bound", `{"daily_remember_limit":4}`},
+		{"daily above upper bound", `{"daily_remember_limit":51}`},
 		{"uid number", `{"current_book_uid":1}`},
 		{"uid bool", `{"current_book_uid":false}`},
 		{"uid empty", `{"current_book_uid":""}`},
@@ -86,7 +86,7 @@ func TestParseSettingsPatchRejects(t *testing.T) {
 }
 
 func patchEqual(a, b repo.Patch) bool {
-	return equalIntPtr(a.DailyNewWords, b.DailyNewWords) &&
+	return equalIntPtr(a.DailyRememberLimit, b.DailyRememberLimit) &&
 		a.CurrentBookUIDSet == b.CurrentBookUIDSet && equalStrPtr(a.CurrentBookUID, b.CurrentBookUID) &&
 		equalBoolPtr(a.AutoPopupDiscern, b.AutoPopupDiscern) && equalBoolPtr(a.HintEnabled, b.HintEnabled) &&
 		equalStrPtr(a.FSRSModelKind, b.FSRSModelKind)

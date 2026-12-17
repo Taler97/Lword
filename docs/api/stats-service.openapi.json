@@ -285,12 +285,12 @@
           "new_learned": {
             "type": "integer",
             "minimum": 0,
-            "description": "该本地日 state_before==null（首次学习）的 review 记录覆盖的不同 word_id 数，按词去重"
+            "description": "该本地日已接受的 first_recall（首评）attempts 覆盖的不同 word_id 数，按词去重；含再次首评 rating=again"
           },
           "reviewed_count": {
             "type": "integer",
             "minimum": 0,
-            "description": "该本地日 state_before!=null 的非首次复习记录数；含带 hint / again；不含首次自评"
+            "description": "该本地日 stage=review 的已接受 attempt 条数；包含带 hint 与 rating=again，不含 first_recall/learn"
           },
           "correct_rate": {
             "anyOf": [
@@ -303,12 +303,12 @@
                 "type": "null"
               }
             ],
-            "description": "reviewed_count==0 时为 null；否则 rating∈{hard,good,easy} 的记录占比，ROUND_HALF_UP 到 4 位小数；again 不算对，首次自评不进分子分母"
+            "description": "reviewed_count==0 时为 null；否则 stage=review 的 attempts 中 rating!=again 的占比，ROUND_HALF_UP 到 4 位小数；首次首评不进分子分母"
           },
           "streak_days": {
             "type": "integer",
             "minimum": 0,
-            "description": "与 SRS /srs/streak.current 同口径的当前连续天数；按该时区分日、首次评分也算活跃"
+            "description": "与 SRS /srs/streak 同口径的当前连续天数；按该时区把任一已接受 attempt（learn/first_recall/review）的 created_at 分日去重，无效请求与 compute 失败不算活跃"
           },
           "mastered_count": {
             "type": "integer",

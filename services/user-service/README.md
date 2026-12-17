@@ -51,7 +51,7 @@
 
 ```json
 {
-  "daily_new_words": 20,
+  "daily_remember_limit": 20,
   "current_book_uid": "b_cet4",
   "auto_popup_discern": true,
   "hint_enabled": true,
@@ -60,8 +60,8 @@
 }
 ```
 
-- 默认：`daily_new_words=20`、`current_book_uid=null`、两个开关 `true`、`fsrs_model_kind=universal`。
-- `PUT` 是原样 JSON 对象（不是信封）：允许键仅 `daily_new_words`（整数 5–50）、`current_book_uid`（非空字符串，按 Unicode 字符最多 32 个，或 `null` 清空）、`auto_popup_discern`（bool）、`hint_enabled`（bool）、`fsrs_model_kind`（`universal` / `personalized`）。缺省键保持原值，`{}` 合法。其它 null、类型不对、越界、未知键（尤其旧 `current_book_id`）一律 400 / `10001`。
+- 默认：`daily_remember_limit=20`、`current_book_uid=null`、两个开关 `true`、`fsrs_model_kind=universal`。
+- `PUT` 是原样 JSON 对象（不是信封）：允许键仅 `daily_remember_limit`（整数 5–50）、`current_book_uid`（非空字符串，按 Unicode 字符最多 32 个，或 `null` 清空）、`auto_popup_discern`（bool）、`hint_enabled`（bool）、`fsrs_model_kind`（`universal` / `personalized`）。缺省键保持原值，`{}` 合法。其它 null、类型不对、越界、未知键（尤其旧 `current_book_id`）一律 400 / `10001`。
 - `current_book_uid` 只做类型/长度校验，不查 SRS 或验证书是否存在；选书入口与书存在性校验由 SRS 负责。
 - `GET /users/me/fsrs-model-status` 返回 `{"model_kind":"universal","training":{"status":"not_started","params_version":null}}`；这是 P2 占位，不调 train-service。
 - 所有设置响应不暴露内部 `id` / `user_id`；数值、布尔为 JSON 原生类型；`updated_at` 是 UTC ISO 8601 毫秒字符串。

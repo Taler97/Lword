@@ -4,18 +4,19 @@ package errs
 import "fmt"
 
 const (
-	Param         = 10001
-	BadState      = 10002
-	Quota         = 10003
-	Unauthorized  = 20001
-	TokenExpired  = 20002
-	Forbidden     = 30001
-	NotFound      = 40001
-	BookNotFound  = 40002
-	StateNotFound = 40003
-	Conflict      = 50001
-	Duplicate     = 50002
-	Internal      = 90001
+	Param                 = 10001
+	BadState              = 10002
+	Quota                 = 10003
+	Unauthorized          = 20001
+	TokenExpired          = 20002
+	Forbidden             = 30001
+	NotFound              = 40001
+	BookNotFound          = 40002
+	StateNotFound         = 40003
+	Conflict              = 50001
+	Duplicate             = 50002
+	DependencyUnavailable = 90002
+	Internal              = 90001
 )
 
 type E struct {
@@ -43,5 +44,8 @@ func BookNotFoundf(format string, args ...any) *E {
 }
 func Conflictf(format string, args ...any) *E {
 	return New(Conflict, 409, fmt.Sprintf(format, args...))
+}
+func DependencyUnavailablef(format string, args ...any) *E {
+	return New(DependencyUnavailable, 503, fmt.Sprintf(format, args...))
 }
 func InternalErr(msg string) *E { return New(Internal, 500, msg) }

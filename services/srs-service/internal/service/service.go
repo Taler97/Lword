@@ -64,10 +64,10 @@ func cloneFloat(p *float64) *float64 {
 }
 
 type settingsView struct {
-	DailyNewWords  int
-	CurrentBookUID string
-	HintEnabled    bool
-	FSRSModelKind  string
+	DailyRememberLimit int
+	CurrentBookUID     string
+	HintEnabled        bool
+	FSRSModelKind      string
 }
 
 func (s *Service) settings(ctx context.Context, userID int64) (settingsView, error) {
@@ -75,12 +75,12 @@ func (s *Service) settings(ctx context.Context, userID int64) (settingsView, err
 	if err != nil {
 		return settingsView{}, err
 	}
-	v := settingsView{DailyNewWords: s.Cfg.DefaultDailyNewWords, HintEnabled: s.Cfg.DefaultHintEnabled, FSRSModelKind: s.Cfg.DefaultModelKind}
+	v := settingsView{DailyRememberLimit: s.Cfg.DefaultDailyRememberLimit, HintEnabled: s.Cfg.DefaultHintEnabled, FSRSModelKind: s.Cfg.DefaultModelKind}
 	if v.FSRSModelKind != "personalized" {
 		v.FSRSModelKind = "universal"
 	}
-	if raw.DailyNewWords != nil {
-		v.DailyNewWords = *raw.DailyNewWords
+	if raw.DailyRememberLimit != nil {
+		v.DailyRememberLimit = *raw.DailyRememberLimit
 	}
 	if raw.HintEnabled != nil {
 		v.HintEnabled = *raw.HintEnabled
@@ -101,7 +101,7 @@ func (s *Service) defaultSettings() settingsView {
 	if k != "personalized" {
 		k = "universal"
 	}
-	return settingsView{DailyNewWords: s.Cfg.DefaultDailyNewWords, HintEnabled: s.Cfg.DefaultHintEnabled, FSRSModelKind: k}
+	return settingsView{DailyRememberLimit: s.Cfg.DefaultDailyRememberLimit, HintEnabled: s.Cfg.DefaultHintEnabled, FSRSModelKind: k}
 }
 
 // ---------- books ----------
@@ -395,7 +395,7 @@ func (s *Service) ensureDraw(ctx context.Context, userID int64, b repo.Book, dat
 		Reused: false, Cursor: 0, Total: len(words), Done: len(words) == 0}, nil
 }
 
-func (s *Service) Draw(ctx context.Context, userID int64, explicitBook string) (DrawResponse, error) {
+func (s *Service) legacyDraw(ctx context.Context, userID int64, explicitBook string) (DrawResponse, error) {
 	settings, err := s.settings(ctx, userID)
 	if err != nil {
 		return DrawResponse{}, err
@@ -413,7 +413,7 @@ func (s *Service) Draw(ctx context.Context, userID int64, explicitBook string) (
 	if err != nil {
 		return DrawResponse{}, err
 	}
-	n := domain.EffectiveNewWordCount(settings.DailyNewWords, backlog)
+	n := domain.EffectiveNewWordCount(settings.DailyRememberLimit, backlog)
 	return s.ensureDraw(ctx, userID, b, date, n, backlog)
 }
 
@@ -449,7 +449,7 @@ func presentToday(items []domain.TodayItem) []TodayItem {
 	return out
 }
 
-func (s *Service) Today(ctx context.Context, userID int64) (TodayResponse, error) {
+func (s *Service) legacyToday(ctx context.Context, userID int64) (TodayResponse, error) {
 	settings, err := s.settings(ctx, userID)
 	if err != nil {
 		return TodayResponse{}, err
@@ -464,7 +464,7 @@ func (s *Service) Today(ctx context.Context, userID int64) (TodayResponse, error
 		return TodayResponse{}, err
 	}
 	date := domain.LocalDate(now, loc)
-	n := domain.EffectiveNewWordCount(settings.DailyNewWords, backlog)
+	n := domain.EffectiveNewWordCount(settings.DailyRememberLimit, backlog)
 	draw, err := s.ensureDraw(ctx, userID, b, date, n, backlog)
 	if err != nil {
 		return TodayResponse{}, err
@@ -494,7 +494,7 @@ func (s *Service) Today(ctx context.Context, userID int64) (TodayResponse, error
 			news = append(news, domain.TodayItem{WordID: w.WordID, Kind: "new", Band: &band})
 		}
 	}
-	plan := domain.BuildToday(again, due, news, settings.DailyNewWords, domain.BacklogBatch)
+	plan := domain.BuildToday(again, due, news, settings.DailyRememberLimit, domain.BacklogBatch)
 	return TodayResponse{Date: date, Total: len(plan.Items), Backlog: plan.Backlog, DeferredDue: plan.DeferredDue, NewWordsEffective: plan.NewWordsEffective,
 		Sections: TodaySections{Again: presentToday(plan.Again), Due: presentToday(plan.Due), New: presentToday(plan.New)}}, nil
 }
@@ -519,7 +519,7 @@ type ReviewSessionResponse struct {
 	Words    []SessionWord `json:"words"`
 }
 
-func (s *Service) SessionNew(ctx context.Context, userID int64, cursorParam *int) (NewSessionResponse, error) {
+func (s *Service) legacySessionNew(ctx context.Context, userID int64, cursorParam *int) (NewSessionResponse, error) {
 	settings, err := s.settings(ctx, userID)
 	if err != nil {
 		return NewSessionResponse{}, err
@@ -534,7 +534,7 @@ func (s *Service) SessionNew(ctx context.Context, userID int64, cursorParam *int
 	if err != nil {
 		return NewSessionResponse{}, err
 	}
-	n := domain.EffectiveNewWordCount(settings.DailyNewWords, backlog)
+	n := domain.EffectiveNewWordCount(settings.DailyRememberLimit, backlog)
 	draw, err := s.ensureDraw(ctx, userID, b, date, n, backlog)
 	if err != nil {
 		return NewSessionResponse{}, err
@@ -560,7 +560,7 @@ func (s *Service) SessionNew(ctx context.Context, userID int64, cursorParam *int
 	return NewSessionResponse{Kind: "new", Total: len(draw.Words), Cursor: draw.Cursor, Done: draw.Cursor >= len(draw.Words), Words: words}, nil
 }
 
-func (s *Service) SessionReview(ctx context.Context, userID int64) (ReviewSessionResponse, error) {
+func (s *Service) legacySessionReview(ctx context.Context, userID int64) (ReviewSessionResponse, error) {
 	now := s.nowUTC()
 	rows, err := s.Repo.DueStates(ctx, s.Repo.Pool, userID, now)
 	if err != nil {
@@ -601,7 +601,7 @@ func isUniqueViolation(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
-func (s *Service) SubmitNew(ctx context.Context, userID int64, wordUID, selfEval string) (SubmitNewResponse, error) {
+func (s *Service) legacySubmitNew(ctx context.Context, userID int64, wordUID, selfEval string) (SubmitNewResponse, error) {
 	if !domain.ValidWordUID(wordUID) {
 		return SubmitNewResponse{}, errs.Paramf("word_id 非法：%s", wordUID)
 	}
@@ -719,7 +719,7 @@ type SubmitReviewResponse struct {
 	ReviewCount    int      `json:"review_count"`
 }
 
-func (s *Service) SubmitReview(ctx context.Context, userID int64, wordUID, rating, hintLevel string) (SubmitReviewResponse, error) {
+func (s *Service) legacySubmitReview(ctx context.Context, userID int64, wordUID, rating, hintLevel string) (SubmitReviewResponse, error) {
 	if !domain.ValidWordUID(wordUID) {
 		return SubmitReviewResponse{}, errs.Paramf("word_id 非法：%s", wordUID)
 	}
@@ -849,7 +849,7 @@ type SkipResponse struct {
 	Done   bool   `json:"done"`
 }
 
-func (s *Service) Skip(ctx context.Context, userID int64, wordUID string) (SkipResponse, error) {
+func (s *Service) legacySkip(ctx context.Context, userID int64, wordUID string) (SkipResponse, error) {
 	if !domain.ValidWordUID(wordUID) {
 		return SkipResponse{}, errs.Paramf("word_id 非法：%s", wordUID)
 	}
@@ -965,7 +965,7 @@ func localDayAsUTC(t time.Time, loc *time.Location) time.Time {
 
 func (s *Service) Streak(ctx context.Context, userID int64) (StreakResponse, error) {
 	loc, now := s.location(ctx), s.nowUTC()
-	stamps, err := s.Repo.ReviewDates(ctx, userID)
+	stamps, err := s.Repo.StudyAttemptDates(ctx, userID)
 	if err != nil {
 		return StreakResponse{}, err
 	}
