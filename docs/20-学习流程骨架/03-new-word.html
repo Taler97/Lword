@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>03 新词学习段 · 学习流程骨架 v2</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <a href="index.html">骨架总览</a>
+  <a href="01-today.html">01 今日</a>
+  <a href="02-review.html">02 复习段</a>
+  <a href="03-new-word.html" aria-current="page">03 新词学习</a>
+  <a href="04-tail-recall.html">04 队尾回看</a>
+  <a href="05-finish.html">05 今日结束</a>
+</header>
+
+<p class="kicker">03 · 新词学习段</p>
+<h1>新词：先认识它，不急着测</h1>
+<p class="progress">今日已记住 0 / 20 · 新词学习 第 1 / 8 个</p>
+
+<div class="card">
+  <p class="word" lang="en">abandon</p>
+  <p><span class="phonetic">/əˈbændən/</span> · <span class="muted">动词</span></p>
+  <h3>词义</h3>
+  <p>放弃；抛弃；离弃</p>
+  <h3>例句</h3>
+  <p lang="en">They had to abandon the plan because of the storm.</p>
+  <p class="small">因为暴风雨，他们不得不放弃这个计划。</p>
+  <h3>关系</h3>
+  <p>近义：give up · desert　反义：keep　派生：abandoned</p>
+  <p class="note">这里没有评分，也不用当场回忆。看完就点下面这个按钮。</p>
+  <button id="learned" type="button">学完了，稍后回忆</button>
+
+  <div id="queued" class="message" role="status" hidden>
+    <p><strong>已加入今日任务队尾。</strong>状态：<strong>待首次回忆</strong>。</p>
+    <p>现在不测、不写 FSRS、不占新的 N 名额，也还不算「记住」。</p>
+    <p>队尾轮到它时：先看词想义，再显示答案，用「没想起 / 想得费劲 / 直接想起」评分。那一次才是 FSRS 的首次评分。</p>
+    <p class="small">队尾里也可能有上一段评了「忘记」的复习词；它们仍用复习四档，和新词首次回忆分开。</p>
+  </div>
+
+  <div id="next-actions" hidden>
+    <p class="small">骨架略过其余 7 个新词，然后进入队尾回看。</p>
+    <p><a class="btn" href="04-tail-recall.html">去队尾首次回忆 →</a> <a class="btn" href="03-new-word.html">再学一个（重放本页）</a></p>
+  </div>
+</div>
+
+<p class="note"><strong>v2 变化：</strong>新词学习段只学，不问「认识 / 不认识 / 模糊」，不写 FSRS。学完只是排到队尾「待首次回忆」；不另占 N 名额，不立刻算「记住」。</p>
+<p class="small"><a href="02-review.html">← 上一段：复习段</a> · <a href="index.html">骨架总览</a></p>
+<noscript><p class="small">需要启用 JavaScript 才能查看「学完了」之后的状态。</p></noscript>
+
+<footer>新词学习段 · 示例词 abandon · 只学不测</footer>
+<script>
+  (function () {
+    var button = document.getElementById('learned');
+    button.addEventListener('click', function () {
+      button.hidden = true;
+      document.getElementById('queued').hidden = false;
+      document.getElementById('next-actions').hidden = false;
+    });
+  })();
+</script>
+</body>
+</html>

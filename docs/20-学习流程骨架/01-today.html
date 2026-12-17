@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>01 今日 · 学习流程骨架 v2</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <a href="index.html">骨架总览</a>
+  <a href="01-today.html" aria-current="page">01 今日</a>
+  <a href="02-review.html">02 复习段</a>
+  <a href="03-new-word.html">03 新词学习</a>
+  <a href="04-tail-recall.html">04 队尾回看</a>
+  <a href="05-finish.html">05 今日结束</a>
+</header>
+
+<p class="kicker">01 · 今日</p>
+<h1>今天做什么，一次说清</h1>
+<p class="progress">当地自然日第一次进入学习流程时构建 · 今日任务当天固定 · 退出再进不重算</p>
+
+<div class="card">
+  <h2>今日已记住</h2>
+  <p class="big">0 <small>/ 20</small></p>
+  <p class="small">N = 每日「记住」上限：复习与新词共用，不是两个目标。</p>
+  <dl class="stats">
+    <dt>待首次回忆</dt><dd>0 个（队尾状态标签，不另占名额）</dd>
+    <dt>复习忘记回流</dt><dd>0 个（队尾状态标签，不另占名额）</dd>
+  </dl>
+</div>
+
+<h2>待复习池：30 个</h2>
+<p class="small">按到期时间排 · 已逾期最深红 → 今日到期红 → 未到期更淡红到灰 · 每段都有文字 + 数字</p>
+<table>
+  <thead><tr><th>色阶段</th><th>标签</th><th>数量</th></tr></thead>
+  <tbody>
+    <tr><td>最深红</td><td>已逾期</td><td>5 个</td></tr>
+    <tr><td>红</td><td>今日到期</td><td>7 个</td></tr>
+    <tr><td>淡红 → 灰</td><td>未到期</td><td>18 个</td></tr>
+    <tr><th colspan="2">待复习（池）</th><th>30 个</th></tr>
+  </tbody>
+</table>
+<p><strong>待复习 30（今日已排 12，还剩 18 未到期）</strong></p>
+<p class="note">到期 12 = 已逾期 5 + 今日到期 7。待复习池已经包含今日排进去的 12 个，不能和今日任务的 20 相加。</p>
+
+<div class="card">
+  <h2>今日任务：20 个</h2>
+  <p class="big">20 = 复习 12 + 新词 8</p>
+  <p>到期数 &lt; N：先取全部 12 个到期复习，余额 20 − 12 = 8 从新词队列按 5:3:2 补。</p>
+  <p class="small">顺序：复习段 → 新词学习段 → 队尾回看段。队尾不预先占名额。</p>
+  <p class="small">如果到期数 ≥ N，就取最逾期的前 N 个复习，新词 0。队列提前走空或完成数到 N，今天都结束；没用完的 N 不滚存。</p>
+</div>
+
+<p><a class="btn" href="02-review.html">开始今日学习 → 02 复习段</a></p>
+<p class="small"><a href="index.html">回到骨架总览</a></p>
+
+<footer>示例数据：N=20 · 待复习池 30 · 今日任务 20 = 复习 12 + 新词 8</footer>
+</body>
+</html>

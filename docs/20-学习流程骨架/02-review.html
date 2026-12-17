@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>02 复习段 · 学习流程骨架 v2</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <a href="index.html">骨架总览</a>
+  <a href="01-today.html">01 今日</a>
+  <a href="02-review.html" aria-current="page">02 复习段</a>
+  <a href="03-new-word.html">03 新词学习</a>
+  <a href="04-tail-recall.html">04 队尾回看</a>
+  <a href="05-finish.html">05 今日结束</a>
+</header>
+
+<p class="kicker">02 · 复习段</p>
+<h1>复习：看词，想词义</h1>
+<p class="progress">今日已记住 0 / 20 · 复习段 第 1 / 12 个</p>
+
+<div class="card">
+  <p class="word" lang="en">resilient</p>
+  <p class="small">先别点开答案，在心里回想它的意思。</p>
+  <button id="show-answer" type="button">显示答案</button>
+
+  <div id="answer" hidden>
+    <p><span class="phonetic">/rɪˈzɪliənt/</span> · adj. 有韧性的；能迅速恢复的</p>
+    <p>例句：A resilient community can recover quickly from a flood.</p>
+    <p class="small">译文：有韧性的社区能在洪灾后迅速恢复。</p>
+    <p>这一次回忆，你评哪一档？</p>
+    <div class="choices" role="group" aria-label="复习四档评分">
+      <button type="button" data-rating="again"><span class="choice-label">忘记</span><span class="choice-sub">again · 看答案，回队尾</span></button>
+      <button type="button" data-rating="hard"><span class="choice-label">困难</span><span class="choice-sub">hard</span></button>
+      <button type="button" data-rating="good"><span class="choice-label">良好</span><span class="choice-sub">good</span></button>
+      <button type="button" data-rating="easy"><span class="choice-label">简单</span><span class="choice-sub">easy</span></button>
+    </div>
+  </div>
+
+  <div id="outcome" class="message" role="status" hidden></div>
+  <div id="next-actions" hidden>
+    <p class="small">骨架略过其余 11 个复习词，直接去下一段。</p>
+    <p><a class="btn" href="03-new-word.html">去新词学习段 →</a> <a class="btn" href="02-review.html">重放本页</a></p>
+  </div>
+</div>
+
+<p class="note"><strong>复习四档：</strong>忘记 / 困难 / 良好 / 简单。评「忘记」→ 显示答案 → 这个词回到队尾，不算完成；不再忘记、离开队列时，才用最后一次评分送 FSRS，记住 +1。队尾上的复习忘记回流也用同一组四档。</p>
+<p class="small"><a href="01-today.html">← 上一段：今日</a> · <a href="index.html">骨架总览</a></p>
+<noscript><p class="small">需要启用 JavaScript 才能查看评分后的结果。</p></noscript>
+
+<footer>复习段 · 示例词 resilient · 今日已记住 0 / 20</footer>
+<script>
+  (function () {
+    var show = document.getElementById('show-answer');
+    var answer = document.getElementById('answer');
+    var outcome = document.getElementById('outcome');
+    var next = document.getElementById('next-actions');
+    var labels = { hard: '困难', good: '良好', easy: '简单' };
+    var messages = {
+      again: '<p><strong>已评「忘记」。</strong>已经看过答案，这个词排到今日任务队尾（新词之后）。</p><p>它不算完成，今日已记住仍是 <strong>0 / 20</strong>。回到队尾时还会再遇到它，仍用复习四档；只有不再评「忘记」、离开队列时，才用最后一次评分送 FSRS，记住 +1。</p>',
+      success: '<p><strong>已评「__LABEL__」。</strong>这个词离开今日任务队列，用这一次评分送 FSRS 进入下一轮。</p><p>今日已记住 +1：<strong>1 / 20</strong>。按词不按次。</p>'
+    };
+    show.addEventListener('click', function () {
+      answer.hidden = false;
+      show.hidden = true;
+    });
+    var buttons = document.querySelectorAll('[data-rating]');
+    buttons.forEach(function (button) {
+      button.addEventListener('click', function () {
+        var rating = button.getAttribute('data-rating');
+        buttons.forEach(function (b) { b.disabled = true; });
+        outcome.innerHTML = rating === 'again' ? messages.again : messages.success.replace('__LABEL__', labels[rating]);
+        outcome.hidden = false;
+        next.hidden = false;
+      });
+    });
+  })();
+</script>
+</body>
+</html>
