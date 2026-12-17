@@ -1,7 +1,7 @@
 # 05 · 进度看板
 
 > **唯一事实来源。** 每次 PR 顺手改自己那一行，review 时进度自动同步，不用开会问"你做到哪了"。
-> 最后更新：2026-12-16 17:08 CST（文档对齐：现行前端接入索引 §1.14；生词本实现验收见 §1.13，§1.12 为设计历史）｜维护：两人共同
+> 最后更新：2026-12-17 11:15 CST（新增 §1.15 学习流程设计稿，待评审）｜维护：两人共同
 
 ## 0. 图例与"完成"的判定标准
 
@@ -161,6 +161,12 @@
 - **历史与现状分层**：[docs/14](14-数据库设计v2.md)、[docs/08](08-srs-决策与接口增补.md)、[docs/10](10-记单词代码导读.md) 加历史文档横幅（原文保留，不当现行契约）；[docs/03](03-db-schema.md) 抬头与全局约定改为以实际 baseline/migration 为准，不再把通用约定写成每张表逐列事实。[网关 README](../deploy/gateway/README.md) 路由表补齐 words/read/stats 与拒绝规则。
 - **机器可读规格**：旧 srs v1 OpenAPI 移至 [docs/api/archive/srs-service-v1.openapi.json](api/archive/srs-service-v1.openapi.json)（内容原样归档，校验 sha256 不变）；新增 [docs/api/README.md](api/README.md) 说明 user/stats 为现行快照、train 仅内部，**当前无可信的 srs/auth/word/read OpenAPI**；`scripts/dump_openapi.py` 是旧 FastAPI 导出法，不适用于当前 Go 服务。
 - **新登记阻塞，均未修**：**B-20** 开发期网关 HTTP `:80` 且无 CORS 响应头/OPTIONS，浏览器跨域不能直接联调（本地同源代理，正式上线需域名/HTTPS/CORS）；**B-21** 网关 `client_max_body_size 64k` 与 read 画布序列化上限 256KB（docs/02 §6.5）冲突，大画布经网关可能被 nginx 413，尚未实测 413、需评审配置并回归。事实来自 tracked [nginx.conf](../deploy/gateway/nginx.conf)，本轮不改配置。
+
+### 1.15 学习流程设计稿（2026-12-17，仅文档，待评审）
+
+- **触发/范围**：主链路 UX 讨论定稿「一条学习流程、三条队列、用户只设一个数 N」。新增 [20-学习流程设计稿](20-学习流程设计稿.md) 与配图 [SVG](img/20-study-flow.svg)；只改文档，**不改代码、契约、DDL、seed 或部署**。新词学习的交互与评分另稿；阅读链路不在本稿。
+- **定稿要点**：待复习队列 / 新词队列 → 今日任务队列（当地自然日首次进入时构建、当天固定，总量 ≤ N）；复习段 → 新词段 → 忘记回流段；评「忘记」回今日任务队尾、不算完成，离开队列时用最后一次评分送 FSRS；当天没做完的 N 不滚存。
+- **待评审**：评审通过后再同步 [00-PRD](00-PRD.md)、[02-api-contract](02-api-contract.md)、[09 前端接入索引](09-前端接口冻结清单.md) 与实现；本轮不改现行契约。§3 无新增阻塞。
 
 ## 2. 交汇接口（改动必须双方确认）
 
