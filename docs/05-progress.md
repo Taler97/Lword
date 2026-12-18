@@ -1,7 +1,7 @@
 # 05 · 进度看板
 
 > **唯一事实来源。** 每次 PR 顺手改自己那一行，review 时进度自动同步，不用开会问"你做到哪了"。
-> 最后更新：2026-12-18 20:58 CST（§1.20「秒了」设计稿 v2 已按模板重排：仅新词卡片右上角有按钮、正常占 N 名额、永久退出；数据层与 stats 口径待确认。§1.19 #74/#75/#76 已上线并完成 E2E；§1.16 阅读画布与 L2 语法拆分已部署，LLM parse 待 key；§1.18 srs v2 学习流程已上线）｜维护：两人共同
+> 最后更新：2026-12-18 20:58 CST（§1.20「秒了」设计稿 v2 已按模板重排：仅新词卡片右上角有按钮、正常占 N 名额、永久退出；owner 2026-12-18 说「开工」，按 Q3 请示视为批准数据层与 stats 口径，待设计稿 PR 合并后另开实现 PR。§1.19 #74/#75/#76 已上线并完成 E2E；§1.16 阅读画布与 L2 语法拆分已部署，LLM parse 待 key；§1.18 srs v2 学习流程已上线）｜维护：两人共同
 
 ## 0. 图例与"完成"的判定标准
 
@@ -215,7 +215,7 @@
 | B-19 | srs 生词本 4 条路由原为 501：`notebook_entries` 未建表；v1 40004 与 v2 冲突；read 仍用用户 token 调公开 add | srs/read P0 第 2 条验收 | A 线 owner（数据层 + service scope） | ✅ 2026-12-16 已解决：owner 批准 [srs-notebook-设计稿](../services/srs-service/design/srs-notebook-设计稿.md)；加 1 表 + 2 partial index、4 路由与 read internal service token 上线，69/69 真实验收（§1.13）。D2/D6 明确不创建学习记录/不进复习队列，原 P0「次日复习」另有缺口 |
 | B-20 | 开发期网关只监听 HTTP `:80`，nginx 未配置 CORS 响应头/OPTIONS；不同源的浏览器前端不能直接联调 | 前端远程联调、正式上线 | owner（域名、HTTPS、CORS 白名单） | ⛔ 2026-12-16 文档对齐发现，详见 §1.14；开发期走同源代理，上线前补 |
 | B-21 | 网关 `client_max_body_size 64k` 低于 read 画布契约 256KB 序列化上限，大画布经网关可能先被 nginx 413（非 JSON 信封） | 前端画布保存 | A 线网关配置 / owner | 🟡 2026-12-18 网关 client_max_body_size 已调至 256k 并 reload（§1.19）；尚未专门实测 413 |
-| B-22 | 新词「秒了」快捷动作：owner 已确认仅新词卡片右上角有按钮、正常占 N 名额、之后不再复习/不再抽到；待定 `skipped_at`+quick_known stage 的数据层与 stats 口径 | srs 新词体验 / 排期 | owner | 🟡 设计稿 v2 待评审（§1.20）；数据层改动与 stats stage 待明确同意，未授权实现 |
+| B-22 | 新词「秒了」快捷动作：owner 已确认仅新词卡片右上角有按钮、正常占 N 名额、之后不再复习/不再抽到；owner 2026-12-18 说「开工」，按 Q3 请示视为批准 `skipped_at` + quick_known stage 的数据层与 stats 口径 | srs 新词体验 / 排期 | owner | 🚧 已获 owner 开工批准（§1.20）；待设计稿 PR 合并后另开实现 PR |
 
 ### 1.18 srs v2 学习流程实现（2026-12-17 本地实现；2026-12-18 已上线，见 §1.19）
 
@@ -232,12 +232,12 @@
 - **真实网关 E2E**：一次性账号验证注册/登录/刷新、无计划只读、enter → 5 次 learn-complete → first_recall（again/hard/good 边界）→ 完成、review again 回队尾、幂等重放与 409 冲突、503/90002 fail-closed 后同 operation 重试成功、today/streak/曲线/掌握分布，以及设置、词书、阅读列表和 Reader；浏览器 UI 验证 5 词完整学习、结果/完成页、Today/Progress 同步与空正确率「—」。
 - **清理与残留**：验收后按 user_id 清除 2 个账号及全部测试数据（auth_sessions 3、user_settings 2、study_attempts 71、study_plan_items 45、study_plans 3、review_records 45、user_words 25、notebook_entries 1）；清理后 accounts 0、user_settings 0、SRS 用户表 0，books 8、articles 55、service_clients 3 不变。真实语法解析待配置 key 后验收；B-20 的正式域名 / HTTPS 仍待 owner。
 
-### 1.20 「秒了」新词快捷动作设计稿（2026-12-18，仅文档，待评审）
+### 1.20 「秒了」新词快捷动作设计稿（2026-12-18，已获 owner 开工批准，待设计稿 PR 合并）
 
 - **触发/范围**：四六级词书里有初高中已经会的词，「秒了」是**永久退出**而非一次评分：之后不再复习，也不会再被抽到。**Owner 已确认：只有新词有「秒了」按钮，放在学习卡右上角；仍然正常计算名额**（今日已记住 +1、占 N，不补抽）。设计稿从 srs-service 移至跨服务的 [docs/25「秒了」设计稿](25-秒了-设计稿.md)（涉及 stats 的 stage 解析）；本轮只改设计稿和看板，**不改代码、契约、DDL、seed 或部署**，接口字段仍以 [02](02-api-contract.md) 为唯一权威。设计稿已按 [模板](_模板-设计稿.md) 的 0–5 节重排；§4 附回滚 SQL（默认保留宽 CHECK 与数据，仅无 quick_known 行时给旧 CHECK 恢复语句）。
-- **v2 主方案（D1/D3 已确认，其余待评审）**：新增 `POST /srs/study/quick-known {word_uid, operation_id}`；只接受今日队首 `kind=new`、`state=waiting_learn`；直接置 `done_remembered`（+1 记今日已记住、占 N，不补抽、不重排）。写一条 `user_words.skipped_at` 行使之后复习候选和新词候选都永不包含它；**不调 compute、不写 FSRS、不写 review_records**。为区分动作与承接幂等，新增 `study_attempts.stage=quick_known`（rating NULL）；需改两个 CHECK 并同步 baseline/migration（数据层改动，待 owner 明确同意）。stats 接收该 stage；它不计 new_learned/reviewed_count，仍算 streak 活跃日，不新增“秒了次数”指标。
+- **v2 主方案（D1/D3 及开工授权）**：新增 `POST /srs/study/quick-known {word_uid, operation_id}`；只接受今日队首 `kind=new`、`state=waiting_learn`；直接置 `done_remembered`（+1 记今日已记住、占 N，不补抽、不重排）。写一条 `user_words.skipped_at` 行使之后复习候选和新词候选都永不包含它；**不调 compute、不写 FSRS、不写 review_records**。为区分动作与承接幂等，新增 `study_attempts.stage=quick_known`（rating NULL）；需改两个 CHECK 并同步 baseline/migration（数据层改动，owner 已按「开工」批准）。stats 接收该 stage；它不计 new_learned/reviewed_count，仍算 streak 活跃日，不新增“秒了次数”指标。
 - **不做与回滚**：不恢复旧 skip 路由、不增加 easy、不批量、不撤销、不补抽，不改 FSRS/5:3:2/N 设置。回退只撤路由/按钮，保留新 CHECK 与 stats 白名单让历史 quick_known 行仍可导出；skipped 行继续永久退出，不删数据、不缩回 CHECK。
-- **待确认与文档冲突**：D1/D3 已确认（仅新词右上角按钮；仍正常计名额）。Q3/Q4 仍待 owner：数据层及 stats stage/streak 口径、旧 skip 描述清理；[PRD §3.1](00-PRD.md) 和 [README](../README.md) 仍有旧 skip 描述，与 [20](20-学习流程设计稿.md)、[22](22-v2学习流程-后端落地设计稿.md) 冲突，本 PR 只报告、不顺手改。**B-22** 仍待评审，未授权实现，不能宣称已通过验收。
+- **授权与文档冲突**：D1/D3 已确认；owner 2026-12-18 回复「开工」，按 Q3 请示视为批准 D2/D4–D8 和 `study_attempts.stage=quick_known` 的数据层、stats 口径，允许设计稿 PR 合并后另开实现 PR。Q4 旧 skip 描述清理未单独确认：[PRD §3.1](00-PRD.md) 和 [README](../README.md) 仍有旧 skip 描述，与 [20](20-学习流程设计稿.md)、[22](22-v2学习流程-后端落地设计稿.md) 冲突，本 PR 只报告、不顺手改。**B-22** 已获开工批准，仍只有设计稿，不能称已实现或通过验收。
 
 ## 4. 基础设施
 
