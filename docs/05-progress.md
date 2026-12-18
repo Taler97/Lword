@@ -1,7 +1,7 @@
 # 05 · 进度看板
 
 > **唯一事实来源。** 每次 PR 顺手改自己那一行，review 时进度自动同步，不用开会问"你做到哪了"。
-> 最后更新：2026-12-18 21:52 CST（§1.21 后端审查 1–10、12 号修复已提 6 个实现 PR #82–#87，待合并、未部署；§1.20「秒了」已随 PR #89 合并（62f7394，待部署）；§1.19 #74/#75/#76 已上线并完成 E2E；§1.16 阅读画布与 L2 语法拆分已部署，LLM parse 待 key；§1.18 srs v2 学习流程已上线）｜维护：两人共同
+> 最后更新：2026-12-18 22:00 CST（§1.21 后端审查 1–10、12 号修复已合为单个 PR #90（原 #82–#87 关闭），待合并、未部署；§1.20「秒了」已随 PR #89 合并（62f7394，待部署）；§1.19 #74/#75/#76 已上线并完成 E2E；§1.16 阅读画布与 L2 语法拆分已部署，LLM parse 待 key；§1.18 srs v2 学习流程已上线）｜维护：两人共同
 
 ## 0. 图例与"完成"的判定标准
 
@@ -242,12 +242,12 @@
 - **验证（2026-12-18，本地/临时库，未部署）**：srs 无测试库 40 PASS / 8 SKIP / 0 FAIL，临时迁移库 48 PASS / 0 SKIP / 0 FAIL（新增 4 个 quick-known 集成用例：永久退出与名额、守卫无写、并发单一接受、次日不重抽）；stats `python -m pytest -q` 120 passed（+4）。全部 Go 包与 Python 测试通过；相对链接检查 54 个文件、596 条链接、0 断链。尚未做合并后部署、真实网关 E2E 或上线验收。
 - **回滚**：按 docs/25 §4，只需撤路由/入口并回退代码，保留宽 CHECK、stats 白名单与已落库 skipped/quick_known 数据；不得删数据或缩回 CHECK。没有已接受 quick_known 行时才可按设计稿给的 SQL 恢复旧 CHECK。
 
-### 1.21 后端审查 1–10、12 号修复实现（2026-12-18，PR #82–#87 待合并）
+### 1.21 后端审查 1–10、12 号修复实现（2026-12-18，整合 PR #90 待合并）
 
-- **依据与拆分**：按已合并的 [24 设计稿](24-后端审查1-10-12号修复设计稿.md)（PR #81）分服务提了 6 个实现 PR，均未合并、未部署：auth #87（#1 #2）、srs #82（#4）、word #83（#3、#10/#12 word 侧）、train #84（#5 #6）、read #85（#10/#12 read 侧）、apps/reader #86（#7 #8 #9）。
+- **依据与拆分**：按已合并的 [24 设计稿](24-后端审查1-10-12号修复设计稿.md)（PR #81）分服务实现后，按 owner 要求整合为单个 PR #90（分支 `fix/backend-review-1-12`）。原 6 个实现 PR #87 auth（#1 #2）、#82 srs（#4）、#83 word（#3、#10/#12 word 侧）、#84 train（#5 #6）、#85 read（#10/#12 read 侧）、#86 apps/reader（#7 #8 #9）已关闭并各留指路评论。
 - **范围**：auth 时间入参归一 UTC，会话吊销写路径按账号行串行；srs 按请求头时区当地日取今日计划；train 导入落真实 store 并按 FSRS-6 bounds 逐项校验 21 个权重；word 关系反查补齐对称关系、并发信号量 finally 归还、传输层解析错误映射；read 归还并发信号量并映射解析错误；reader 无画布时保留阅读壳、加载失败可重试、自动保存串行补发最新修订并在卸载前 flush。
-- **合并最新 main**：srs #82 合并了 PR #89（quick-known）并解决测试文件冲突，把 #4 的请求时区日判定同样用到 `SubmitStudyQuickKnown`；补了跨时区集成测试。
-- **验证**：各 PR 本地测试通过（命令与结果见各 PR 正文）：auth `go vet ./...` + 真库 `go test ./...` 全绿；srs #82 已合并 origin/main（含 quick-known）并复跑真库 `go test ./...` 全绿（新增跨时区 quick-known 集成用例，同时移除该端点的二次时区校验）；word 真库 11 文件 / 78 passed；train 真库 `test_store_db` 7 passed；read 真库集成 6 passed；reader 9 文件 / 73 tests + typecheck/build。无 DDL/migration/baseline 变更。
+- **合并最新 main**：#82 先合并了 PR #89（quick-known）并解决测试文件冲突，把 #4 的请求时区日判定同样用到 `SubmitStudyQuickKnown`；整合分支随后合并了最新 main（62f7394）与 6 个实现分支，并把 05 文档改动一并带入。
+- **验证（整合分支）**：auth `go test ./...` 真库 27 PASS / 0 FAIL / 0 SKIP；srs `go test ./...` 真库 50 PASS / 0 FAIL / 0 SKIP；word 真库 11 文件 / 78 passed；read 真库 13 文件 / 136 passed；reader 9 文件 / 73 passed；train `pytest` 141 passed（另 1 个 `tests/test_auth.py::test_http_scope_boundary_and_user_token_rejected` 的 `state.auth_verifier` setup error 在 main 同样存在，本 PR 未改该文件；deselect 后 141 passed）；word/read tsc 两个配置与 build、reader `tsc --noEmit` 与 vite build 通过。无 DDL/migration/baseline 变更。
 
 ## 4. 基础设施
 
