@@ -110,6 +110,7 @@ func scanAccount(row rowScanner) (Account, error) {
 }
 
 func (s *Store) CreateAccountWithSession(ctx context.Context, email, passwordHash string, nickname *string, sessionID, familyID, refreshHash string, expiresAt time.Time) (Account, error) {
+	expiresAt = expiresAt.UTC()
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Account{}, err
@@ -166,6 +167,7 @@ func (s *Store) GetAccountByID(ctx context.Context, userID int64) (Account, erro
 }
 
 func (s *Store) CreateSessionAndClearFailures(ctx context.Context, userID int64, sessionID, familyID, refreshHash string, expiresAt time.Time) error {
+	expiresAt = expiresAt.UTC()
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -188,6 +190,7 @@ func (s *Store) CreateSessionAndClearFailures(ctx context.Context, userID int64,
 }
 
 func (s *Store) RecordLoginFailure(ctx context.Context, userID int64, maxFailures int, lockDuration time.Duration, now time.Time) error {
+	now = now.UTC()
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -217,23 +220,42 @@ func (s *Store) RecordLoginFailure(ctx context.Context, userID int64, maxFailure
 }
 
 func (s *Store) RotateSession(ctx context.Context, oldHash, newSessionID, newRefreshHash string, expiresAt, now time.Time) (RotateResult, error) {
+	expiresAt = expiresAt.UTC()
+	now = now.UTC()
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return RotateResult{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	// 固定锁顺序：先锁 accounts 行，再操作 session 行（与 CreateSessionAndClearFailures 一致）。
+	// 先用旧 hash 非锁定地查出 user_id，才能先去锁账户行。
+	var userID int64
+	err = tx.QueryRow(ctx, `SELECT user_id FROM auth_sessions WHERE refresh_token_hash = $1`, oldHash).Scan(&userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return RotateResult{}, ErrRefreshInvalid
+	}
+	if err != nil {
+		return RotateResult{}, err
+	}
+	account, err := scanAccount(tx.QueryRow(ctx, `SELECT `+accountCols+` FROM accounts WHERE id = $1 FOR UPDATE`, userID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return RotateResult{}, ErrRefreshInvalid
+	}
+	if err != nil {
+		return RotateResult{}, err
+	}
+
 	var (
 		sessionID string
-		userID    int64
 		familyID  string
 		oldExpiry time.Time
 		revokedAt *time.Time
 	)
 	err = tx.QueryRow(ctx,
-		`SELECT session_id, user_id, family_id, expires_at, revoked_at FROM auth_sessions WHERE refresh_token_hash = $1 FOR UPDATE`,
+		`SELECT session_id, family_id, expires_at, revoked_at FROM auth_sessions WHERE refresh_token_hash = $1 FOR UPDATE`,
 		oldHash,
-	).Scan(&sessionID, &userID, &familyID, &oldExpiry, &revokedAt)
+	).Scan(&sessionID, &familyID, &oldExpiry, &revokedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return RotateResult{}, ErrRefreshInvalid
 	}
@@ -251,13 +273,6 @@ func (s *Store) RotateSession(ctx context.Context, oldHash, newSessionID, newRef
 	}
 	if !oldExpiry.After(now) {
 		return RotateResult{}, ErrRefreshInvalid
-	}
-	account, err := scanAccount(tx.QueryRow(ctx, `SELECT `+accountCols+` FROM accounts WHERE id = $1`, userID))
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return RotateResult{}, ErrRefreshInvalid
-		}
-		return RotateResult{}, err
 	}
 	if account.Status != "active" {
 		if _, err := tx.Exec(ctx, `UPDATE auth_sessions SET revoked_at = $2 WHERE family_id = $1 AND revoked_at IS NULL`, familyID, now); err != nil {
@@ -284,29 +299,72 @@ func (s *Store) RotateSession(ctx context.Context, oldHash, newSessionID, newRef
 }
 
 func (s *Store) RevokeFamilyByRefreshHash(ctx context.Context, hash string, now time.Time) error {
+	now = now.UTC()
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var userID int64
 	var familyID string
-	err := s.pool.QueryRow(ctx, `SELECT family_id FROM auth_sessions WHERE refresh_token_hash = $1`, hash).Scan(&familyID)
+	err = tx.QueryRow(ctx, `SELECT user_id, family_id FROM auth_sessions WHERE refresh_token_hash = $1`, hash).Scan(&userID, &familyID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	_, err = s.pool.Exec(ctx, `UPDATE auth_sessions SET revoked_at = $2 WHERE family_id = $1 AND revoked_at IS NULL`, familyID, now)
-	return err
+	var lockedID int64
+	err = tx.QueryRow(ctx, `SELECT id FROM accounts WHERE id = $1 FOR UPDATE`, userID).Scan(&lockedID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE auth_sessions SET revoked_at = $2 WHERE family_id = $1 AND revoked_at IS NULL`, familyID, now); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (s *Store) RevokeAllSessions(ctx context.Context, userID int64, now time.Time) error {
-	_, err := s.pool.Exec(ctx, `UPDATE auth_sessions SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL`, userID, now)
-	return err
-}
-
-func (s *Store) ChangePassword(ctx context.Context, userID int64, newHash string, now time.Time) error {
+	now = now.UTC()
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	var lockedID int64
+	err = tx.QueryRow(ctx, `SELECT id FROM accounts WHERE id = $1 FOR UPDATE`, userID).Scan(&lockedID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE auth_sessions SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL`, userID, now); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *Store) ChangePassword(ctx context.Context, userID int64, newHash string, now time.Time) error {
+	now = now.UTC()
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var lockedID int64
+	err = tx.QueryRow(ctx, `SELECT id FROM accounts WHERE id = $1 FOR UPDATE`, userID).Scan(&lockedID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
 	tag, err := tx.Exec(ctx,
 		`UPDATE accounts SET password_hash = $2, password_changed_at = $3, failed_attempts = 0, locked_until = NULL WHERE id = $1`,
 		userID, newHash, now,
@@ -354,11 +412,13 @@ func (s *Store) GetClient(ctx context.Context, clientID string) (Client, error) 
 }
 
 func (s *Store) TouchClientLastUsed(ctx context.Context, clientID string, now time.Time) error {
+	now = now.UTC()
 	_, err := s.pool.Exec(ctx, `UPDATE service_clients SET last_used_at = $2 WHERE client_id = $1`, clientID, now)
 	return err
 }
 
 func (s *Store) SessionFamilyActive(ctx context.Context, userID int64, familyID string, now time.Time) (bool, error) {
+	now = now.UTC()
 	var ok bool
 	err := s.pool.QueryRow(ctx,
 		`SELECT EXISTS (SELECT 1 FROM auth_sessions WHERE user_id = $1 AND family_id = $2 AND revoked_at IS NULL AND expires_at > $3)`,

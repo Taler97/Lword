@@ -17,12 +17,20 @@ import json
 import logging
 import os
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from functools import lru_cache
 
 from app import db
 from app.fsrs import FSRS6_DEFAULT_WEIGHTS, Params
 
 log = logging.getLogger("train.store")
+
+
+def _utc_naive(value: datetime) -> datetime:
+    """`user_fsrs_models.trained_at` 是 timestamp without time zone：统一存 UTC 墙上时间。"""
+    if value.tzinfo is None:
+        return value
+    return value.astimezone(timezone.utc).replace(tzinfo=None)
 
 
 @dataclass
@@ -183,6 +191,41 @@ class MemoryParamStore:
             span_days=span_days,
         )
 
+    async def import_candidate(
+        self,
+        *,
+        model_id: str,
+        user_id: int,
+        weights: tuple[float, ...],
+        holdout_rmse: float,
+        baseline_rmse: float,
+        algorithm: str = "FSRS-6",
+        git_sha: str = "",
+        review_count: int | None = None,
+        word_count: int | None = None,
+        span_days: int | None = None,
+        trained_at: datetime | None = None,
+    ) -> None:
+        # 保留进程内候选登记与日志；再把同一份权重登记为该用户的未启用候选参数。
+        STORE.import_candidate(
+            model_id=model_id,
+            user_id=user_id,
+            weights=tuple(weights),
+            holdout_rmse=holdout_rmse,
+            baseline_rmse=baseline_rmse,
+            algorithm=algorithm,
+            git_sha=git_sha,
+        )
+        # put 走同一份 Params 校验并写 pending task；active=False，因此 kind_of 仍是
+        # universal，之后显式 switch(personalized) 才能启用（入库 ≠ 启用）。
+        STORE.put(
+            user_id,
+            tuple(weights),
+            review_count=review_count,
+            word_count=word_count,
+            span_days=span_days,
+        )
+
     async def switch(self, user_id: int, kind: str) -> bool | None:
         return STORE.switch(user_id, kind)
 
@@ -288,6 +331,50 @@ class DbParamStore:
         row = UserParam(user_id=user_id, weights=tuple(float(p) for p in params.weights), version=version)
         log.info("写入个性化候选 user=%s（库，未启用）+ training_tasks pending", user_id)
         return row
+
+    async def import_candidate(
+        self,
+        *,
+        model_id: str,
+        user_id: int,
+        weights: tuple[float, ...],
+        holdout_rmse: float,
+        baseline_rmse: float,
+        algorithm: str = "FSRS-6",
+        git_sha: str = "",
+        review_count: int | None = None,
+        word_count: int | None = None,
+        span_days: int | None = None,
+        trained_at: datetime | None = None,
+    ) -> None:
+        """离线候选入真库：同一事务写未启用模型行 + pending 任务。
+
+        `model_id` / `algorithm` / `git_sha` 只出现在响应/日志与入参，没有列可落，不持久化。
+        `trained_at` 请求值统一转 UTC（列是 timestamp without time zone）；缺省用 now()。
+        """
+        params = Params(weights=tuple(weights))  # 非法权重在这里就抛（直接调用 store 也守）
+        payload = json.dumps([float(w) for w in params.weights])
+        trained = _utc_naive(trained_at) if trained_at is not None else None
+        async with db.transaction() as conn:
+            await conn.execute(
+                "INSERT INTO user_fsrs_models (user_id, weights, is_active, trained_at)"
+                " VALUES ($1, $2::jsonb, false, COALESCE($3::timestamp, (now() AT TIME ZONE 'UTC')))"
+                " ON CONFLICT (user_id) DO UPDATE"
+                " SET weights = EXCLUDED.weights, is_active = false,"
+                " trained_at = EXCLUDED.trained_at",
+                user_id, payload, trained,
+            )
+            await conn.execute(
+                "INSERT INTO training_tasks"
+                " (user_id, review_count, word_count, span_days, status, holdout_rmse, baseline_rmse)"
+                " VALUES ($1, $2, $3, $4, 'pending', $5, $6)",
+                user_id, review_count, word_count, span_days, holdout_rmse, baseline_rmse,
+            )
+        log.info(
+            "候选模型入库 user=%s model=%s（库，未启用，holdout=%.4f baseline=%.4f）"
+            "+ training_tasks pending",
+            user_id, model_id, holdout_rmse, baseline_rmse,
+        )
 
     async def switch(self, user_id: int, kind: str) -> bool | None:
         if kind == "personalized":

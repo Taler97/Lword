@@ -64,6 +64,14 @@ export const downstream = (message: string, details?: unknown): AppError =>
 export const grammarParseFailed = (message = 'grammar parse failed'): AppError =>
   new AppError(502, Codes.GRAMMAR_PARSE_FAILED, message);
 
+/** Fastify 传输层解析错误 → 固定信封（设计稿 #12）；只认 code，不回原始 message。 */
+const TRANSPORT_ERRORS: ReadonlyMap<string, { status: number; code: number; message: string }> = new Map([
+  ['FST_ERR_CTP_INVALID_JSON_BODY', { status: 400, code: Codes.INVALID_PARAM, message: '请求体不是合法的 JSON' }],
+  ['FST_ERR_CTP_EMPTY_JSON_BODY', { status: 400, code: Codes.INVALID_PARAM, message: '请求体为空' }],
+  ['FST_ERR_CTP_INVALID_CONTENT_LENGTH', { status: 400, code: Codes.INVALID_PARAM, message: '请求体长度非法' }],
+  ['FST_ERR_CTP_BODY_TOO_LARGE', { status: 413, code: Codes.BATCH_TOO_LARGE, message: '请求体过大' }],
+]);
+
 /** 把任意异常折算成 (HTTP 状态, 信封)。未分类异常不回细节，只留 request_id。 */
 export function toErrorResponse(err: unknown, requestId: string): { status: number; body: ErrorBody } {
   if (err instanceof AppError) {
@@ -72,6 +80,18 @@ export function toErrorResponse(err: unknown, requestId: string): { status: numb
       body.details = err.details;
     }
     return { status: err.status, body };
+  }
+  if (typeof err === 'object' && err !== null) {
+    const errorCode = (err as { code?: unknown }).code;
+    if (typeof errorCode === 'string') {
+      const mapped = TRANSPORT_ERRORS.get(errorCode);
+      if (mapped) {
+        return {
+          status: mapped.status,
+          body: { code: mapped.code, message: mapped.message, data: null },
+        };
+      }
+    }
   }
   return {
     status: 500,

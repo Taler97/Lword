@@ -239,11 +239,10 @@ func (s *Service) planForToday(ctx context.Context, userID int64) (repo.StudyPla
 	if !ok {
 		return repo.StudyPlan{}, nil, now, errs.BadStatef("今天尚未进入学习流程，请先 POST /srs/study/enter")
 	}
-	ploc := domain.ResolveLocation(p.Timezone, s.Cfg.DefaultTZ)
-	if domain.LocalDate(now, ploc) != p.LocalDate {
-		return repo.StudyPlan{}, nil, now, errs.BadStatef("该计划已不属于今天的当地日，请重新进入")
-	}
-	return p, ploc, now, nil
+	// The plan was selected by the request timezone's local date. Its stored
+	// timezone is a creation-time snapshot used only for scheduling math, so a
+	// timezone header that still maps to the same local date must not reject it.
+	return p, domain.ResolveLocation(p.Timezone, s.Cfg.DefaultTZ), now, nil
 }
 
 func headIndex(items []repo.StudyItem) int {
@@ -354,7 +353,7 @@ func (s *Service) SubmitStudyQuickKnown(ctx context.Context, userID int64, wordU
 	if !domain.ValidOperationID(operationID) {
 		return StudyView{}, errs.Paramf("operation_id 必须是 UUID")
 	}
-	pre, ploc, now, err := s.planForToday(ctx, userID)
+	pre, _, now, err := s.planForToday(ctx, userID)
 	if err != nil {
 		return StudyView{}, err
 	}
@@ -369,9 +368,6 @@ func (s *Service) SubmitStudyQuickKnown(ctx context.Context, userID int64, wordU
 	}
 	if !ok {
 		return StudyView{}, errs.BadStatef("今日计划已不存在，请刷新")
-	}
-	if domain.LocalDate(now, ploc) != p.LocalDate {
-		return StudyView{}, errs.BadStatef("该计划已不属于今天的当地日，请重新进入")
 	}
 	items, err := s.Repo.ListStudyItems(ctx, tx, p.ID)
 	if err != nil {
@@ -467,9 +463,6 @@ func (s *Service) SubmitStudyGrade(ctx context.Context, userID int64, wordUID, r
 	}
 	if !ok {
 		return StudyView{}, errs.BadStatef("今日计划已不存在，请刷新")
-	}
-	if domain.LocalDate(now, ploc) != p.LocalDate {
-		return StudyView{}, errs.BadStatef("该计划已不属于今天的当地日，请重新进入")
 	}
 	items, err := s.Repo.ListStudyItems(ctx, tx, p.ID)
 	if err != nil {

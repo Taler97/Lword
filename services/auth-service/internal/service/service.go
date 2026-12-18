@@ -75,9 +75,9 @@ func New(st Store, tokens *token.Manager, cfg config.Config) *Service {
 
 func (s *Service) now() time.Time {
 	if s.Now != nil {
-		return s.Now()
+		return s.Now().UTC()
 	}
-	return time.Now()
+	return time.Now().UTC()
 }
 
 type PublicUser struct {

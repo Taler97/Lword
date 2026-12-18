@@ -26,6 +26,17 @@ FSRS6_DEFAULT_WEIGHTS: tuple[float, ...] = (
     1.8729, 0.5425, 0.0912, 0.0658, 0.1542,
 )
 
+#: py-fsrs 的 FSRS-6 逐项权重下界/上界（docs/02 §5.2、docs/07 §4 引用的就是这组）。
+#: 越界（含 NaN/Inf）直接拒绝，不做 clamp。
+LOWER = (
+    0.001, 0.001, 0.001, 0.001, 1.0, 0.001, 0.001, 0.001, 0.0, 0.0, 0.001,
+    0.001, 0.001, 0.001, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.1,
+)
+UPPER = (
+    100.0, 100.0, 100.0, 100.0, 10.0, 4.0, 4.0, 0.75, 4.5, 0.8, 3.5,
+    5.0, 0.25, 0.9, 4.0, 1.0, 6.0, 2.0, 2.0, 0.8, 0.8,
+)
+
 MIN_STABILITY = 0.001
 MIN_DIFFICULTY = 1.0
 MAX_DIFFICULTY = 10.0
@@ -54,10 +65,32 @@ class Params:
     def __post_init__(self) -> None:
         if len(self.weights) != 21:
             raise FSRSInputError(f"weights 必须有 21 个，实际 {len(self.weights)}")
-        if not (0.0 < self.desired_retention <= 1.0):
-            raise FSRSInputError(f"desired_retention 必须在 (0,1]，实际 {self.desired_retention}")
-        if self.maximum_interval < 1:
-            raise FSRSInputError(f"maximum_interval 必须 >=1，实际 {self.maximum_interval}")
+        for index, weight in enumerate(self.weights):
+            lower, upper = LOWER[index], UPPER[index]
+            try:
+                valid = math.isfinite(weight) and lower <= weight <= upper
+            except TypeError:
+                valid = False
+            if not valid:
+                raise FSRSInputError(
+                    f"weights[{index}] 必须是 [{lower}, {upper}] 内的有限数，实际 {weight!r}"
+                )
+        try:
+            retention_ok = math.isfinite(self.desired_retention) and 0.0 < self.desired_retention <= 1.0
+        except TypeError:
+            retention_ok = False
+        if not retention_ok:
+            raise FSRSInputError(
+                f"desired_retention 必须是 (0,1] 内的有限数，实际 {self.desired_retention!r}"
+            )
+        if (
+            isinstance(self.maximum_interval, bool)
+            or not isinstance(self.maximum_interval, int)
+            or self.maximum_interval < 1
+        ):
+            raise FSRSInputError(
+                f"maximum_interval 必须是 >=1 的有限整数，实际 {self.maximum_interval!r}"
+            )
 
     @property
     def decay(self) -> float:

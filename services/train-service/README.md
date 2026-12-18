@@ -90,7 +90,7 @@ sequenceDiagram
 - **纯函数内核**（docs/07 §1）：`compute` 不碰 store、不碰 DB，参数显式传入 → 同输入必同输出，黄金用例可逐条复算。
 - **参数来源可插拔**：进程内（默认，重启回默认，够调试/演示）↔ PostgreSQL（`TRAIN_DATABASE_URL`）；对外接口与字段完全不变。
 - **版本语义**：通用参数 `v<version>`（`fsrs_params_universal` 中 `enabled_at` 最新的一条）；个性化 `u<user_id>`（`user_fsrs_models`，`is_active=false` 即停用并回落通用）。
-- **权重护栏**：PUT 必须 21 个权重、全部有限、`|w|≤100`、`0<retention≤1`、`1≤max_interval≤36500`，否则 400；不接受“半有效”的模型。
+- **权重护栏**：PUT/import 必须 21 个权重、逐项有限且满足 py-fsrs 的 `LOWER/UPPER`（见 [02 契约](../../docs/02-api-contract.md) §5.2）、`0<retention≤1`、`1≤max_interval≤36500`，否则 400；不接受“半有效”的模型。
 - **失败语义**：库连不上不阻断启动；`compute` 回退默认权重并打日志；坏输入（如 grade 越界、缺 elapsed_days）→ 400，绝不静默算。
 - **契约**：字段名与 docs/02 §5 逐字一致；新词首评 `retrievability=null`；`model_kind` 必须是 `universal|personalized`。
 - **权重只在一个地方**：21 个常量在 `fsrs.py` 顶部（FSRS-6 官方默认，docs/06 §9），任何别的文件不得复制粘贴。

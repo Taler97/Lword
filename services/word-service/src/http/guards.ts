@@ -30,14 +30,29 @@ export function registerGuards(app: FastifyInstance, options: GuardOptions): voi
 
   if (options.concurrencyMax > 0) {
     let inflight = 0;
-    app.addHook('onRequest', async () => {
+    const releases = new WeakMap<object, () => void>();
+
+    app.addHook('onRequest', async (request, reply) => {
       if (inflight >= options.concurrencyMax) {
         throw unavailable('service overloaded');
       }
       inflight += 1;
+
+      let released = false;
+      const release = (): void => {
+        if (released) {
+          return;
+        }
+        released = true;
+        inflight -= 1;
+      };
+      // 只有已准入的请求登记释放函数；拒绝的请求从不占用名额。
+      releases.set(request, release);
+      // 客户端中途断开时 onResponse 不一定会执行，close 兜底释放。
+      reply.raw.once('close', release);
     });
-    app.addHook('onResponse', async () => {
-      inflight = Math.max(0, inflight - 1);
+    app.addHook('onResponse', async (request) => {
+      releases.get(request)?.();
     });
   }
 }

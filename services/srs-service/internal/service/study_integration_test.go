@@ -262,6 +262,107 @@ func TestStudyEnterEarlyEmptyPoolKeepsPlannedCounts(t *testing.T) {
 	}
 }
 
+// TestStudyPlanUsesRequestTimezoneLocalDate locks in #4: the plan is keyed by
+// the local date derived from the request timezone. At 2026-12-17 18:00 UTC,
+// Asia/Shanghai is already 12-18 while America/Los_Angeles is still 12-17, so a
+// 12-17 plan created under Asia/Shanghai must stay usable under the LA header
+// (today/enter/learn-complete/grade) while the same instant under the Shanghai
+// header must still see no plan for 12-18 and reject writes to the old plan.
+func TestStudyPlanUsesRequestTimezoneLocalDate(t *testing.T) {
+	r, s, _ := openStudyIntegration(t)
+	now := time.Date(2026, 12, 17, 18, 0, 0, 0, time.UTC)
+	s.Now = func() time.Time { return now }
+	ctx := context.Background()
+	userID := uniqueStudyUser()
+	cleanupStudyUser(t, r, userID, "")
+	plan := seedStudyPlan(t, r, userID, "2026-12-17", 5, 1, 4, []repo.StudyItem{
+		{WordUID: "w_00000001", Kind: domain.ItemKindNew, State: domain.StateWaitingLearn, QueueRank: 1},
+		{WordUID: "w_00000002", Kind: domain.ItemKindReview, State: domain.StateWaitingReview, QueueRank: 2},
+	})
+
+	la := WithTimezone(ctx, "America/Los_Angeles")
+	sh := WithTimezone(ctx, "Asia/Shanghai")
+
+	today, err := s.StudyToday(la, userID)
+	if err != nil {
+		t.Fatalf("today with same local date but changed X-User-TZ: %v", err)
+	}
+	if !today.HasPlan || today.PlanUID == nil || *today.PlanUID != plan.PlanUID || today.LocalDate != "2026-12-17" || today.Timezone != "Asia/Shanghai" {
+		t.Fatalf("today view = %+v", today)
+	}
+
+	entered, err := s.StudyEnter(la, userID)
+	if err != nil {
+		t.Fatalf("enter with same local date but changed X-User-TZ: %v", err)
+	}
+	if !reflect.DeepEqual(entered, today) {
+		t.Fatalf("enter view = %+v want %+v", entered, today)
+	}
+
+	learned, err := s.SubmitStudyLearn(la, userID, "w_00000001", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+	if err != nil {
+		t.Fatalf("learn-complete with same local date but changed X-User-TZ: %v", err)
+	}
+	if learned.CurrentHead == nil || learned.CurrentHead.WordID != "w_00000002" || learned.CurrentHead.Stage != domain.StageReview {
+		t.Fatalf("learn-complete view = %+v", learned.CurrentHead)
+	}
+
+	graded, err := s.SubmitStudyGrade(la, userID, "w_00000002", "again", "none", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
+	if err != nil {
+		t.Fatalf("grade with same local date but changed X-User-TZ: %v", err)
+	}
+	if graded.CurrentHead == nil || graded.CurrentHead.WordID != "w_00000001" || graded.CurrentHead.Stage != domain.StageFirstRecall {
+		t.Fatalf("grade view = %+v", graded.CurrentHead)
+	}
+
+	// The plan's timezone is a creation-time snapshot; it is not rewritten by
+	// the request header.
+	var storedTZ string
+	if err := r.Pool.QueryRow(ctx, `SELECT timezone FROM study_plans WHERE id=$1`, plan.ID).Scan(&storedTZ); err != nil || storedTZ != "Asia/Shanghai" {
+		t.Fatalf("stored timezone = %q err=%v", storedTZ, err)
+	}
+	var planCount int
+	if err := r.Pool.QueryRow(ctx, `SELECT count(*) FROM study_plans WHERE user_id=$1`, userID).Scan(&planCount); err != nil || planCount != 1 {
+		t.Fatalf("plan count = %d err=%v", planCount, err)
+	}
+
+	// The same instant under the Shanghai header is the next local day: no plan
+	// for today, and writes against the still-stored 12-17 plan are A12 rejects.
+	later, err := s.StudyToday(sh, userID)
+	if err != nil || later.HasPlan || later.LocalDate != "2026-12-18" || later.Timezone != "Asia/Shanghai" {
+		t.Fatalf("next local date today=%+v err=%v", later, err)
+	}
+	_, err = s.SubmitStudyLearn(sh, userID, "w_00000001", "cccccccc-cccc-4ccc-8ccc-cccccccccccc")
+	wantAPIError(t, err, 10002, 409)
+	_, err = s.SubmitStudyGrade(sh, userID, "w_00000002", "again", "none", "dddddddd-dddd-4ddd-8ddd-dddddddddddd")
+	wantAPIError(t, err, 10002, 409)
+}
+
+func TestStudyQuickKnownUsesRequestTimezoneLocalDate(t *testing.T) {
+	r, s, _ := openStudyIntegration(t)
+	now := time.Date(2026, 12, 17, 18, 0, 0, 0, time.UTC)
+	s.Now = func() time.Time { return now }
+	ctx := context.Background()
+	userID := uniqueStudyUser()
+	cleanupStudyUser(t, r, userID, "")
+	plan := seedStudyPlan(t, r, userID, "2026-12-17", 5, 0, 5, []repo.StudyItem{
+		{WordUID: "w_00000001", Kind: domain.ItemKindNew, State: domain.StateWaitingLearn, QueueRank: 1},
+	})
+
+	la := WithTimezone(ctx, "America/Los_Angeles")
+	sh := WithTimezone(ctx, "Asia/Shanghai")
+	_, err := s.SubmitStudyQuickKnown(sh, userID, "w_00000001", "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee")
+	wantAPIError(t, err, 10002, 409)
+
+	view, err := s.SubmitStudyQuickKnown(la, userID, "w_00000001", "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee")
+	if err != nil {
+		t.Fatalf("quick-known with same local date but changed X-User-TZ: %v", err)
+	}
+	if !view.HasPlan || view.PlanUID == nil || *view.PlanUID != plan.PlanUID || view.RememberedCount != 1 {
+		t.Fatalf("quick-known view = %+v", view)
+	}
+}
+
 func TestStudyQuickKnownPermanentExitAndQuota(t *testing.T) {
 	r, s, now := openStudyIntegration(t)
 	ctx := context.Background()
