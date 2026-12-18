@@ -1,7 +1,7 @@
 # 05 · 进度看板
 
 > **唯一事实来源。** 每次 PR 顺手改自己那一行，review 时进度自动同步，不用开会问"你做到哪了"。
-> 最后更新：2026-12-17 23:17 CST（§1.16 阅读画布 + L2 语法拆分本地实现；§1.17 v2 后端设计稿已合并；§1.18 srs v2 学习流程实现已叠加到 #75，均未部署）｜维护：两人共同
+> 最后更新：2026-12-18 20:20 CST（新增 §1.19「秒了」新词快捷动作设计稿，待评审。§1.16 阅读画布 + L2 语法拆分本地实现；§1.17 v2 后端设计稿已合并；§1.18 srs v2 学习流程实现已叠加到 #75，均未部署）｜维护：两人共同
 
 ## 0. 图例与"完成"的判定标准
 
@@ -215,6 +215,7 @@
 | B-19 | srs 生词本 4 条路由原为 501：`notebook_entries` 未建表；v1 40004 与 v2 冲突；read 仍用用户 token 调公开 add | srs/read P0 第 2 条验收 | A 线 owner（数据层 + service scope） | ✅ 2026-12-16 已解决：owner 批准 [srs-notebook-设计稿](../services/srs-service/design/srs-notebook-设计稿.md)；加 1 表 + 2 partial index、4 路由与 read internal service token 上线，69/69 真实验收（§1.13）。D2/D6 明确不创建学习记录/不进复习队列，原 P0「次日复习」另有缺口 |
 | B-20 | 开发期网关只监听 HTTP `:80`，nginx 未配置 CORS 响应头/OPTIONS；不同源的浏览器前端不能直接联调 | 前端远程联调、正式上线 | owner（域名、HTTPS、CORS 白名单） | ⛔ 2026-12-16 文档对齐发现，详见 §1.14；开发期走同源代理，上线前补 |
 | B-21 | 网关 `client_max_body_size 64k` 低于 read 画布契约 256KB 序列化上限，大画布经网关可能先被 nginx 413（非 JSON 信封） | 前端画布保存 | A 线网关配置 / owner | ⛔ 2026-12-16 文档对齐发现，详见 §1.14；未改配置，未实测 413 |
+| B-22 | 新词「秒了」快捷动作的范围与口径未定：只对队首 `waiting_learn`、是否占 N、是否写首评 `good`、是否另记来源 | srs 新词体验 / 排期 | owner | 🟡 设计稿待评审（§1.19），未授权实现 |
 
 ### 1.18 srs v2 学习流程实现（2026-12-17，基于 #75 的本地分支，未部署）
 
@@ -223,6 +224,13 @@
 - **srs 行为**：`GET /today` 只读；`POST /study/enter` 建/恢复当日固定计划（到期旧词优先，余量 5:3:2，N 来自 user 设置）；`learn-complete` 不写 FSRS，入队尾 `waiting_recall`；`grade` 按队首阶段处理，旧词 again 不调 compute 只回队尾，首评三档 compute 后下一当地日 00:00 到期；compute 不可用 fail-closed 503/90002；`operation_id` 幂等与冲突 409/10002；新增 `GET /internal/study-attempts/export`。旧 draw/session/skip 路由已退役，README/API 同步。
 - **user / stats 联动**：user-service 字段/CHECK/接口/OpenAPI 全部改为 `daily_remember_limit`（5–50，默认 20）；stats-service 日指标与 streak 从 `study_attempts` 导出计算，只使用 review/first_recall 的 distinct 词；部署前须给 stats client 增加 `srs:attempts:export`（见 [stats README](../services/stats-service/README.md)）。
 - **验证**：srs 无测试库全包通过（40 PASS / 4 SKIP / 0 FAIL）；指向迁移后的临时 schema 44 PASS / 0 SKIP / 0 FAIL；user-service 全包 `go test` 通过；stats `python -m pytest -q` 116 passed；read-service（#75 基线）113 passed / 6 skipped；全量相对链接检查（532 个）0 断链；3 份 OpenAPI JSON 解析通过。没有联调/部署/真实网关验收，不能称上线或 P0 全绿。
+
+### 1.19 「秒了」新词快捷动作设计稿（2026-12-18，仅文档，待评审）
+
+- **触发/范围**：四六级词书里有初高中已经会的词，不应再走「学完 → 队尾等待 → 首评三档」。新增[srs-service「秒了」设计稿](../services/srs-service/design/srs-秒了-设计稿.md)；本轮只新增设计稿和看板条目，**不改代码、契约、DDL、seed 或部署**，接口字段仍以 [02](02-api-contract.md) 为唯一权威。
+- **建议主方案（D1–D8，待 owner 拍板）**：新增 `POST /srs/study/quick-known {word_uid, operation_id}`；只接受今日队首 `kind=new`、`state=waiting_learn`；直接置 `done_remembered`，按 `first_recall/good`、`state_before=null` 调现有 compute 写初始 FSRS，`next_review_at` 仍是计划时区下一当地日 00:00，占 N 一个名额，不补抽、不重排。账本写 1 条 review_records + 1 条 study_attempts(stage=first_recall,rating=good)，不写 learn attempt，不新增 stage/rating/来源字段，统计口径不变；compute 不可用 fail-closed 503/90002，operation_id 幂等/冲突沿用现行规则。
+- **不做**：不恢复旧 skip、不用 skipped_at、不增加 easy、不批量、不撤销，不改 FSRS/5:3:2/N 设置；`waiting_recall` 不另加按钮（已有「直接想起」）。无表/列/迁移/baseline 改动，回退实现代码即可。
+- **待确认与文档冲突**：Q1–Q4 见设计稿 §2.6（核心 D1–D8、`waiting_recall` 不加按钮、无法单独统计「秒了」次数、旧 skip 描述清理）；[PRD §3.1](00-PRD.md) 和 [README](../README.md) 仍有旧 skip 描述，与 [20](20-学习流程设计稿.md)、[22](22-v2学习流程-后端落地设计稿.md) 冲突，本 PR 只报告、不顺手改。新增 **B-22**；本设计未实现，不能宣称已通过验收。
 
 ## 4. 基础设施
 
