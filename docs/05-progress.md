@@ -1,7 +1,7 @@
 # 05 · 进度看板
 
 > **唯一事实来源。** 每次 PR 顺手改自己那一行，review 时进度自动同步，不用开会问"你做到哪了"。
-> 最后更新：2026-12-19 06:22 CST（§1.22 统一学习流程设计稿 v2（三选一 + 10 秒倒计时 + 批量 compute）待评审，未实现；B-23 数据层待 owner 批准；§1.21 后端审查修复已随 PR #90 合入 main（e173086），待部署；§1.20「秒了」已随 PR #89 合并（62f7394，待部署），旧方向已由 §1.22 取代；§1.19 #74/#75/#76 已上线并完成 E2E；§1.16 阅读画布与 L2 语法拆分已部署，LLM parse 待 key；§1.18 srs v2 学习流程已上线）｜维护：两人共同
+> 最后更新：2026-12-19 07:10 CST（§1.22 统一学习流程设计稿 v3（三选一 + 10 秒倒计时 + 永久退出秒杀名单 + 按批 compute）待评审，未实现；B-23 数据层待 owner 批准；§1.21 后端审查修复已随 PR #90 合入 main（e173086），待部署；§1.20「秒了」已随 PR #89 合并（62f7394，待部署），仅新词限制已由 §1.22 v3 取代；§1.19 #74/#75/#76 已上线并完成 E2E；§1.16 阅读画布与 L2 语法拆分已部署，LLM parse 待 key；§1.18 srs v2 学习流程已上线）｜维护：两人共同
 
 ## 0. 图例与"完成"的判定标准
 
@@ -215,8 +215,8 @@
 | B-19 | srs 生词本 4 条路由原为 501：`notebook_entries` 未建表；v1 40004 与 v2 冲突；read 仍用用户 token 调公开 add | srs/read P0 第 2 条验收 | A 线 owner（数据层 + service scope） | ✅ 2026-12-16 已解决：owner 批准 [srs-notebook-设计稿](../services/srs-service/design/srs-notebook-设计稿.md)；加 1 表 + 2 partial index、4 路由与 read internal service token 上线，69/69 真实验收（§1.13）。D2/D6 明确不创建学习记录/不进复习队列，原 P0「次日复习」另有缺口 |
 | B-20 | 开发期网关只监听 HTTP `:80`，nginx 未配置 CORS 响应头/OPTIONS；不同源的浏览器前端不能直接联调 | 前端远程联调、正式上线 | owner（域名、HTTPS、CORS 白名单） | ⛔ 2026-12-16 文档对齐发现，详见 §1.14；开发期走同源代理，上线前补 |
 | B-21 | 网关 `client_max_body_size 64k` 低于 read 画布契约 256KB 序列化上限，大画布经网关可能先被 nginx 413（非 JSON 信封） | 前端画布保存 | A 线网关配置 / owner | 🟡 2026-12-18 网关 client_max_body_size 已调至 256k 并 reload（§1.19）；尚未专门实测 413 |
-| B-22 | 新词「秒了」快捷动作：owner 已确认仅新词卡片右上角有按钮、正常占 N 名额、之后不再复习/不再抽到；owner 2026-12-18 说「开工」，按 Q3 请示视为批准 `skipped_at` + quick_known stage 的数据层与 stats 口径 | srs 新词体验 / 排期 | owner | 🚧 PR #89 已合并（62f7394，§1.20），待部署与真实验收；原永久退出方向已被 [26 · 统一学习流程](26-统一学习流程设计稿.md)（§1.22，待评审）取代 |
-| B-23 | **统一学习流程的数据层改动**：`study_plan_items.state` 5→3 并改 CHECK、删 `kind` 及其 CHECK；`study_plans` 删 `initial_review_count` / `initial_new_count`；`study_attempts` 新增可空 `choice` / `elapsed_ms`、三选一→rating 与 5s 边界 CHECK、pending 部分索引，并放宽 `first_recall` 允许 `easy`。还需 migration、[03 baseline](../db/baseline/03-svc_srs.sql) 同步与历史 state 迁移，见 [26 §2.8](26-统一学习流程设计稿.md)。stats 的 rating 白名单需允许 first_recall easy（无结构改）。 | srs-service、stats-service、学习前端、实施排期 | owner 明确批准数据层与方案 | ⛔ 待评审；未批准、未写 migration |
+| B-22 | 新词「秒了」快捷动作（#89 历史实现）：owner 已确认仅新词卡片右上角有按钮、正常占 N 名额、之后不再复习/不再抽到；owner 2026-12-18 说「开工」，按 Q3 请示视为批准 `skipped_at` + quick_known stage 的数据层与 stats 口径 | srs 新词体验 / 排期 | owner | 🚧 PR #89 已合并（62f7394，§1.20），待部署与真实验收；仅新词限制已被 [26 · 统一学习流程](26-统一学习流程设计稿.md)（§1.22 v3，待评审）取代——v3 恢复永久退出并扩展到所有词，另加秒杀名单 |
+| B-23 | **统一学习流程 v3 的数据层改动**：`study_plan_items.state` 5→3 并改 CHECK、删 `kind` 及其 CHECK；`study_plans` 删 `initial_review_count` / `initial_new_count`；`study_attempts` 新增可空 `choice` / `elapsed_ms`、choice+用时→rating 与 10s 特例的 CHECK、`idx_sa_pending`（排除 instant）并放宽 `first_recall` 允许 `easy`；stats 的 rating 白名单需允许 first_recall easy（无结构改）。另加 `GET /srs/quick-known` 秒杀名单与 plan 时区次日 00:00 的 sweeper。还需 migration、[03 baseline](../db/baseline/03-svc_srs.sql) 同步与历史 state 迁移，见 [26 §2.8](26-统一学习流程设计稿.md)。 | srs-service、stats-service、学习前端、实施排期 | owner 明确批准数据层与方案 | ⛔ 待评审；未批准、未写 migration |
 
 ### 1.18 srs v2 学习流程实现（2026-12-17 本地实现；2026-12-18 已上线，见 §1.19）
 
@@ -250,12 +250,12 @@
 - **合并最新 main**：#82 先合并了 PR #89（quick-known）并解决测试文件冲突，把 #4 的请求时区日判定同样用到 `SubmitStudyQuickKnown`；整合分支随后合并了最新 main（62f7394）与 6 个实现分支，并把 05 文档改动一并带入。
 - **验证（整合分支）**：auth `go test ./...` 真库 27 PASS / 0 FAIL / 0 SKIP；srs `go test ./...` 真库 50 PASS / 0 FAIL / 0 SKIP；word 真库 11 文件 / 78 passed；read 真库 13 文件 / 136 passed；reader 9 文件 / 73 passed；train `pytest` 141 passed（另 1 个 `tests/test_auth.py::test_http_scope_boundary_and_user_token_rejected` 的 `state.auth_verifier` setup error 在 main 同样存在，本 PR 未改该文件；deselect 后 141 passed）；word/read tsc 两个配置与 build、reader `tsc --noEmit` 与 vite build 通过。无 DDL/migration/baseline 变更。
 
-### 1.22 统一学习流程设计稿 v2（2026-12-19，待评审；未实现）
+### 1.22 统一学习流程设计稿 v3（2026-12-19，待评审；未实现）
 
-- **设计稿**：新增 [26 · 统一学习流程设计稿](26-统一学习流程设计稿.md) 与 [SVG 流程图](img/26-unified-study-flow.svg)。按 owner 2026-12-19 的要求，所有词走同一流程：单词卡同时给 **「秒了 / 不认识 / 认识」** 三个选择，底部是 10 秒流动倒计时；任一选择都要看单词详细页，再由底部「下一个」前进。本稿取代 [25 · 秒了](25-秒了-设计稿.md) 的永久退出方案及 [20](20-学习流程设计稿.md) / [22](22-v2学习流程-后端落地设计稿.md) 的新旧词分阶段规则；是否采纳待评审。
-- **选择、用时与 FSRS**：`elapsed_ms` 由前端单调时钟量得（0–10000）；映射是秒了→easy、不认识→again、认识 <5000ms→good（好像记得）、认识 ≥5000ms→hard（勉强记得）。10 秒到点自动 `choice=unknown, elapsed_ms=10000`，同 op 重试；`first_recall` 新写允许 easy，review 的 again 也进 compute/写 record，不再回队尾。详见 [26 §2.3–§2.4](26-统一学习流程设计稿.md)。
-- **批量 compute**：answer 只把 `choice/elapsed_ms/rating` 记为 pending attempt，不调 train；非末项 next 只推进；末项 next 用本计划全部 pending attempts **一次** `POST /train/fsrs/compute-batch`（≤50 条），成功同事务写 records/user_words/回填并 closed；失败 503/90002 整批回滚，同 next 重试。跨日 enter 先逐批结算旧 pending 再建今日计划。旧 learn-complete / grade / quick-known 同版退役。
-- **数据层与影响面**：见 [26 §2.6](26-统一学习流程设计稿.md)（compute-batch 契约）、§2.8（数据层）与 §3–§5（影响面/回滚/验收）。数据层登记为 B-23；有 `study_plan_items.state` 5→3、删 `kind` / 初始计数、`study_attempts.choice/elapsed_ms` 与 pending 索引、CHECK 与 stats 白名单改动；尚未获批。**本 PR 无代码、migration、baseline 或 seed 改动**，不改变当前线上流程。
+- **设计稿**：新增 [26 · 统一学习流程设计稿](26-统一学习流程设计稿.md) 与 [SVG 流程图](img/26-unified-study-flow.svg)。按 owner 2026-12-19 的更正，所有词走同一条「三选一」流程：单词卡同时给 **「秒了 / 不认识 / 认识」** 三个选择，底部是 10 秒流动倒计时；任一选择都先进入单词详细页，再由底部「下一个」前进。**「秒了」是永久退出旁路**：不再学习、不再复习，进入可查询的「秒杀名单」，仍计当天任务完成一项，不调 compute。本稿取代 v2 的「秒了→easy」和旧批时机，也取代 [25 · 秒了](25-秒了-设计稿.md) 的仅新词限制及 [20](20-学习流程设计稿.md) / [22](22-v2学习流程-后端落地设计稿.md) 的新旧词分阶段规则；是否采纳待评审。
+- **选择、用时与 FSRS**：`elapsed_ms` 由前端单调时钟量得（0–10000）；认识 <2s→easy、2–<5s→good、≥5s→hard，不认识→again。10 秒到点不自动提交，三按钮仍可点；此后认识→easy、不认识→again、秒了仍走退出，不再记 good/hard。`first_recall` 新写允许 easy，review 的 again 也进 compute/写 record，不再回队尾。详见 [26 §2.3–§2.4](26-统一学习流程设计稿.md)。
+- **批次 compute**：正常 answer 只写 pending attempt（choice=unknown/known），不调 compute；next 只确认详情→done，永不 compute。**全完成**：使 `answered_count == total_items` 的最后一条 answer，在同一事务内用本计划全部 pending 正常 attempts 一次 `POST /train/fsrs/compute-batch`（≤50 条）；成功才写 records/回填/user_words 并 closed，失败 503/90002 整条 answer 回滚可同 op 重试。**部分完成**：计划时区次日 00:00 由 srs 内常驻 sweeper 提交已完成 pending 子批，enter 到期补结兜底；**0 完成 / 全秒了**不发空批；秒了（stage=quick_known）永不上 compute。旧 learn-complete / grade / quick-known POST 同版退役，新增 GET /srs/quick-known 秒杀名单。详见 [26 §2.4–§2.5](26-统一学习流程设计稿.md)。
+- **数据层与影响面**：见 [26 §2.6](26-统一学习流程设计稿.md)（compute-batch 契约）、§2.8（数据层）与 §3–§5（影响面/回滚/验收）。数据层登记为 B-23：`study_plan_items.state` 5→3、删 `kind` / 初始计数，`study_attempts.choice/elapsed_ms` 按 choice 与用时阈值映射 rating 的 CHECK、待结部分索引（排除 instant）；`user_words` / `review_records` 结构不改，`first_recall` 白名单需接受 `easy`。还新增 `GET /srs/quick-known` 名单与当地次日 00:00 的 sweeper（非结构改）。尚未获批。**本 PR 无代码、migration、baseline 或 seed 改动**，不改变当前线上流程。
 - **当前线上状态**：§1.20 的 #89（62f7394）与 §1.21 的 #90（e173086）已合并、未部署；评审通过后另开实现 PR 才能改代码。
 
 ## 4. 基础设施
