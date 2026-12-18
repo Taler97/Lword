@@ -244,9 +244,13 @@ export class FakeWordRepository implements WordRepository {
   async findRelations(wordId: string): Promise<RelationRow[]> {
     const rows: RelationRow[] = [];
     for (const relation of this.relations) {
-      // 正方向：所有类型；反方向：只 lookalike（与 SQL 一致）
+      // 正方向：所有类型；反方向：lookalike / synonym / antonym（与 SQL 一致）
       const forward = relation.word_id === wordId;
-      const backward = relation.relation_type === 'lookalike' && relation.related_word_id === wordId;
+      const backward =
+        (relation.relation_type === 'lookalike' ||
+          relation.relation_type === 'synonym' ||
+          relation.relation_type === 'antonym') &&
+        relation.related_word_id === wordId;
       if (!forward && !backward) {
         continue;
       }

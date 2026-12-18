@@ -224,3 +224,66 @@ describe('POST /words/internal/batch', () => {
     expect(response.json().code).toBe(10001);
   });
 });
+
+describe('请求体解析错误 → 统一信封', () => {
+  it('非法 JSON → 400 / 10001，固定文案且不泄露解析器原文', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/words/internal/batch',
+      headers: { ...bearer(SERVICE_TOKEN), 'content-type': 'application/json' },
+      payload: '{"word_ids":[',
+    });
+
+    expect(response.statusCode).not.toBe(500);
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({ code: 10001, message: '请求体不是合法的 JSON', data: null });
+    expect(response.body).not.toContain('Body is not valid JSON');
+    expect(response.body).not.toContain('Unexpected end');
+  });
+
+  it('空 JSON body → 400 / 10001，固定文案', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/words/internal/batch',
+      headers: { ...bearer(SERVICE_TOKEN), 'content-type': 'application/json', 'content-length': '0' },
+    });
+
+    expect(response.statusCode).not.toBe(500);
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({ code: 10001, message: '请求体为空', data: null });
+    expect(response.body).not.toContain('Body cannot be empty');
+  });
+
+  it('非法 Content-Length → 400 / 10001，固定文案', async () => {
+    const payload = JSON.stringify({ word_ids: ['w_00000042'] });
+    const response = await app.inject({
+      method: 'POST',
+      url: '/words/internal/batch',
+      headers: {
+        ...bearer(SERVICE_TOKEN),
+        'content-type': 'application/json',
+        'content-length': '1',
+      },
+      payload,
+    });
+
+    expect(response.statusCode).not.toBe(500);
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({ code: 10001, message: '请求体长度非法', data: null });
+    expect(response.body).not.toContain('Content-Length');
+  });
+
+  it('超过 bodyLimit 的 payload → 413 / 10002，固定文案', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/words/internal/batch',
+      headers: { ...bearer(SERVICE_TOKEN), 'content-type': 'application/json' },
+      payload: 'x'.repeat(64 * 1024 + 1),
+    });
+
+    expect(response.statusCode).not.toBe(500);
+    expect(response.statusCode).toBe(413);
+    expect(response.json()).toEqual({ code: 10002, message: '请求体过大', data: null });
+    expect(response.body).not.toContain('Request body is too large');
+  });
+});

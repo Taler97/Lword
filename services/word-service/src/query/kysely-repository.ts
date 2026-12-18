@@ -142,7 +142,8 @@ export class KyselyWordRepository implements WordRepository {
   }
 
   async findRelations(wordId: string): Promise<RelationRow[]> {
-    // lookalike 只存一条（约束要求 word_id < related_word_id），反方向也要查一次
+    // lookalike 只存一条（约束要求 word_id < related_word_id），反方向也要查一次；
+    // 同/反义同样只保证 word_id < related_word_id，反向查询不能只查 lookalike
     const forward = this.db
       .selectFrom('word_relations as r')
       .innerJoin('words as w', 'w.id', 'r.related_word_id')
@@ -179,7 +180,7 @@ export class KyselyWordRepository implements WordRepository {
         'w.senses',
       ])
       .where('r.related_word_id', '=', wordId)
-      .where('r.relation_type', '=', 'lookalike')
+      .where('r.relation_type', 'in', ['lookalike', 'synonym', 'antonym'])
       .where('r.deleted_at', 'is', null)
       .where('r.audit_status', 'not in', HIDDEN_AUDIT)
       .where('w.deleted_at', 'is', null);

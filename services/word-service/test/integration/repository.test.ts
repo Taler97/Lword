@@ -58,7 +58,8 @@ const SEED = [
    VALUES
      (1, 42, 91, 'synonym', '语域', '更书面', 80, 'manual', 0.91, 'approved'),
      (2, 42, 401, 'lookalike', '词形', NULL, 60, 'manual', NULL, 'approved'),
-     (3, 42, 999, 'antonym', '语义', '被驳回的行不该出现', 10, 'manual', 0.50, 'rejected')`,
+     (3, 42, 999, 'antonym', '语义', '被驳回的行不该出现', 10, 'manual', 0.50, 'rejected'),
+     (4, 42, 1234, 'antonym', '语义', '反义', 70, 'manual', 0.77, 'approved')`,
 ];
 
 describe.skipIf(!databaseUrl)('KyselyWordRepository（真库）', () => {
@@ -116,13 +117,54 @@ describe.skipIf(!databaseUrl)('KyselyWordRepository（真库）', () => {
     const forward = await repo.findRelations('42');
     const synonym = forward.find((row) => row.relation_type === 'synonym');
     const lookalike = forward.find((row) => row.relation_type === 'lookalike');
+    const antonym = forward.find((row) => row.relation_type === 'antonym');
     expect(synonym?.lemma).toBe('chronicle');
     expect(synonym?.confidence).toBe('0.91');
     expect(lookalike?.lemma).toBe('recorder');
-    expect(forward.some((row) => row.relation_type === 'antonym')).toBe(false);
+    expect(antonym?.lemma).toBe('see');
+    expect(forward.some((row) => row.word_uid === 'w_00000999')).toBe(false);
 
     const backward = await repo.findRelations('401');
     expect(backward.map((row) => row.word_uid)).toEqual(['w_00000042']);
+  });
+
+  it('findRelations：同义/反义反向可见，lookalike 行为不变', async () => {
+    const synonymBackward = await repo.findRelations('91');
+    expect(synonymBackward).toEqual([
+      expect.objectContaining({
+        related_word_id: '42',
+        word_uid: 'w_00000042',
+        lemma: 'record',
+        relation_type: 'synonym',
+        confidence: '0.91',
+      }),
+    ]);
+
+    const antonymBackward = await repo.findRelations('1234');
+    expect(antonymBackward).toEqual([
+      expect.objectContaining({
+        related_word_id: '42',
+        word_uid: 'w_00000042',
+        lemma: 'record',
+        relation_type: 'antonym',
+      }),
+    ]);
+
+    const lookalikeBackward = await repo.findRelations('401');
+    expect(lookalikeBackward).toEqual([
+      expect.objectContaining({
+        related_word_id: '42',
+        word_uid: 'w_00000042',
+        relation_type: 'lookalike',
+      }),
+    ]);
+
+    const lookalikeForward = (await repo.findRelations('42')).filter(
+      (row) => row.relation_type === 'lookalike',
+    );
+    expect(lookalikeForward).toEqual([
+      expect.objectContaining({ related_word_id: '401', word_uid: 'w_00000401' }),
+    ]);
   });
 
   it('findCandidates：form_index 命中 + forms 里取 type', async () => {
