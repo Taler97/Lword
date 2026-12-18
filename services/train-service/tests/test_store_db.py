@@ -5,8 +5,10 @@
 
 from __future__ import annotations
 
+import json
 import os
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -89,3 +91,150 @@ async def test_put_rejects_wrong_weight_count(dbstore, uid):
 
     with pytest.raises((FSRSInputError, ValueError, TypeError)):
         await dbstore.put(uid, (0.1,) * 20)
+
+
+async def test_import_candidate_persists_inactive_model_and_pending_task(dbstore, uid):
+    """评审 #5：离线导入在一个事务里写未启用模型行 + pending 任务；重启后仍在，switch 后启用。"""
+    from app import db as dbm
+    from app.fsrs import FSRS6_DEFAULT_WEIGHTS
+    from app.store import DbParamStore
+
+    custom = list(FSRS6_DEFAULT_WEIGHTS)
+    custom[0] = 0.5
+    requested = datetime(2026, 12, 16, 10, 14, tzinfo=timezone(timedelta(hours=8)))
+    try:
+        await dbstore.import_candidate(
+            model_id="m-test",
+            user_id=uid,
+            weights=tuple(custom),
+            holdout_rmse=0.21,
+            baseline_rmse=0.25,
+            review_count=431,
+            word_count=96,
+            span_days=15,
+            trained_at=requested,
+        )
+        # 入库 ≠ 启用：新 store 实例（模拟重启）读到的仍是通用参数
+        assert await dbstore.kind_of(uid) == "universal"
+        fresh = DbParamStore()
+        assert await fresh.kind_of(uid) == "universal"
+
+        row = await dbm.fetch_one(
+            "SELECT weights, is_active, trained_at FROM user_fsrs_models WHERE user_id = $1", uid
+        )
+        assert row is not None
+        assert row["is_active"] is False
+        weights = row["weights"]
+        if isinstance(weights, str):
+            weights = json.loads(weights)
+        assert [float(w) for w in weights][0] == pytest.approx(0.5)
+        # +08:00 的请求值按 UTC 落库（列是 timestamp without time zone）
+        assert row["trained_at"] == datetime(2026, 12, 16, 2, 14)
+
+        task = await dbm.fetch_one(
+            "SELECT status, review_count, word_count, span_days, holdout_rmse, baseline_rmse"
+            " FROM training_tasks WHERE user_id = $1 ORDER BY id DESC LIMIT 1",
+            uid,
+        )
+        assert task is not None
+        assert task["status"] == "pending"
+        assert (task["review_count"], task["word_count"], task["span_days"]) == (431, 96, 15)
+        assert task["holdout_rmse"] == pytest.approx(0.21)
+        assert task["baseline_rmse"] == pytest.approx(0.25)
+
+        # 显式 switch 才启用；新 store 实例也能看到同一份权重
+        assert await fresh.switch(uid, "personalized") is True
+        assert await fresh.kind_of(uid) == "personalized"
+        assert (await fresh.get(uid)).weights[0] == pytest.approx(0.5)
+    finally:
+        await dbm.execute("DELETE FROM training_tasks WHERE user_id = $1", uid)
+        await dbm.execute("DELETE FROM user_fsrs_models WHERE user_id = $1", uid)
+
+
+async def test_import_candidate_defaults_trained_at_and_upsert_resets_active(dbstore, uid):
+    """缺省 trained_at=now()；已启用用户重新导入要回到未启用并再留一条 pending 记录。"""
+    from app import db as dbm
+    from app.fsrs import FSRS6_DEFAULT_WEIGHTS
+
+    try:
+        before = datetime.now(timezone.utc).replace(tzinfo=None)
+        await dbstore.import_candidate(
+            model_id="m-default-now",
+            user_id=uid,
+            weights=tuple(FSRS6_DEFAULT_WEIGHTS),
+            holdout_rmse=0.2,
+            baseline_rmse=0.25,
+            review_count=1,
+            word_count=1,
+            span_days=1,
+        )
+        after = datetime.now(timezone.utc).replace(tzinfo=None)
+        row = await dbm.fetch_one(
+            "SELECT trained_at FROM user_fsrs_models WHERE user_id = $1", uid
+        )
+        assert row is not None and row["trained_at"] is not None
+        assert before - timedelta(seconds=5) <= row["trained_at"] <= after + timedelta(seconds=5)
+
+        assert await dbstore.switch(uid, "personalized") is True
+        assert await dbstore.kind_of(uid) == "personalized"
+
+        custom = list(FSRS6_DEFAULT_WEIGHTS)
+        custom[0] = 0.5
+        await dbstore.import_candidate(
+            model_id="m-upsert",
+            user_id=uid,
+            weights=tuple(custom),
+            holdout_rmse=0.2,
+            baseline_rmse=0.25,
+            review_count=2,
+            word_count=2,
+            span_days=2,
+        )
+        # 重新导入是覆盖同一行并拉回未启用，不会多出一行模型
+        assert await dbstore.kind_of(uid) == "universal"
+        rows = await dbm.fetch_all(
+            "SELECT is_active, weights FROM user_fsrs_models WHERE user_id = $1", uid
+        )
+        assert len(rows) == 1
+        assert rows[0]["is_active"] is False
+        weights = rows[0]["weights"]
+        if isinstance(weights, str):
+            weights = json.loads(weights)
+        assert [float(w) for w in weights][0] == pytest.approx(0.5)
+        tasks = await dbm.fetch_all(
+            "SELECT status FROM training_tasks WHERE user_id = $1", uid
+        )
+        assert len(tasks) == 2
+        assert all(task["status"] == "pending" for task in tasks)
+    finally:
+        await dbm.execute("DELETE FROM training_tasks WHERE user_id = $1", uid)
+        await dbm.execute("DELETE FROM user_fsrs_models WHERE user_id = $1", uid)
+
+
+async def test_import_candidate_rejects_out_of_range_weights_before_any_write(dbstore, uid):
+    from app import db as dbm
+    from app.fsrs import FSRS6_DEFAULT_WEIGHTS, FSRSInputError
+
+    bad = list(FSRS6_DEFAULT_WEIGHTS)
+    bad[4] = 0.5  # LOWER[4] = 1.0
+    try:
+        with pytest.raises(FSRSInputError):
+            await dbstore.import_candidate(
+                model_id="m-bad",
+                user_id=uid,
+                weights=tuple(bad),
+                holdout_rmse=0.2,
+                baseline_rmse=0.25,
+                review_count=1,
+                word_count=1,
+                span_days=1,
+            )
+        assert await dbm.fetch_val(
+            "SELECT count(*) FROM user_fsrs_models WHERE user_id = $1", uid
+        ) == 0
+        assert await dbm.fetch_val(
+            "SELECT count(*) FROM training_tasks WHERE user_id = $1", uid
+        ) == 0
+    finally:
+        await dbm.execute("DELETE FROM training_tasks WHERE user_id = $1", uid)
+        await dbm.execute("DELETE FROM user_fsrs_models WHERE user_id = $1", uid)
