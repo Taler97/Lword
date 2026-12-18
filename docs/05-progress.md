@@ -232,8 +232,7 @@
 - **真实网关 E2E**：一次性账号验证注册/登录/刷新、无计划只读、enter → 5 次 learn-complete → first_recall（again/hard/good 边界）→ 完成、review again 回队尾、幂等重放与 409 冲突、503/90002 fail-closed 后同 operation 重试成功、today/streak/曲线/掌握分布，以及设置、词书、阅读列表和 Reader；浏览器 UI 验证 5 词完整学习、结果/完成页、Today/Progress 同步与空正确率「—」。
 - **清理与残留**：验收后按 user_id 清除 2 个账号及全部测试数据（auth_sessions 3、user_settings 2、study_attempts 71、study_plan_items 45、study_plans 3、review_records 45、user_words 25、notebook_entries 1）；清理后 accounts 0、user_settings 0、SRS 用户表 0，books 8、articles 55、service_clients 3 不变。真实语法解析待配置 key 后验收；B-20 的正式域名 / HTTPS 仍待 owner。
 
-### 1.20 「秒了」新词快捷动作实现（2026-12-18，`feat/srs-quick-known`，PR #89，本地实现，待合并部署）
-
+### 1.20 「秒了」新词快捷动作实现（2026-12-18，`feat/srs-quick-known`，PR #89，已合并 62f7394，待部署）
 
 - **触发/范围（owner 已确认）**：四六级词书常碰到初高中已会的词；只有新词卡片右上角有「秒了」按钮；永久退出，之后不再复习也不再抽到；仍然正常计算名额（今日已记住 +1、占 N，不补抽）。设计稿 [docs/25](25-秒了-设计稿.md) 已随设计 PR #80 合并（2026-12-18）；按 D1–D8 实现。
 - **srs 行为**：新增 `POST /srs/study/quick-known {word_uid, operation_id}`，只接受当日队首 `kind=new`、`state=waiting_learn`。置 `done_remembered`、`queue_rank` 不变、`remembered_count` +1 并占 `planned_n` 名额；写 `user_words.skipped_at`（`fsrs_state`/`next_review_at` 为 null）使该词永久退出复习和新词候选；写一条 `study_attempts(stage=quick_known, rating=NULL, review_record_id=NULL)`。不调 compute、不写 FSRS/`review_records`，无 503 compute 分支；已有 `user_words` 行、非队首、状态不符、无计划/已结束/非当日及 `operation_id` 冲突为 409/10002，非法参数 400/10001；已接受 op 重放返回当日最新 StudyView，失败不占 op。不恢复旧 /skip，不做 easy/批量/撤回/补抽。
