@@ -1,7 +1,5 @@
-import { useRef } from 'react';
 import { useReaderResources } from '../../hooks/useReaderResources';
 import { Link } from '../../router';
-import { ArticleBodyView } from './ArticleBodyView';
 import { ReaderWorkspace } from './ReaderWorkspace';
 
 interface ReaderPageProps {
@@ -10,13 +8,12 @@ interface ReaderPageProps {
 
 /**
  * Article + canvas + grammar start in parallel inside useReaderResources.
- * A grammar failure is confined to the grammar panel; the article and L1
- * editor remain mounted and interactive.
+ * The reading shell (article, selection and L2 grammar) is always rendered
+ * once the article is ready; the L1 canvas layer mounts when its data is.
  */
 export function ReaderPage({ articleUid }: ReaderPageProps) {
   const resources = useReaderResources(articleUid);
   const { article, canvas, grammar } = resources;
-  const previewRootRef = useRef<HTMLDivElement>(null);
 
   return (
     <div className="reader-page">
@@ -61,55 +58,21 @@ export function ReaderPage({ articleUid }: ReaderPageProps) {
             </div>
           </header>
 
-          {canvas.data ? (
-            <ReaderWorkspace
-              article={article.data}
-              initialCanvas={canvas.data}
-              grammar={grammar}
-              parseState={resources.parseState}
-              deletingId={resources.deletingId}
-              deleteError={resources.deleteError}
-              retryGrammar={resources.retryGrammar}
-              requestParse={resources.requestParse}
-              retryParse={resources.retryParse}
-              clearParseError={resources.clearParseError}
-              clearDeleteError={resources.clearDeleteError}
-              deleteItem={resources.deleteItem}
-            />
-          ) : (
-            <div className="reader-layout">
-              <div className="reader-main">
-                {canvas.status === 'error' ? (
-                  <div className="notice notice--error" role="alert" tabIndex={0}>
-                    <p>画布加载失败：{canvas.error ?? '无法加载用户标注，请稍后重试。'}</p>
-                    <div className="notice__actions">
-                      <button
-                        type="button"
-                        className="button"
-                        onClick={() => void resources.retryCanvas()}
-                      >
-                        重试加载画布
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <p className="notice notice--info" role="status">
-                    正在载入画布（L1）… 正文已可先阅读。
-                  </p>
-                )}
-                <div className="stage-viewport">
-                  <div className="reader-stage reader-stage--static">
-                    <ArticleBodyView body={article.data.body} rootRef={previewRootRef} />
-                  </div>
-                </div>
-              </div>
-              <aside className="reader-side" aria-label="阅读与标注面板">
-                <section className="panel">
-                  <p className="hint">画布加载完成后，这里会显示语法拆解与标注工具。</p>
-                </section>
-              </aside>
-            </div>
-          )}
+          <ReaderWorkspace
+            article={article.data}
+            canvas={canvas}
+            retryCanvas={resources.retryCanvas}
+            grammar={grammar}
+            parseState={resources.parseState}
+            deletingId={resources.deletingId}
+            deleteError={resources.deleteError}
+            retryGrammar={resources.retryGrammar}
+            requestParse={resources.requestParse}
+            retryParse={resources.retryParse}
+            clearParseError={resources.clearParseError}
+            clearDeleteError={resources.clearDeleteError}
+            deleteItem={resources.deleteItem}
+          />
         </>
       ) : null}
     </div>

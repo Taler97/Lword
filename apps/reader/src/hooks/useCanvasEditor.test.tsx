@@ -96,9 +96,21 @@ describe('useCanvasEditor transport', () => {
         ok({ canvas_version: 4, updated_at: '2026-01-02T00:00:00.000Z' }),
       );
       await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    // The in-flight edit survives: once the first PUT succeeds, the newer
+    // revision is sent immediately as a serial trailing PUT.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(requests[1].method).toBe('PUT');
+    expect(requests[1].body).toMatchObject({
+      base_version: 4,
+      annotations: {
+        items: [expect.objectContaining({ id: 'one' }), expect.objectContaining({ id: 'two' })],
+      },
     });
     expect(result.current.state.baseVersion).toBe(4);
-    expect(result.current.state.phase).toBe('dirty');
+    expect(result.current.state.phase).toBe('saving');
     expect(result.current.state.dirty).toBe(true);
     expect(result.current.state.draft.annotations.items.map((item) => item.id)).toEqual([
       'one',
@@ -107,15 +119,18 @@ describe('useCanvasEditor transport', () => {
 
     await advance(800);
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(requests[1].body).toMatchObject({ base_version: 4 });
     await act(async () => {
       second.resolve(
         ok({ canvas_version: 5, updated_at: '2026-01-03T00:00:00.000Z' }),
       );
       await Promise.resolve();
+      await Promise.resolve();
     });
     expect(result.current.state.phase).toBe('saved');
     expect(result.current.state.baseVersion).toBe(5);
+    expect(result.current.state.dirty).toBe(false);
+    await advance(5000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('pauses on 409, keeps the draft, and local overwrite PUTs the conflict version', async () => {
@@ -255,7 +270,7 @@ describe('useCanvasEditor transport', () => {
     expect(result.current.state.draft.annotations.items[0].id).toBe('local');
   });
 
-  it('clears the pending debounce timer when unmounted', async () => {
+  it('flushes a pending debounce immediately and sends one PUT when unmounted', async () => {
     vi.useFakeTimers();
     installFetch(() => ok({ canvas_version: 4, updated_at: '2026-01-02T00:00:00.000Z' }));
     const initial = clone(baseCanvas);
@@ -263,8 +278,297 @@ describe('useCanvasEditor transport', () => {
     await act(async () => {
       result.current.setAnnotations([annotation('local')]);
     });
-    unmount();
-    await advance(5000);
     expect(requests).toHaveLength(0);
+    unmount();
+    expect(requests).toHaveLength(1);
+    expect(requests[0].method).toBe('PUT');
+    expect(requests[0].pathname).toBe('/read/articles/a1/canvas');
+    expect(requests[0].body).toMatchObject({
+      base_version: 3,
+      annotations: { items: [expect.objectContaining({ id: 'local' })] },
+    });
+    await advance(5000);
+    expect(requests).toHaveLength(1);
+  });
+
+  it('sends only the latest revision as one trailing PUT after an in-flight edit', async () => {
+    vi.useFakeTimers();
+    const first = deferred<Response>();
+    const second = deferred<Response>();
+    let calls = 0;
+    const fetchMock = installFetch(() => {
+      calls += 1;
+      return calls === 1 ? first.promise : second.promise;
+    });
+    const initial = clone(baseCanvas);
+    const { result } = renderHook(() => useCanvasEditor('a1', initial), { wrapper });
+
+    await act(async () => {
+      result.current.setAnnotations([annotation('one')]);
+    });
+    await advance(800);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      result.current.setAnnotations([annotation('one'), annotation('two')]);
+    });
+    await advance(800);
+    await act(async () => {
+      result.current.setAnnotations([
+        annotation('one'),
+        annotation('two'),
+        annotation('three'),
+      ]);
+    });
+    await advance(800);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      first.resolve(ok({ canvas_version: 4, updated_at: '2026-01-02T00:00:00.000Z' }));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(requests[1].body).toMatchObject({ base_version: 4 });
+    expect(
+      (requests[1].body as { annotations: { items: { id: string }[] } }).annotations.items.map(
+        (item) => item.id,
+      ),
+    ).toEqual(['one', 'two', 'three']);
+    expect(result.current.state.phase).toBe('saving');
+
+    await act(async () => {
+      second.resolve(ok({ canvas_version: 5, updated_at: '2026-01-03T00:00:00.000Z' }));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.state.phase).toBe('saved');
+    expect(result.current.state.baseVersion).toBe(5);
+    expect(result.current.state.dirty).toBe(false);
+    await advance(10000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits for an in-flight PUT on unmount and then sends the trailing latest revision', async () => {
+    vi.useFakeTimers();
+    const first = deferred<Response>();
+    const second = deferred<Response>();
+    let calls = 0;
+    installFetch(() => {
+      calls += 1;
+      return calls === 1 ? first.promise : second.promise;
+    });
+    const initial = clone(baseCanvas);
+    const { result, unmount } = renderHook(() => useCanvasEditor('a1', initial), { wrapper });
+
+    await act(async () => {
+      result.current.setAnnotations([annotation('one')]);
+    });
+    await advance(800);
+    expect(requests).toHaveLength(1);
+    await act(async () => {
+      result.current.setAnnotations([annotation('one'), annotation('two')]);
+    });
+
+    unmount();
+    expect(requests).toHaveLength(1);
+    await act(async () => {
+      first.resolve(ok({ canvas_version: 4, updated_at: '2026-01-02T00:00:00.000Z' }));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(requests).toHaveLength(2);
+    expect(requests[1].body).toMatchObject({ base_version: 4 });
+    expect(
+      (requests[1].body as { annotations: { items: { id: string }[] } }).annotations.items.map(
+        (item) => item.id,
+      ),
+    ).toEqual(['one', 'two']);
+    await act(async () => {
+      second.resolve(ok({ canvas_version: 5, updated_at: '2026-01-03T00:00:00.000Z' }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await advance(10000);
+    expect(requests).toHaveLength(2);
+  });
+
+  it('stops after a failed PUT of a newer in-flight revision and only retries on demand', async () => {
+    vi.useFakeTimers();
+    const first = deferred<Response>();
+    let calls = 0;
+    installFetch(() => {
+      calls += 1;
+      if (calls === 1) return first.promise;
+      return ok({ canvas_version: 4, updated_at: '2026-01-02T00:00:00.000Z' });
+    });
+    const initial = clone(baseCanvas);
+    const { result } = renderHook(() => useCanvasEditor('a1', initial), { wrapper });
+
+    await act(async () => {
+      result.current.setAnnotations([annotation('one')]);
+    });
+    await advance(800);
+    expect(requests).toHaveLength(1);
+    await act(async () => {
+      result.current.setAnnotations([annotation('one'), annotation('two')]);
+    });
+    await advance(1000);
+    expect(requests).toHaveLength(1);
+
+    await act(async () => {
+      first.resolve(
+        makeResponse(undefined, { status: 503, code: 50301, message: '阅读服务暂时不可用。' }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.state.phase).toBe('error');
+    expect(result.current.state.error).toContain('阅读服务暂时不可用');
+    expect(result.current.state.draft.annotations.items.map((item) => item.id)).toEqual([
+      'one',
+      'two',
+    ]);
+    // No automatic retry storm after the error.
+    await advance(10000);
+    expect(requests).toHaveLength(1);
+
+    await act(async () => {
+      result.current.retrySave();
+    });
+    await advance(0);
+    expect(requests).toHaveLength(2);
+    expect(requests[1].body).toMatchObject({ base_version: 3 });
+    expect(
+      (requests[1].body as { annotations: { items: { id: string }[] } }).annotations.items.map(
+        (item) => item.id,
+      ),
+    ).toEqual(['one', 'two']);
+    expect(result.current.state.phase).toBe('saved');
+    expect(result.current.state.baseVersion).toBe(4);
+  });
+
+  it('stops after a conflict on an in-flight newer revision without a trailing PUT', async () => {
+    vi.useFakeTimers();
+    const first = deferred<Response>();
+    let calls = 0;
+    installFetch(() => {
+      calls += 1;
+      if (calls === 1) return first.promise;
+      return ok({ canvas_version: 10, updated_at: '2026-01-03T00:00:00.000Z' });
+    });
+    const server: CanvasPayload = {
+      ...clone(baseCanvas),
+      canvas_version: 9,
+      updated_at: '2026-01-02T00:00:00.000Z',
+    };
+    const initial = clone(baseCanvas);
+    const { result } = renderHook(() => useCanvasEditor('a1', initial), { wrapper });
+
+    await act(async () => {
+      result.current.setAnnotations([annotation('one')]);
+    });
+    await advance(800);
+    await act(async () => {
+      result.current.setAnnotations([annotation('one'), annotation('two')]);
+    });
+
+    await act(async () => {
+      first.resolve(
+        makeResponse(server, { status: 409, code: 40901, message: '画布版本冲突' }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.state.phase).toBe('conflict');
+    expect(result.current.state.draft.annotations.items.map((item) => item.id)).toEqual([
+      'one',
+      'two',
+    ]);
+    await advance(10000);
+    expect(requests).toHaveLength(1);
+
+    await act(async () => {
+      result.current.overwriteWithLocal();
+    });
+    await advance(0);
+    expect(requests).toHaveLength(2);
+    expect(requests[1].body).toMatchObject({
+      base_version: 9,
+      annotations: {
+        items: [expect.objectContaining({ id: 'one' }), expect.objectContaining({ id: 'two' })],
+      },
+    });
+    expect(result.current.state.phase).toBe('saved');
+    expect(result.current.state.baseVersion).toBe(10);
+  });
+
+  it('saveNow sends immediately without waiting for the debounce and never sends twice', async () => {
+    vi.useFakeTimers();
+    const response = deferred<Response>();
+    const fetchMock = installFetch(() => response.promise);
+    const initial = clone(baseCanvas);
+    const { result } = renderHook(() => useCanvasEditor('a1', initial), { wrapper });
+
+    await act(async () => {
+      result.current.setAnnotations([annotation('local')]);
+    });
+    act(() => {
+      void result.current.saveNow();
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(requests[0].body).toMatchObject({
+      base_version: 3,
+      annotations: { items: [expect.objectContaining({ id: 'local' })] },
+    });
+    // A second explicit save while the first is still in flight is a no-op.
+    act(() => {
+      void result.current.saveNow();
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      response.resolve(ok({ canvas_version: 4, updated_at: '2026-01-02T00:00:00.000Z' }));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.state.phase).toBe('saved');
+    expect(result.current.state.baseVersion).toBe(4);
+    await advance(5000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('warns on beforeunload only while there are unsaved changes', async () => {
+    vi.useFakeTimers();
+    installFetch(() => ok({ canvas_version: 4, updated_at: '2026-01-02T00:00:00.000Z' }));
+    const initial = clone(baseCanvas);
+    const { result } = renderHook(() => useCanvasEditor('a1', initial), { wrapper });
+
+    const cleanEvent = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(cleanEvent);
+    expect(cleanEvent.defaultPrevented).toBe(false);
+
+    await act(async () => {
+      result.current.setAnnotations([annotation('local')]);
+    });
+    const dirtyEvent = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(dirtyEvent);
+    expect(dirtyEvent.defaultPrevented).toBe(true);
+
+    await advance(800);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.state.phase).toBe('saved');
+    const savedEvent = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(savedEvent);
+    expect(savedEvent.defaultPrevented).toBe(false);
   });
 });
