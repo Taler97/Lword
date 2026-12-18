@@ -11,6 +11,7 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -258,5 +259,397 @@ func TestStudyEnterEarlyEmptyPoolKeepsPlannedCounts(t *testing.T) {
 	today, err := s.StudyToday(ctx, userID)
 	if err != nil || !reflect.DeepEqual(today, first) {
 		t.Fatalf("today=%+v err=%v", today, err)
+	}
+}
+
+func TestStudyQuickKnownPermanentExitAndQuota(t *testing.T) {
+	r, s, now := openStudyIntegration(t)
+	ctx := context.Background()
+	userID := uniqueStudyUser()
+	cleanupStudyUser(t, r, userID, "")
+	loc := time.FixedZone("Asia/Shanghai", 8*3600)
+	date := domain.LocalDate(now, loc)
+	items := make([]repo.StudyItem, 0, 5)
+	for i := 1; i <= 5; i++ {
+		items = append(items, repo.StudyItem{WordUID: fmt.Sprintf("w_%08d", i), Kind: domain.ItemKindNew, State: domain.StateWaitingLearn, QueueRank: i})
+	}
+	plan := seedStudyPlan(t, r, userID, date, 5, 0, 5, items)
+	ops := make([]string, 6)
+	for i := range ops {
+		ops[i] = fmt.Sprintf("aaaaaaaa-aaaa-4aaa-8aaa-%012d", i+1)
+	}
+	attemptCount := func() int {
+		t.Helper()
+		var n int
+		if err := r.Pool.QueryRow(ctx, `SELECT count(*) FROM study_attempts WHERE user_id=$1`, userID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// A non-head request is rejected before any writes and does not consume
+	// its operation_id: the same operation succeeds once it targets the head.
+	_, err := s.SubmitStudyQuickKnown(ctx, userID, "w_00000002", ops[0])
+	wantAPIError(t, err, 10002, 409)
+	if got := attemptCount(); got != 0 {
+		t.Fatalf("rejected request left %d attempts", got)
+	}
+
+	first, err := s.SubmitStudyQuickKnown(ctx, userID, "w_00000001", ops[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !first.HasPlan || first.RememberedCount != 1 || first.Closed || first.PlannedN != 5 ||
+		first.InitialReviewCount != 0 || first.InitialNewCount != 5 ||
+		first.CurrentHead == nil || first.CurrentHead.WordID != "w_00000002" || first.CurrentHead.Stage != domain.StageLearn {
+		t.Fatalf("first view = %+v", first)
+	}
+	if got := attemptCount(); got != 1 {
+		t.Fatalf("attempts after first quick-known = %d", got)
+	}
+	var stage, state string
+	var rank int
+	var rating, reviewRecord, skippedAtNull, fsrsEmpty bool
+	var skippedAt time.Time
+	if err := r.Pool.QueryRow(ctx, `SELECT stage, rating IS NULL, review_record_id IS NULL FROM study_attempts WHERE user_id=$1`, userID).Scan(&stage, &rating, &reviewRecord); err != nil {
+		t.Fatal(err)
+	}
+	if stage != domain.StageQuickKnown || !rating || !reviewRecord {
+		t.Fatalf("attempt stage=%q rating-null=%v review-record-null=%v", stage, rating, reviewRecord)
+	}
+	// A skipped user_words row has no FSRS columns and is not a review record.
+	if err := r.Pool.QueryRow(ctx, `SELECT skipped_at, skipped_at IS NULL, (fsrs_state IS NULL AND stability IS NULL AND difficulty IS NULL AND next_review_at IS NULL AND last_review_at IS NULL AND review_count=0 AND lapse_count=0 AND last_rating IS NULL AND mastery IS NULL) FROM user_words WHERE user_id=$1 AND word_uid=$2`, userID, "w_00000001").Scan(&skippedAt, &skippedAtNull, &fsrsEmpty); err != nil {
+		t.Fatal(err)
+	}
+	if skippedAtNull || !skippedAt.Equal(now) || !fsrsEmpty {
+		t.Fatalf("skipped_at=%v is-null=%v fsrs-empty=%v", skippedAt, skippedAtNull, fsrsEmpty)
+	}
+	var reviewRows int
+	if err := r.Pool.QueryRow(ctx, `SELECT count(*) FROM review_records WHERE user_id=$1`, userID).Scan(&reviewRows); err != nil || reviewRows != 0 {
+		t.Fatalf("review_records=%d err=%v", reviewRows, err)
+	}
+	if err := r.Pool.QueryRow(ctx, `SELECT state, queue_rank FROM study_plan_items WHERE plan_id=$1 AND word_uid=$2`, plan.ID, "w_00000001").Scan(&state, &rank); err != nil {
+		t.Fatal(err)
+	}
+	if state != domain.StateDoneRemembered {
+		t.Fatalf("first item state=%q", state)
+	}
+
+	// An accepted operation_id belongs to quick-known and cannot be reused by
+	// another word or by the learn action.
+	_, err = s.SubmitStudyQuickKnown(ctx, userID, "w_00000002", ops[0])
+	wantAPIError(t, err, 10002, 409)
+	_, err = s.SubmitStudyLearn(ctx, userID, "w_00000003", ops[0])
+	wantAPIError(t, err, 10002, 409)
+	if got := attemptCount(); got != 1 {
+		t.Fatalf("operation conflicts left %d attempts", got)
+	}
+
+	// The next new-word head is consumed normally and counts toward N.
+	second, err := s.SubmitStudyQuickKnown(ctx, userID, "w_00000002", ops[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.RememberedCount != 2 || second.CurrentHead == nil || second.CurrentHead.WordID != "w_00000003" || second.CurrentHead.Stage != domain.StageLearn {
+		t.Fatalf("second view = %+v", second)
+	}
+	// Replay is checked before the head guards and returns the latest view.
+	replayed, err := s.SubmitStudyQuickKnown(ctx, userID, "w_00000001", ops[0])
+	if err != nil || !reflect.DeepEqual(replayed, second) {
+		t.Fatalf("replayed=%+v err=%v want latest second=%+v", replayed, err, second)
+	}
+	if got := attemptCount(); got != 2 {
+		t.Fatalf("replay created an attempt: %d", got)
+	}
+
+	var latest StudyView
+	for i := 2; i < 5; i++ {
+		word := fmt.Sprintf("w_%08d", i+1)
+		view, err := s.SubmitStudyQuickKnown(ctx, userID, word, ops[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if view.RememberedCount != i+1 || view.PlannedN != 5 || view.Closed != (i == 4) {
+			t.Fatalf("step %d view=%+v", i, view)
+		}
+		if i < 4 {
+			if view.CurrentHead == nil || view.CurrentHead.WordID != fmt.Sprintf("w_%08d", i+2) || view.CurrentHead.Stage != domain.StageLearn {
+				t.Fatalf("step %d head=%+v", i, view.CurrentHead)
+			}
+		} else {
+			if view.CurrentHead != nil {
+				t.Fatalf("closed view has head %+v", view.CurrentHead)
+			}
+			latest = view
+		}
+	}
+	// Replaying the accepted operation remains allowed after the plan closes.
+	closedReplay, err := s.SubmitStudyQuickKnown(ctx, userID, "w_00000005", ops[4])
+	if err != nil || !reflect.DeepEqual(closedReplay, latest) {
+		t.Fatalf("closed replay=%+v err=%v want=%+v", closedReplay, err, latest)
+	}
+	_, err = s.SubmitStudyQuickKnown(ctx, userID, "w_00000001", ops[5])
+	wantAPIError(t, err, 10002, 409)
+	if got := attemptCount(); got != 5 {
+		t.Fatalf("attempts after five words and replay = %d", got)
+	}
+
+	var total, done, waitingLearn, waitingRecall int
+	if err := r.Pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE state='done_remembered'), count(*) FILTER (WHERE state='waiting_learn'), count(*) FILTER (WHERE state='waiting_recall') FROM study_plan_items WHERE plan_id=$1`, plan.ID).Scan(&total, &done, &waitingLearn, &waitingRecall); err != nil {
+		t.Fatal(err)
+	}
+	if total != 5 || done != 5 || waitingLearn != 0 || waitingRecall != 0 {
+		t.Fatalf("plan items total=%d done=%d waiting_learn=%d waiting_recall=%d", total, done, waitingLearn, waitingRecall)
+	}
+	for i := 1; i <= 5; i++ {
+		var got int
+		if err := r.Pool.QueryRow(ctx, `SELECT queue_rank FROM study_plan_items WHERE plan_id=$1 AND word_uid=$2`, plan.ID, fmt.Sprintf("w_%08d", i)).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != i {
+			t.Fatalf("word %d queue_rank=%d, want %d (no append/refill)", i, got, i)
+		}
+	}
+	var userWords, skippedWords, fsrsWords int
+	if err := r.Pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE skipped_at IS NOT NULL), count(*) FILTER (WHERE fsrs_state IS NOT NULL OR next_review_at IS NOT NULL) FROM user_words WHERE user_id=$1`, userID).Scan(&userWords, &skippedWords, &fsrsWords); err != nil {
+		t.Fatal(err)
+	}
+	if userWords != 5 || skippedWords != 5 || fsrsWords != 0 {
+		t.Fatalf("user_words total=%d skipped=%d with-fsrs=%d", userWords, skippedWords, fsrsWords)
+	}
+	// Permanently skipped words never appear as review candidates and remain
+	// unavailable to the next day's new-word draw.
+	for _, cutoff := range []time.Time{domain.TomorrowStartUTC(now, loc), now.AddDate(0, 0, 7)} {
+		ids, err := r.StudyReviewCandidates(ctx, r.Pool, userID, cutoff, 50)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ids) != 0 {
+			t.Fatalf("review candidates at %v = %v, want none", cutoff, ids)
+		}
+	}
+	unavailable, err := r.StudyUnavailableWordUIDs(ctx, r.Pool, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 5; i++ {
+		if !unavailable[fmt.Sprintf("w_%08d", i)] {
+			t.Fatalf("w_%08d missing from unavailable set %v", i, unavailable)
+		}
+	}
+}
+
+func TestStudyQuickKnownRejectsGuardsWithoutWrites(t *testing.T) {
+	r, s, now := openStudyIntegration(t)
+	ctx := context.Background()
+	userID := uniqueStudyUser()
+	cleanupStudyUser(t, r, userID, "")
+	loc := time.FixedZone("Asia/Shanghai", 8*3600)
+	date := domain.LocalDate(now, loc)
+	op := "bbbbbbbb-bbbb-4bbb-8bbb-000000000001"
+
+	_, err := s.SubmitStudyQuickKnown(ctx, userID, "w_00000001", op)
+	wantAPIError(t, err, 10002, 409)
+
+	plan := seedStudyPlan(t, r, userID, date, 5, 0, 5, []repo.StudyItem{
+		{WordUID: "w_00000001", Kind: domain.ItemKindNew, State: domain.StateWaitingRecall, QueueRank: 1},
+	})
+	_, err = s.SubmitStudyQuickKnown(ctx, userID, "w_00000001", op)
+	wantAPIError(t, err, 10002, 409)
+
+	var attempts, userWords int
+	if err := r.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM study_attempts WHERE user_id=$1), (SELECT count(*) FROM user_words WHERE user_id=$1)`, userID).Scan(&attempts, &userWords); err != nil {
+		t.Fatal(err)
+	}
+	if attempts != 0 || userWords != 0 {
+		t.Fatalf("wrong-state request wrote attempts=%d user_words=%d", attempts, userWords)
+	}
+
+	if _, err := r.Pool.Exec(ctx, `UPDATE study_plan_items SET state='waiting_learn' WHERE plan_id=$1 AND word_uid=$2`, plan.ID, "w_00000001"); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a word that was already skipped by an older entry point: even a
+	// waiting new-word item must not overwrite the one user_words record.
+	if _, err := r.Pool.Exec(ctx, `INSERT INTO user_words(user_id, word_uid, skipped_at) VALUES($1,$2,$3)`, userID, "w_00000001", now); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.SubmitStudyQuickKnown(ctx, userID, "w_00000001", op)
+	wantAPIError(t, err, 10002, 409)
+	var state string
+	if err := r.Pool.QueryRow(ctx, `SELECT state FROM study_plan_items WHERE plan_id=$1 AND word_uid=$2`, plan.ID, "w_00000001").Scan(&state); err != nil {
+		t.Fatal(err)
+	}
+	if state != domain.StateWaitingLearn {
+		t.Fatalf("existing user_words request changed item state to %q", state)
+	}
+	if err := r.Pool.QueryRow(ctx, `SELECT count(*) FROM study_attempts WHERE user_id=$1`, userID).Scan(&attempts); err != nil || attempts != 0 {
+		t.Fatalf("existing user_words request wrote attempts=%d err=%v", attempts, err)
+	}
+}
+
+func TestStudyQuickKnownConcurrentSingleAcceptance(t *testing.T) {
+	r, s, now := openStudyIntegration(t)
+	ctx := context.Background()
+	userID := uniqueStudyUser()
+	cleanupStudyUser(t, r, userID, "")
+	date := domain.LocalDate(now, time.FixedZone("Asia/Shanghai", 8*3600))
+	plan := seedStudyPlan(t, r, userID, date, 5, 0, 5, []repo.StudyItem{
+		{WordUID: "w_00000001", Kind: domain.ItemKindNew, State: domain.StateWaitingLearn, QueueRank: 1},
+		{WordUID: "w_00000002", Kind: domain.ItemKindNew, State: domain.StateWaitingLearn, QueueRank: 2},
+	})
+	ops := []string{"cccccccc-cccc-4ccc-8ccc-000000000001", "cccccccc-cccc-4ccc-8ccc-000000000002"}
+	type outcome struct {
+		view StudyView
+		err  error
+	}
+	start := make(chan struct{})
+	results := make(chan outcome, len(ops))
+	var wg sync.WaitGroup
+	for _, op := range ops {
+		wg.Add(1)
+		go func(op string) {
+			defer wg.Done()
+			<-start
+			view, err := s.SubmitStudyQuickKnown(ctx, userID, "w_00000001", op)
+			results <- outcome{view: view, err: err}
+		}(op)
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+	var views []StudyView
+	var failures []error
+	for out := range results {
+		if out.err != nil {
+			failures = append(failures, out.err)
+		} else {
+			views = append(views, out.view)
+		}
+	}
+	if len(views) != 1 || len(failures) != 1 {
+		t.Fatalf("concurrent outcomes: views=%d errors=%v", len(views), failures)
+	}
+	wantAPIError(t, failures[0], 10002, 409)
+	if views[0].RememberedCount != 1 || views[0].CurrentHead == nil || views[0].CurrentHead.WordID != "w_00000002" || views[0].CurrentHead.Stage != domain.StageLearn {
+		t.Fatalf("winning view=%+v", views[0])
+	}
+	var attempts, skipped, rank int
+	var state string
+	if err := r.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM study_attempts WHERE user_id=$1), (SELECT count(*) FROM user_words WHERE user_id=$1 AND skipped_at IS NOT NULL), (SELECT queue_rank FROM study_plan_items WHERE plan_id=$2 AND word_uid='w_00000001')`, userID, plan.ID).Scan(&attempts, &skipped, &rank); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Pool.QueryRow(ctx, `SELECT state FROM study_plan_items WHERE plan_id=$1 AND word_uid='w_00000001'`, plan.ID).Scan(&state); err != nil {
+		t.Fatal(err)
+	}
+	if attempts != 1 || skipped != 1 || state != domain.StateDoneRemembered || rank != 1 {
+		t.Fatalf("after concurrent requests attempts=%d skipped=%d state=%q rank=%d", attempts, skipped, state, rank)
+	}
+	winner, loser := "", ""
+	for _, op := range ops {
+		var exists bool
+		if err := r.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM study_attempts WHERE user_id=$1 AND operation_id=$2::uuid)`, userID, op).Scan(&exists); err != nil {
+			t.Fatal(err)
+		}
+		if exists {
+			winner = op
+		} else {
+			loser = op
+		}
+	}
+	if winner == "" || loser == "" {
+		t.Fatalf("winner=%q loser=%q", winner, loser)
+	}
+	replay, err := s.SubmitStudyQuickKnown(ctx, userID, "w_00000001", winner)
+	if err != nil || !reflect.DeepEqual(replay, views[0]) {
+		t.Fatalf("winner replay=%+v err=%v want=%+v", replay, err, views[0])
+	}
+	_, err = s.SubmitStudyQuickKnown(ctx, userID, "w_00000001", loser)
+	wantAPIError(t, err, 10002, 409)
+	if err := r.Pool.QueryRow(ctx, `SELECT count(*) FROM study_attempts WHERE user_id=$1`, userID).Scan(&attempts); err != nil || attempts != 1 {
+		t.Fatalf("attempts after replay=%d err=%v", attempts, err)
+	}
+}
+
+func TestStudyQuickKnownSkippedWordNotRedrawnNextDay(t *testing.T) {
+	r, _, now := openStudyIntegration(t)
+	ctx := context.Background()
+	userID := uniqueStudyUser()
+	bookUID := fmt.Sprintf("b_qknext%d", userID%100000000)
+	cleanupStudyUser(t, r, userID, bookUID)
+	words := []string{"w_00000001", "w_00000002", "w_00000003", "w_00000004", "w_00000005", "w_00000006"}
+	if _, err := r.Pool.Exec(ctx, `INSERT INTO books(book_uid,name,category,difficulty,kind,word_uids,total_count) VALUES($1,$2,$3,$4,'static',$5,$6)`,
+		bookUID, "quick known next day", "test", 1, words, len(words)); err != nil {
+		t.Fatal(err)
+	}
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/auth/token":
+			_, _ = io.WriteString(w, `{"code":0,"data":{"access_token":"test-token","expires_in":900,"scope":"test"}}`)
+		case strings.HasPrefix(r.URL.Path, "/users/internal/settings/"):
+			_, _ = fmt.Fprintf(w, `{"code":0,"data":{"daily_remember_limit":5,"current_book_uid":%q,"hint_enabled":true,"fsrs_model_kind":"universal"}}`, bookUID)
+		case r.URL.Path == "/words/internal/batch":
+			var req struct {
+				WordIDs []string `json:"word_ids"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+			type word struct {
+				WordID   string `json:"word_id"`
+				FreqBand int    `json:"freq_band"`
+			}
+			items := make([]word, 0, len(req.WordIDs))
+			for _, id := range req.WordIDs {
+				items = append(items, word{WordID: id, FreqBand: 1})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"items": items, "missing": []string{}}})
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	ts := httptest.NewServer(handler)
+	t.Cleanup(ts.Close)
+	tokenClient := auth.NewTokenClient(ts.URL+"/auth/token", "srs-test", "secret")
+	s := New(r, clients.New(ts.URL, ts.URL, ts.URL, tokenClient), config.Config{DefaultTZ: "Asia/Shanghai", DefaultDailyRememberLimit: 20, ExportMaxPageSize: 1000}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	current := now
+	s.Now = func() time.Time { return current }
+
+	first, err := s.StudyEnter(ctx, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.CurrentHead == nil || first.CurrentHead.Stage != domain.StageLearn || first.InitialNewCount != 5 {
+		t.Fatalf("day-one view=%+v", first)
+	}
+	skipped := first.CurrentHead.WordID
+	view, err := s.SubmitStudyQuickKnown(ctx, userID, skipped, "dddddddd-dddd-4ddd-8ddd-000000000001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.RememberedCount != 1 {
+		t.Fatalf("after quick-known view=%+v", view)
+	}
+
+	current = now.Add(24 * time.Hour)
+	next, err := s.StudyEnter(ctx, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.PlanUID == nil || first.PlanUID == nil || *next.PlanUID == *first.PlanUID {
+		t.Fatalf("day two reused the day one plan: first=%+v next=%+v", first, next)
+	}
+	nextDate := domain.LocalDate(current, time.FixedZone("Asia/Shanghai", 8*3600))
+	if next.LocalDate != nextDate || next.InitialNewCount != 5 || next.InitialReviewCount != 0 {
+		t.Fatalf("day two view=%+v want date=%s", next, nextDate)
+	}
+	var total, skippedInPlan int
+	if err := r.Pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE i.word_uid=$3) FROM study_plan_items i JOIN study_plans p ON p.id=i.plan_id WHERE p.user_id=$1 AND p.local_date=$2::date`,
+		userID, next.LocalDate, skipped).Scan(&total, &skippedInPlan); err != nil {
+		t.Fatal(err)
+	}
+	if total != 5 || skippedInPlan != 0 {
+		t.Fatalf("day-two items=%d skipped-word-count=%d skipped=%s", total, skippedInPlan, skipped)
 	}
 }

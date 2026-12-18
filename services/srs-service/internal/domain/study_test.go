@@ -31,6 +31,7 @@ func TestValidStageRating(t *testing.T) {
 		{StageReview, "again", true}, {StageReview, "hard", true}, {StageReview, "good", true}, {StageReview, "easy", true},
 		{StageFirstRecall, "again", true}, {StageFirstRecall, "hard", true}, {StageFirstRecall, "good", true}, {StageFirstRecall, "easy", false},
 		{StageLearn, "", false}, {StageLearn, "good", false},
+		{StageQuickKnown, "", false}, {StageQuickKnown, "good", false},
 		{"", "good", false}, {StageReview, "", false}, {StageReview, "Good", false},
 	}
 	for _, tc := range cases {

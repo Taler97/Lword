@@ -191,6 +191,31 @@ def test_today_exact_response_contract_metrics_and_usage_of_fixed_snapshot(setti
     assert srs.state_calls == [(42, expected_words), (42, expected_words)]
 
 
+def test_today_quick_known_only_marks_streak_without_new_or_review_metrics(settings) -> None:
+    srs = FakeSrs(
+        [att("w_00000009", datetime(2026, 12, 16, 1, 0, tzinfo=timezone.utc), "quick_known", None)],
+        {},
+    )
+    with TestClient(app_for(settings, srs=srs)) as client:
+        response = client.get("/stats/today", headers=auth())
+    assert response.status_code == 200
+    assert response.json() == {
+        "code": 0,
+        "message": "ok",
+        "data": {
+            "date": "2026-12-16",
+            "timezone": "Asia/Shanghai",
+            "new_learned": 0,
+            "reviewed_count": 0,
+            "correct_rate": None,
+            "streak_days": 1,
+            "mastered_count": 0,
+            "computed_at": "2026-12-16T12:20:00.120Z",
+        },
+    }
+    assert srs.state_calls == []
+
+
 def test_curve_exact_contract_three_days_and_mastery_all_history(settings) -> None:
     srs = FakeSrs(standard_attempts(), STANDARD_STATES)
     db = DbPing()

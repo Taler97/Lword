@@ -53,11 +53,15 @@ func TestStudyWriteValidation(t *testing.T) {
 	for _, word := range bad {
 		_, err := s.SubmitStudyLearn(ctx, 7, word, "00000000-0000-4000-8000-000000000000")
 		wantAPIError(t, err, 10001, 400)
+		_, err = s.SubmitStudyQuickKnown(ctx, 7, word, "00000000-0000-4000-8000-000000000000")
+		wantAPIError(t, err, 10001, 400)
 		_, err = s.SubmitStudyGrade(ctx, 7, word, "good", "", "00000000-0000-4000-8000-000000000000")
 		wantAPIError(t, err, 10001, 400)
 	}
 	for _, op := range []string{"", "not-a-uuid", "00000000-0000-4000-8000-00000000000", "00000000-0000-4000-8000-00000000000g"} {
 		_, err := s.SubmitStudyLearn(ctx, 7, "w_00000001", op)
+		wantAPIError(t, err, 10001, 400)
+		_, err = s.SubmitStudyQuickKnown(ctx, 7, "w_00000001", op)
 		wantAPIError(t, err, 10001, 400)
 		_, err = s.SubmitStudyGrade(ctx, 7, "w_00000001", "good", "none", op)
 		wantAPIError(t, err, 10001, 400)
@@ -90,5 +94,18 @@ func TestSameAttempt(t *testing.T) {
 	}
 	if sameAttempt(learn, 9, "w_00000001", domain.StageReview, "good") {
 		t.Fatal("learn attempt must not match a grade")
+	}
+	quickKnown := repo.StudyAttempt{PlanID: 9, WordUID: "w_00000001", Stage: domain.StageQuickKnown}
+	if !sameAttempt(quickKnown, 9, "w_00000001", domain.StageQuickKnown, "") {
+		t.Fatal("identical quick-known attempt should match")
+	}
+	if sameAttempt(quickKnown, 9, "w_00000001", domain.StageLearn, "") ||
+		sameAttempt(quickKnown, 9, "w_00000001", domain.StageReview, "good") {
+		t.Fatal("quick-known must only replay as quick-known")
+	}
+	badRating := "good"
+	quickKnown.Rating = &badRating
+	if sameAttempt(quickKnown, 9, "w_00000001", domain.StageQuickKnown, "") {
+		t.Fatal("quick-known attempt with a rating must not match")
 	}
 }

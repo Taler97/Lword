@@ -155,6 +155,7 @@ func New(svc *service.Service, verifier *auth.Verifier, log *slog.Logger) http.H
 			r.Get("/today", a.today)
 			r.Post("/study/enter", a.studyEnter)
 			r.Post("/study/learn-complete", a.studyLearnComplete)
+			r.Post("/study/quick-known", a.studyQuickKnown)
 			r.Post("/study/grade", a.studyGrade)
 			r.Get("/state/{word_id}", a.state)
 			r.Get("/streak", a.streak)
