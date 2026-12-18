@@ -16,6 +16,9 @@ const (
 	StageReview      = "review"
 	StageFirstRecall = "first_recall"
 	StageLearn       = "learn"
+	// StageQuickKnown is an attempt-ledger-only stage for the new-word
+	// "秒了" action; it is never a queue-head stage returned by StageForState.
+	StageQuickKnown = "quick_known"
 )
 
 // StageForState maps the queue head's stored state to the action stage the

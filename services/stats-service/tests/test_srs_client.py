@@ -168,6 +168,7 @@ def _missing_rating():
         {"attempts": [attempt(stage="learn", rating="good")], "page": 1, "page_size": 1000, "total": 1},
         {"attempts": [attempt(stage="first_recall", rating="easy")], "page": 1, "page_size": 1000, "total": 1},
         {"attempts": [attempt(stage="review", rating=None)], "page": 1, "page_size": 1000, "total": 1},
+        {"attempts": [attempt(stage="quick_known", rating="good")], "page": 1, "page_size": 1000, "total": 1},
         {"attempts": [_missing_rating()], "page": 1, "page_size": 1000, "total": 1},
         # invalid operation id and timestamps
         {"attempts": [attempt(operation_id="not-a-uuid")], "page": 1, "page_size": 1000, "total": 1},
@@ -220,6 +221,20 @@ async def test_learn_stage_with_null_rating_and_uppercase_uuid_are_accepted() ->
     assert len(result) == 1
     assert result[0].rating is None
     assert result[0].operation_id == "abcdefab-cdef-4abc-8abc-abcdefabcdef"
+
+
+async def test_quick_known_stage_with_null_rating_is_accepted() -> None:
+    value = attempt(stage="quick_known", rating=None)
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=envelope({"attempts": [value], "page": 1, "page_size": 1000, "total": 1}))
+
+    srs, client, _ = make_client(handler)
+    async with client:
+        result = await srs.export_study_attempts(42, UNTIL)
+    assert len(result) == 1
+    assert result[0].stage == "quick_known"
+    assert result[0].rating is None
 
 
 async def test_export_total_inconsistency_and_short_page_are_502() -> None:
