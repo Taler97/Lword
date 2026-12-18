@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { rateLimited, unavailable } from './errors.js';
 
 export type GuardOptions = {
@@ -30,14 +30,31 @@ export function registerGuards(app: FastifyInstance, options: GuardOptions): voi
 
   if (options.concurrencyMax > 0) {
     let inflight = 0;
-    app.addHook('onRequest', async () => {
+    // 只有通过准入的请求才登记释放函数；onResponse 与 raw close 都调用它，
+    // 一次性标志保证每个请求只归还一次额度（设计稿 #10）。
+    const releases = new WeakMap<FastifyRequest, () => void>();
+    app.addHook('onRequest', async (request, reply) => {
       if (inflight >= options.concurrencyMax) {
         throw unavailable('service overloaded');
       }
       inflight += 1;
+
+      let released = false;
+      const release = (): void => {
+        if (released) {
+          return;
+        }
+        released = true;
+        releases.delete(request);
+        reply.raw.off('close', release);
+        inflight -= 1;
+      };
+      releases.set(request, release);
+      // 客户端提前断开时不会有 onResponse，靠 raw close 归还额度。
+      reply.raw.once('close', release);
     });
-    app.addHook('onResponse', async () => {
-      inflight = Math.max(0, inflight - 1);
+    app.addHook('onResponse', async (request) => {
+      releases.get(request)?.();
     });
   }
 }
