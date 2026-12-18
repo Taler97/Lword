@@ -6,8 +6,20 @@ import type { ArticleListData, ArticleListItem } from '../../types';
 
 type SortOrder = 'recommended' | 'newest';
 type LoadStatus = 'loading' | 'ready' | 'error';
+type ArticleLevel = 'easy' | 'moderate' | 'challenging' | 'hard';
+type LevelFilter = ArticleLevel | '';
 
 const PAGE_SIZE = 20;
+const LEVEL_OPTIONS: readonly ArticleLevel[] = [
+  'easy',
+  'moderate',
+  'challenging',
+  'hard',
+];
+
+function isLevelFilter(value: string): value is LevelFilter {
+  return value === '' || (LEVEL_OPTIONS as readonly string[]).includes(value);
+}
 
 function ArticleCard({ item }: { item: ArticleListItem }) {
   return (
@@ -40,8 +52,8 @@ function ArticleCard({ item }: { item: ArticleListItem }) {
 
 export function ArticlesPage() {
   const api = useApi();
-  const [levelDraft, setLevelDraft] = useState('');
-  const [level, setLevel] = useState('');
+  const [levelDraft, setLevelDraft] = useState<LevelFilter>('');
+  const [level, setLevel] = useState<LevelFilter>('');
   const [sort, setSort] = useState<SortOrder>('recommended');
   const [page, setPage] = useState(1);
   const [data, setData] = useState<ArticleListData | null>(null);
@@ -80,7 +92,7 @@ export function ArticlesPage() {
   function applyFilter(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setPage(1);
-    setLevel(levelDraft.trim());
+    setLevel(levelDraft);
   }
 
   function clearFilter() {
@@ -109,13 +121,20 @@ export function ArticlesPage() {
       <form className="filters" onSubmit={applyFilter} aria-label="文章筛选">
         <div className="field field--inline">
           <label htmlFor="articles-level">等级筛选（可选）</label>
-          <input
+          <select
             id="articles-level"
-            type="text"
-            placeholder="例如 A2"
             value={levelDraft}
-            onChange={(event) => setLevelDraft(event.target.value)}
-          />
+            onChange={(event) => {
+              if (isLevelFilter(event.target.value)) setLevelDraft(event.target.value);
+            }}
+          >
+            <option value="">全部等级</option>
+            {LEVEL_OPTIONS.map((option) => (
+              <option key={option} value={option}>
+                {option}
+              </option>
+            ))}
+          </select>
         </div>
         <div className="field field--inline">
           <label htmlFor="articles-sort">排序</label>
