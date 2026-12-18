@@ -381,9 +381,12 @@ async def import_model(body: ModelImportRequest) -> dict:
     if not param_write_enabled():
         return forbidden("模型导入已被环境变量 TRAIN_PARAM_WRITE_ENABLED 关闭")
     uid = _user_id(body.user_id)
-    params = fsrs.Params(weights=tuple(body.weights))
+    try:
+        params = fsrs.Params(weights=tuple(body.weights))
+    except fsrs.FSRSInputError as exc:
+        return bad(str(exc))
     model_id = uuid.uuid4().hex[:16]
-    STORE.import_candidate(
+    await store.import_candidate(
         model_id=model_id,
         user_id=uid,
         weights=params.weights,
@@ -391,6 +394,10 @@ async def import_model(body: ModelImportRequest) -> dict:
         baseline_rmse=body.baseline_rmse,
         algorithm=body.algorithm,
         git_sha=body.git_sha,
+        review_count=body.review_count,
+        word_count=body.word_count,
+        span_days=body.span_days,
+        trained_at=body.trained_at,
     )
     worse = body.holdout_rmse > body.baseline_rmse
     log.info(
