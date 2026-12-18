@@ -1,7 +1,7 @@
 # 05 · 进度看板
 
 > **唯一事实来源。** 每次 PR 顺手改自己那一行，review 时进度自动同步，不用开会问"你做到哪了"。
-> 最后更新：2026-12-18 20:58 CST（§1.20「秒了」设计稿 v2 已按模板重排：仅新词卡片右上角有按钮、正常占 N 名额、永久退出；owner 2026-12-18 说「开工」，按 Q3 请示视为批准数据层与 stats 口径，待设计稿 PR 合并后另开实现 PR。§1.19 #74/#75/#76 已上线并完成 E2E；§1.16 阅读画布与 L2 语法拆分已部署，LLM parse 待 key；§1.18 srs v2 学习流程已上线）｜维护：两人共同
+> 最后更新：2026-12-18 21:26 CST（§1.21 后端审查 1–10、12 号修复已提 6 个实现 PR #82–#87，待合并、未部署；§1.20「秒了」设计稿 v2 已按模板重排：仅新词卡片右上角有按钮、正常占 N 名额、永久退出；owner 2026-12-18 说「开工」，按 Q3 请示视为批准数据层与 stats 口径，待设计稿 PR 合并后另开实现 PR。§1.19 #74/#75/#76 已上线并完成 E2E；§1.16 阅读画布与 L2 语法拆分已部署，LLM parse 待 key；§1.18 srs v2 学习流程已上线）｜维护：两人共同
 
 ## 0. 图例与"完成"的判定标准
 
@@ -237,7 +237,12 @@
 - **触发/范围**：四六级词书里有初高中已经会的词，「秒了」是**永久退出**而非一次评分：之后不再复习，也不会再被抽到。**Owner 已确认：只有新词有「秒了」按钮，放在学习卡右上角；仍然正常计算名额**（今日已记住 +1、占 N，不补抽）。设计稿从 srs-service 移至跨服务的 [docs/25「秒了」设计稿](25-秒了-设计稿.md)（涉及 stats 的 stage 解析）；本轮只改设计稿和看板，**不改代码、契约、DDL、seed 或部署**，接口字段仍以 [02](02-api-contract.md) 为唯一权威。设计稿已按 [模板](_模板-设计稿.md) 的 0–5 节重排；§4 附回滚 SQL（默认保留宽 CHECK 与数据，仅无 quick_known 行时给旧 CHECK 恢复语句）。
 - **v2 主方案（D1/D3 及开工授权）**：新增 `POST /srs/study/quick-known {word_uid, operation_id}`；只接受今日队首 `kind=new`、`state=waiting_learn`；直接置 `done_remembered`（+1 记今日已记住、占 N，不补抽、不重排）。写一条 `user_words.skipped_at` 行使之后复习候选和新词候选都永不包含它；**不调 compute、不写 FSRS、不写 review_records**。为区分动作与承接幂等，新增 `study_attempts.stage=quick_known`（rating NULL）；需改两个 CHECK 并同步 baseline/migration（数据层改动，owner 已按「开工」批准）。stats 接收该 stage；它不计 new_learned/reviewed_count，仍算 streak 活跃日，不新增“秒了次数”指标。
 - **不做与回滚**：不恢复旧 skip 路由、不增加 easy、不批量、不撤销、不补抽，不改 FSRS/5:3:2/N 设置。回退只撤路由/按钮，保留新 CHECK 与 stats 白名单让历史 quick_known 行仍可导出；skipped 行继续永久退出，不删数据、不缩回 CHECK。
-- **授权与文档冲突**：D1/D3 已确认；owner 2026-12-18 回复「开工」，按 Q3 请示视为批准 D2/D4–D8 和 `study_attempts.stage=quick_known` 的数据层、stats 口径，允许设计稿 PR 合并后另开实现 PR。Q4 旧 skip 描述清理未单独确认：[PRD §3.1](00-PRD.md) 和 [README](../README.md) 仍有旧 skip 描述，与 [20](20-学习流程设计稿.md)、[22](22-v2学习流程-后端落地设计稿.md) 冲突，本 PR 只报告、不顺手改。**B-22** 已获开工批准，仍只有设计稿，不能称已实现或通过验收。
+
+### 1.21 后端审查 1–10、12 号修复实现（2026-12-18，PR #82–#87 待合并）
+
+- **依据与拆分**：按已合并的 [24 设计稿](24-后端审查1-10-12号修复设计稿.md)（PR #81）分服务提了 6 个实现 PR，均未合并、未部署：auth #87（#1 #2）、srs #82（#4）、word #83（#3、#10/#12 word 侧）、train #84（#5 #6）、read #85（#10/#12 read 侧）、apps/reader #86（#7 #8 #9）。
+- **范围**：auth 时间入参归一 UTC，会话吊销写路径按账号行串行；srs 按请求头时区当地日取今日计划；train 导入落真实 store 并按 FSRS-6 bounds 逐项校验 21 个权重；word 关系反查补齐对称关系、并发信号量 finally 归还、传输层解析错误映射；read 归还并发信号量并映射解析错误；reader 无画布时保留阅读壳、加载失败可重试、自动保存串行补发最新修订并在卸载前 flush。
+- **验证**：各 PR 本地测试通过（命令与结果见各 PR 正文）：auth `go vet ./...` + 真库 `go test ./...` 全绿；srs 45 PASS；word 真库 11 文件 / 78 passed；train 真库 `test_store_db` 7 passed；read 真库集成 6 passed；reader 9 文件 / 73 tests + typecheck/build。无 DDL/migration/baseline 变更。
 
 ## 4. 基础设施
 
