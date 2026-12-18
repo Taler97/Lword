@@ -53,6 +53,38 @@ export const rateLimited = (): AppError => new AppError(429, Codes.RATE_LIMITED,
 export const unavailable = (message = 'database unavailable'): AppError =>
   new AppError(503, Codes.UNAVAILABLE, message);
 
+/** Fastify 传输层解析错误：按 err.code 映射到固定信封，绝不透出 err.message。 */
+function transportError(err: unknown): { status: number; body: ErrorBody } | null {
+  if (typeof err !== 'object' || err === null) {
+    return null;
+  }
+  const code = (err as { code?: unknown }).code;
+  switch (code) {
+    case 'FST_ERR_CTP_INVALID_JSON_BODY':
+      return {
+        status: 400,
+        body: { code: Codes.INVALID_PARAM, message: '请求体不是合法的 JSON', data: null },
+      };
+    case 'FST_ERR_CTP_EMPTY_JSON_BODY':
+      return {
+        status: 400,
+        body: { code: Codes.INVALID_PARAM, message: '请求体为空', data: null },
+      };
+    case 'FST_ERR_CTP_INVALID_CONTENT_LENGTH':
+      return {
+        status: 400,
+        body: { code: Codes.INVALID_PARAM, message: '请求体长度非法', data: null },
+      };
+    case 'FST_ERR_CTP_BODY_TOO_LARGE':
+      return {
+        status: 413,
+        body: { code: Codes.BATCH_TOO_LARGE, message: '请求体过大', data: null },
+      };
+    default:
+      return null;
+  }
+}
+
 /** 把任意异常折算成 (HTTP 状态, 信封)。未分类异常不回细节，只留 request_id。 */
 export function toErrorResponse(err: unknown, requestId: string): { status: number; body: ErrorBody } {
   if (err instanceof AppError) {
@@ -61,6 +93,10 @@ export function toErrorResponse(err: unknown, requestId: string): { status: numb
       body.details = err.details;
     }
     return { status: err.status, body };
+  }
+  const transport = transportError(err);
+  if (transport) {
+    return transport;
   }
   return {
     status: 500,
