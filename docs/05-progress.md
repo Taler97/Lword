@@ -1,7 +1,7 @@
 # 05 · 进度看板
 
 > **唯一事实来源。** 每次 PR 顺手改自己那一行，review 时进度自动同步，不用开会问"你做到哪了"。
-> 最后更新：2026-12-18 22:00 CST（§1.21 后端审查 1–10、12 号修复已合为单个 PR #90（原 #82–#87 关闭），待合并、未部署；§1.20「秒了」已随 PR #89 合并（62f7394，待部署）；§1.19 #74/#75/#76 已上线并完成 E2E；§1.16 阅读画布与 L2 语法拆分已部署，LLM parse 待 key；§1.18 srs v2 学习流程已上线）｜维护：两人共同
+> 最后更新：2026-12-19 05:49 CST（§1.22 统一学习流程设计稿待评审，未实现；B-23 数据层待 owner 批准；§1.21 后端审查修复已随 PR #90 合入 main（e173086），待部署；§1.20「秒了」已随 PR #89 合并（62f7394，待部署），旧方向已由 §1.22 取代；§1.19 #74/#75/#76 已上线并完成 E2E；§1.16 阅读画布与 L2 语法拆分已部署，LLM parse 待 key；§1.18 srs v2 学习流程已上线）｜维护：两人共同
 
 ## 0. 图例与"完成"的判定标准
 
@@ -215,7 +215,8 @@
 | B-19 | srs 生词本 4 条路由原为 501：`notebook_entries` 未建表；v1 40004 与 v2 冲突；read 仍用用户 token 调公开 add | srs/read P0 第 2 条验收 | A 线 owner（数据层 + service scope） | ✅ 2026-12-16 已解决：owner 批准 [srs-notebook-设计稿](../services/srs-service/design/srs-notebook-设计稿.md)；加 1 表 + 2 partial index、4 路由与 read internal service token 上线，69/69 真实验收（§1.13）。D2/D6 明确不创建学习记录/不进复习队列，原 P0「次日复习」另有缺口 |
 | B-20 | 开发期网关只监听 HTTP `:80`，nginx 未配置 CORS 响应头/OPTIONS；不同源的浏览器前端不能直接联调 | 前端远程联调、正式上线 | owner（域名、HTTPS、CORS 白名单） | ⛔ 2026-12-16 文档对齐发现，详见 §1.14；开发期走同源代理，上线前补 |
 | B-21 | 网关 `client_max_body_size 64k` 低于 read 画布契约 256KB 序列化上限，大画布经网关可能先被 nginx 413（非 JSON 信封） | 前端画布保存 | A 线网关配置 / owner | 🟡 2026-12-18 网关 client_max_body_size 已调至 256k 并 reload（§1.19）；尚未专门实测 413 |
-| B-22 | 新词「秒了」快捷动作：owner 已确认仅新词卡片右上角有按钮、正常占 N 名额、之后不再复习/不再抽到；owner 2026-12-18 说「开工」，按 Q3 请示视为批准 `skipped_at` + quick_known stage 的数据层与 stats 口径 | srs 新词体验 / 排期 | owner | 🚧 已在 feat/srs-quick-known 实现（PR #89，§1.20）；待合并、部署与真实验收 |
+| B-22 | 新词「秒了」快捷动作：owner 已确认仅新词卡片右上角有按钮、正常占 N 名额、之后不再复习/不再抽到；owner 2026-12-18 说「开工」，按 Q3 请示视为批准 `skipped_at` + quick_known stage 的数据层与 stats 口径 | srs 新词体验 / 排期 | owner | 🚧 PR #89 已合并（62f7394，§1.20），待部署与真实验收；原永久退出方向已被 [26 · 统一学习流程](26-统一学习流程设计稿.md)（§1.22，待评审）取代 |
+| B-23 | **统一学习流程的数据层改动**：`study_plan_items.state` 5→3 并改 CHECK、删 `kind` 及其 CHECK；`study_plans` 删 `initial_review_count` / `initial_new_count`。还需 migration、[03 baseline](../db/baseline/03-svc_srs.sql) 同步与历史 state 迁移，见 [26 §2.6](26-统一学习流程设计稿.md)。 | srs-service、学习前端、实施排期 | owner 明确批准数据层与方案 | ⛔ 待评审；未批准、未写 migration |
 
 ### 1.18 srs v2 学习流程实现（2026-12-17 本地实现；2026-12-18 已上线，见 §1.19）
 
@@ -242,12 +243,18 @@
 - **验证（2026-12-18，本地/临时库，未部署）**：srs 无测试库 40 PASS / 8 SKIP / 0 FAIL，临时迁移库 48 PASS / 0 SKIP / 0 FAIL（新增 4 个 quick-known 集成用例：永久退出与名额、守卫无写、并发单一接受、次日不重抽）；stats `python -m pytest -q` 120 passed（+4）。全部 Go 包与 Python 测试通过；相对链接检查 54 个文件、596 条链接、0 断链。尚未做合并后部署、真实网关 E2E 或上线验收。
 - **回滚**：按 docs/25 §4，只需撤路由/入口并回退代码，保留宽 CHECK、stats 白名单与已落库 skipped/quick_known 数据；不得删数据或缩回 CHECK。没有已接受 quick_known 行时才可按设计稿给的 SQL 恢复旧 CHECK。
 
-### 1.21 后端审查 1–10、12 号修复实现（2026-12-18，整合 PR #90 待合并）
+### 1.21 后端审查 1–10、12 号修复实现（2026-12-18，整合 PR #90，已合并 e173086，待部署）
 
 - **依据与拆分**：按已合并的 [24 设计稿](24-后端审查1-10-12号修复设计稿.md)（PR #81）分服务实现后，按 owner 要求整合为单个 PR #90（分支 `fix/backend-review-1-12`）。原 6 个实现 PR #87 auth（#1 #2）、#82 srs（#4）、#83 word（#3、#10/#12 word 侧）、#84 train（#5 #6）、#85 read（#10/#12 read 侧）、#86 apps/reader（#7 #8 #9）已关闭并各留指路评论。
 - **范围**：auth 时间入参归一 UTC，会话吊销写路径按账号行串行；srs 按请求头时区当地日取今日计划；train 导入落真实 store 并按 FSRS-6 bounds 逐项校验 21 个权重；word 关系反查补齐对称关系、并发信号量 finally 归还、传输层解析错误映射；read 归还并发信号量并映射解析错误；reader 无画布时保留阅读壳、加载失败可重试、自动保存串行补发最新修订并在卸载前 flush。
 - **合并最新 main**：#82 先合并了 PR #89（quick-known）并解决测试文件冲突，把 #4 的请求时区日判定同样用到 `SubmitStudyQuickKnown`；整合分支随后合并了最新 main（62f7394）与 6 个实现分支，并把 05 文档改动一并带入。
 - **验证（整合分支）**：auth `go test ./...` 真库 27 PASS / 0 FAIL / 0 SKIP；srs `go test ./...` 真库 50 PASS / 0 FAIL / 0 SKIP；word 真库 11 文件 / 78 passed；read 真库 13 文件 / 136 passed；reader 9 文件 / 73 passed；train `pytest` 141 passed（另 1 个 `tests/test_auth.py::test_http_scope_boundary_and_user_token_rejected` 的 `state.auth_verifier` setup error 在 main 同样存在，本 PR 未改该文件；deselect 后 141 passed）；word/read tsc 两个配置与 build、reader `tsc --noEmit` 与 vite build 通过。无 DDL/migration/baseline 变更。
+
+### 1.22 统一学习流程设计稿（2026-12-19，待评审；未实现）
+
+- **设计稿**：新增 [26 · 统一学习流程设计稿](26-统一学习流程设计稿.md) 与 [SVG 流程图](img/26-unified-study-flow.svg)。按 owner 2026-12-19 的要求，所有词走同一流程：单词卡只有「不认识 / 认识」→ 任一答案后进入单词详细页 → 底部「下一个」。本稿取代 [25 · 秒了](25-秒了-设计稿.md) 的永久退出方案及 [20](20-学习流程设计稿.md) / [22](22-v2学习流程-后端落地设计稿.md) 的新旧词分阶段规则；是否采纳待评审。
+- **数据层与影响面**：见 [26 §2.6](26-统一学习流程设计稿.md) 与 §3、§4。状态/表结构/接口提案与回滚方案均已写；数据层登记为 B-23，尚未获批，**本 PR 无代码、migration 或 baseline 改动**，不改变当前线上流程。
+- **当前线上状态**：§1.20 的 #89（62f7394）与 §1.21 的 #90（e173086）已合并、未部署；评审通过后另开实现 PR 才能改代码。
 
 ## 4. 基础设施
 
