@@ -84,6 +84,21 @@ def test_learn_complete_only_marks_the_day_active() -> None:
     assert aggregate.current_streak(summary.active_dates, date(2026, 12, 16)) == 1
 
 
+def test_quick_known_only_marks_the_day_active() -> None:
+    tz = ZoneInfo("UTC")
+    at = datetime(2026, 12, 16, 2, 0, tzinfo=timezone.utc)
+    summary = aggregate.build_study_summary(
+        [attempt("w_00000001", at, "quick_known", None)], tz
+    )
+    assert summary.active_dates == {date(2026, 12, 16)}
+    assert aggregate.day_metrics(summary, date(2026, 12, 16)) == {
+        "new_learned": 0,
+        "reviewed_count": 0,
+        "correct_rate": None,
+    }
+    assert aggregate.current_streak(summary.active_dates, date(2026, 12, 16)) == 1
+
+
 def test_attempt_metrics_and_round_half_up() -> None:
     tz = ZoneInfo("UTC")
     at = datetime(2026, 12, 16, 2, 0, tzinfo=timezone.utc)

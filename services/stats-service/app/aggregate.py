@@ -40,7 +40,8 @@ def build_study_summary(attempts: list, tz: ZoneInfo) -> StudySummary:
 
     A first recall counts as a new word even when remembered with "again"; only
     review-stage actions count toward reviewed_count and correct_rate. Every
-    accepted action, including learn-complete, marks its local day active.
+    accepted action, including learn-complete and quick-known, marks its local
+    day active; quick-known adds no new/reviewed counters.
     """
     summary = StudySummary()
     for attempt in attempts:

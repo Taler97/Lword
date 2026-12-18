@@ -16,11 +16,12 @@ _WORD_ID = re.compile(r"^w_[0-9]{8}$")
 _OPERATION_ID = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
-_STAGES = frozenset({"review", "first_recall", "learn"})
+_STAGES = frozenset({"review", "first_recall", "learn", "quick_known"})
 _STAGE_RATINGS = {
     "review": frozenset({"again", "hard", "good", "easy"}),
     "first_recall": frozenset({"again", "hard", "good"}),
     "learn": frozenset({None}),
+    "quick_known": frozenset({None}),
 }
 _PAGE_SIZE = 1000
 _STATES_CHUNK = 2000

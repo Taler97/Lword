@@ -463,11 +463,12 @@ CREATE TABLE public.study_attempts (
     CONSTRAINT study_attempts_plan_id_fkey FOREIGN KEY (plan_id) REFERENCES public.study_plans(id),
     CONSTRAINT study_attempts_review_record_id_fkey FOREIGN KEY (review_record_id) REFERENCES public.review_records(id),
     CONSTRAINT study_attempts_user_operation_key UNIQUE (user_id, operation_id),
-    CONSTRAINT study_attempts_stage_check CHECK (stage IN ('review', 'first_recall', 'learn')),
+    CONSTRAINT study_attempts_stage_check CHECK (stage IN ('review', 'first_recall', 'learn', 'quick_known')),
     CONSTRAINT study_attempts_stage_rating_check CHECK (
         (stage = 'learn' AND rating IS NULL)
         OR (stage = 'review' AND rating IN ('again', 'hard', 'good', 'easy'))
         OR (stage = 'first_recall' AND rating IN ('again', 'hard', 'good'))
+        OR (stage = 'quick_known' AND rating IS NULL)
     )
 );
 ALTER TABLE public.study_attempts OWNER TO svc_srs;
