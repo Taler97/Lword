@@ -16,11 +16,18 @@
 | `/read/*` | `127.0.0.1:3003` read-service | 文章、报告、画布、划词、生词本等用户接口 |
 | `/stats/*` | `127.0.0.1:8004` stats-service | P0 只读统计（today / learning curve） |
 | `/reader/*` | `/opt/reader` 静态文件 | 新阅读器 SPA（`apps/reader/dist/`），同源访问 `/read/*`；history fallback 到 `/reader/index.html`，hash 资源长缓存 |
-| `/` | `127.0.0.1:8090` gift-web | 静态站（回环，不直接对外） |
+| `/gift/*` | `127.0.0.1:8090` gift-web | 静态站（回环）；剥离 `/gift/` 前缀后反代，页面相对资源随此前缀 |
+| `/`、`/gift` | 308 → `/gift/` | gift-web 的规范入口；`/` 不再直接返回礼物页面 |
+| `/` 的其他未匹配路径 | `127.0.0.1:8090` gift-web | 保留原反代，兼容旧的绝对路径资源 |
 
 - `^/(users|srs|words|read|stats)/internal(/|$)` 在网关统一 403/30001；`/auth/service-token`、`/auth/introspect`、`/auth/healthz`、`/words/healthz|readyz` 也 403。服务自身仍校验 token/scope；网关不是唯一防线。
 - **train-service（8005）没有网关路由**，只供内网服务调用；不要尝试把前端接到 `/train/*`。
 - 当前配置**没有** CORS 白名单/响应头，也无 HTTPS 监听；它不能直接被不同源的浏览器前端调用。请求体上限见下方『已知限制』。
+
+### 2026-12-18：gift-web 改挂 `/gift/`
+
+- 根路径 `/` 现在 308 到 `/gift/`，`/gift` 也 308 到 `/gift/`；`/gift/` 剥离前缀后反代原 gift-web。页面中的 `assets/...` 相对链接因此解析为 `/gift/assets/...`。
+- 只改 `retain-gateway` 的 `nginx.conf`，未改 gift-web 自身配置；`/app/`、`/reader/` 和各 API 路由的优先级不受影响。
 
 ## 已知限制（2026-12-16 对齐时记录，未在文档变更中修改配置）
 

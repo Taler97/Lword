@@ -1,7 +1,7 @@
 # 05 · 进度看板
 
 > **唯一事实来源。** 每次 PR 顺手改自己那一行，review 时进度自动同步，不用开会问"你做到哪了"。
-> 最后更新：2026-12-18 10:50 CST（§1.19 #74/#75/#76 已上线并完成 E2E；§1.16 阅读画布与 L2 语法拆分已部署，LLM parse 待 key；§1.18 srs v2 学习流程已上线）｜维护：两人共同
+> 最后更新：2026-12-18 11:36 CST（§1.19 #74/#75/#76 已上线并完成 E2E；§1.16 阅读画布与 L2 语法拆分已部署，LLM parse 待 key；§1.18 srs v2 学习流程已上线；gift-web 改挂 /gift/，根路径 308）｜维护：两人共同
 
 ## 0. 图例与"完成"的判定标准
 
@@ -243,7 +243,7 @@
 | 技术栈（**按服务定**） | ✅ | 全部定稿：Python（train / trainer / stats）、Go（auth / user / srs）、TypeScript（word / read）；见 [技术栈选定.md](../技术栈选定.md) 与 §4.1 |
 | 训练部署形态 | ⬜ | 计划：离线 trainer 跑 GPU 机，P2 落地；B 机不跑训练（内存不够） |
 | B 机容器 | ⬜ | `docker ps` 为空 |
-| 代码部署 | ✅ | auth/user/srs/word/read/train/stats 七个服务已部署 B 机（systemd + 回环 `8001`/`8002`/`8003`/`3002`/`3003`/`8005`/`8004`）；开发期网关 `retain-gateway` 已上线（`:80`，`/auth/*`→8001、`/users/*`→8002、`/srs/*`→8003、`/words/*`→3002、`/read/*`→3003、`/stats/*`→8004；各 `/internal/*` 与 `/auth/healthz`、`/words/healthz|readyz` 为 403；train 仅回环不暴露；其余 → gift-web 8090）。stats P0 验收见 §1.10；2026-12-16 生词本 migration 与 srs/read 新版已上线，见 §1.13；2026-12-18 #74/#75/#76 上线，新增 /opt/app、/opt/reader、/app/*、/reader/*，见 §1.19。 |
+| 代码部署 | ✅ | auth/user/srs/word/read/train/stats 七个服务已部署 B 机（systemd + 回环 `8001`/`8002`/`8003`/`3002`/`3003`/`8005`/`8004`）；开发期网关 `retain-gateway` 已上线（`:80`，`/auth/*`→8001、`/users/*`→8002、`/srs/*`→8003、`/words/*`→3002、`/read/*`→3003、`/stats/*`→8004；各 `/internal/*` 与 `/auth/healthz`、`/words/healthz|readyz` 为 403；train 仅回环不暴露；其余仍反代 gift-web 8090；2026-12-18 起 gift-web 改挂 `/gift/`，`/` 与 `/gift` 308 到 `/gift/`）。stats P0 验收见 §1.10；2026-12-16 生词本 migration 与 srs/read 新版已上线，见 §1.13；2026-12-18 #74/#75/#76 上线，新增 /opt/app、/opt/reader、/app/*、/reader/*，见 §1.19。 |
 | 迁移工具 | 🟡 | 已随技术栈定：Python→Alembic、Go→goose、TypeScript→node-pg-migrate；当前仍手写 SQL + 定期 squash，流程见 [db/README.md](../db/README.md) |
 
 ### 4.1 各服务技术栈
