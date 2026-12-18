@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1760" height="1180" viewBox="0 0 1760 1180" role="img" aria-labelledby="usf-title usf-desc">
-<title id="usf-title">统一学习流程：认识或不认识，都看完单词详情再下一个</title>
-<desc id="usf-desc">所有词只有一条流程。进入今日学习后读取 StudyView；phase=answer 时显示单词卡，只有不认识、认识两个按钮。任一答案调用 POST /srs/study/answer 写入 FSRS 并让同一个词进入 phase=detail 的详细页；详细页展示义项、词根、近义词、反义词、例句和词形，底部只有下一个。POST /srs/study/next 成功才把当前词置 done，有下一词则回到 word 卡，全部完成则 closed=true 并进入今日完成。answer 不可用时 state 仍 waiting_answer，用同一 operation_id 重试；刷新 detail 仍回到详情。旧的新词旧词阶段、learn-complete、grade、quick-known 秒了、easy/hard 都已移除。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1760" height="1370" viewBox="0 0 1760 1370" role="img" aria-labelledby="usf-title usf-desc">
+<title id="usf-title">统一学习流程 v2：秒了 / 不认识 / 认识，10 秒倒计时，详情，下一个，一批结算</title>
+<desc id="usf-desc">所有词只有一条流程。进入今日学习后读取 StudyView；phase=answer 的单词卡同时给秒了、不认识、认识三个选择，底部有 10 秒流动进度条。选择与 elapsed_ms 映射到 FSRS 四档：秒了 easy，不认识 again，认识少于 5000 毫秒 good（好像记得），5000 至 9999 毫秒 hard（勉强记得）；10 秒到点自动 unknown 并提交 elapsed_ms 10000。answer 只写 pending study_attempts 并把同一个词置 showing_detail，不调 compute。任一选择都进入单词详细页，底部下一个才推进；非末项 next 只置 done 并到下一张卡。末项 next 把该计划全部 pending attempts 一次 POST 到 train 的 fsrs compute-batch 结算；全部成功才在同一事务写 review_records、更新 user_words 并 closed=true。失败 503/90002 整批回滚，末项留在 detail，可同 next 重试。跨日 enter 先逐批结算旧 pending 再建当天计划。旧的新词旧词阶段、learn-complete、grade、quick-known 永久退出均被替代。</desc>
 <defs>
   <style>
     text{font-family:"Microsoft YaHei","Noto Sans SC","Segoe UI",sans-serif;fill:#211d18}
@@ -8,183 +8,279 @@
     .card{fill:#fffdf8;stroke:#d8d0c1;stroke-width:1.6}
     .muted{fill:#6f6356}
     .tiny{font-size:14px;fill:#6f6356}
+    .good{fill:#2d5c43}
+    .bad{fill:#8f2318}
   </style>
   <marker id="arrow-rust" viewBox="0 0 10 10" refX="8.6" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#9a4b33"/></marker>
   <marker id="arrow-green" viewBox="0 0 10 10" refX="8.6" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#3d7d5d"/></marker>
   <marker id="arrow-muted" viewBox="0 0 10 10" refX="8.6" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#827867"/></marker>
+  <linearGradient id="progress-fill" x1="0%" y1="0%" x2="100%" y2="0%">
+    <stop offset="0" stop-color="#d09b31"/><stop offset="0.55" stop-color="#cf782d"/><stop offset="1" stop-color="#9a4b33"/>
+    <animate attributeName="gradientTransform" type="translate" values="0 0;0.18 0;0 0" dur="2.8s" repeatCount="indefinite"/>
+  </linearGradient>
+  <clipPath id="progress-clip"><rect x="304" y="552" width="372" height="16" rx="8"/></clipPath>
 </defs>
 
-<rect width="1760" height="1180" fill="#f5f0e7"/>
+<rect width="1760" height="1370" fill="#f5f0e7"/>
 
 <g id="header">
-  <text x="48" y="58" font-size="17" font-weight="700" fill="#8a3a2c" letter-spacing="1.2">26 · 统一学习流程设计稿 · 2026-12-19</text>
-  <text x="48" y="127" font-size="54" font-weight="800">认识或不认识，都看完详情再下一个</text>
-  <text x="48" y="172" font-size="22" fill="#4c4438">不再区分新词 / 旧词 · 每张词卡只有两个答案 · 两个答案都进入 FSRS · 详情是显式的一步</text>
+  <text x="48" y="58" font-size="17" font-weight="700" fill="#8a3a2c" letter-spacing="1.2">26 · 统一学习流程设计稿 · v2 · 2026-12-19</text>
+  <text x="48" y="127" font-size="54" font-weight="800">三个选择，一条流程，一批结算</text>
+  <text x="48" y="172" font-size="21" fill="#4c4438">所有词同一条流程 · 秒了 / 不认识 / 认识 · 10 秒倒计时 · 选择 + 用时映射 FSRS · 一个当日计划一次 compute-batch</text>
   <rect x="1462" y="42" width="250" height="102" rx="14" fill="none" stroke="#8f2318" stroke-width="2"/>
   <text x="1587" y="84" font-size="27" font-weight="800" fill="#8f2318" text-anchor="middle">设计稿 · 待评审</text>
-  <text x="1587" y="119" font-size="19" font-weight="600" fill="#8f2318" text-anchor="middle">尚未实现</text>
+  <text x="1587" y="119" font-size="19" font-weight="600" fill="#8f2318" text-anchor="middle">尚未实现 · v2</text>
   <line x1="48" y1="202" x2="1712" y2="202" stroke="#2b241d" stroke-width="2"/>
 </g>
 
-<!-- 入口和已关闭的旁路 -->
-<path d="M163 238 V219 H1644 V298" fill="none" stroke="#827867" stroke-width="2.5" stroke-dasharray="8 7" marker-end="url(#arrow-muted)"/>
-<rect x="688" y="207" width="512" height="27" rx="13" fill="#f5f0e7"/>
-<text x="944" y="226" font-size="15" text-anchor="middle" fill="#6f6356">closed=true / current_head=null → 今日完成</text>
-
 <g id="enter">
-  <rect class="card" x="48" y="238" width="210" height="470" rx="20"/>
-  <text x="70" y="274" font-size="22" font-weight="800">① 进入今日</text>
-  <text x="70" y="318" class="mono" font-size="17" font-weight="700">GET /srs/today</text>
-  <text x="70" y="346" class="muted" font-size="16">只读，不建计划</text>
-  <line x1="70" y1="364" x2="236" y2="364" stroke="#e2d7c6"/>
-  <text x="70" y="395" class="muted" font-size="16">无计划 →</text>
-  <text x="70" y="423" class="mono" font-size="14.5" font-weight="700">POST /srs/study/enter</text>
-  <text x="70" y="450" font-size="16">建 / 取当日固定计划</text>
-  <line x1="70" y1="471" x2="236" y2="471" stroke="#e2d7c6"/>
-  <text x="70" y="505" font-size="17" font-weight="700">phase=answer</text>
-  <text x="70" y="532" class="muted" font-size="16">→ 进入右边的单词卡</text>
-  <text x="70" y="582" class="muted" font-size="15">已 closed=true</text>
-  <text x="70" y="605" class="muted" font-size="15">→ 今日完成（见最右）</text>
-  <text x="70" y="662" class="muted" font-size="15">phase=detail</text>
-  <text x="70" y="685" class="muted" font-size="15">→ 直接回详细页</text>
+  <rect class="card" x="48" y="238" width="200" height="528" rx="20"/>
+  <text x="70" y="272" font-size="23" font-weight="800">① 进入今日</text>
+  <text x="70" y="304" class="mono" font-size="14" font-weight="700">GET /srs/today</text>
+  <text x="70" y="329" class="muted" font-size="14">只读，不建计划</text>
+  <line x1="70" y1="345" x2="226" y2="345" stroke="#e2d7c6"/>
+  <text x="70" y="372" class="muted" font-size="14.5">无计划时 →</text>
+  <text x="70" y="394" class="mono" font-size="13.8" font-weight="700">POST /srs/study/enter</text>
+  <text x="70" y="418" font-size="14.2">建 / 取当日固定计划</text>
+  <line x1="70" y1="439" x2="226" y2="439" stroke="#e2d7c6"/>
+  <text x="70" y="466" class="mono" font-size="14" font-weight="700">phase=answer</text>
+  <text x="70" y="490" font-size="15.2">→ 单词卡 ②</text>
+  <line x1="70" y1="513" x2="226" y2="513" stroke="#e2d7c6"/>
+  <text x="70" y="540" class="mono" font-size="14" font-weight="700">phase=detail</text>
+  <text x="70" y="564" font-size="15.2">→ 直接回详情 ③</text>
+  <line x1="70" y1="586" x2="226" y2="586" stroke="#e2d7c6"/>
+  <text x="70" y="613" class="mono" font-size="14" font-weight="700">closed=true</text>
+  <text x="70" y="637" font-size="15.2">→ 今日完成 ⑤</text>
+  <line x1="70" y1="659" x2="226" y2="659" stroke="#e2d7c6"/>
+  <text x="70" y="686" class="muted" font-size="13.6">同一天 enter 不结算</text>
+  <text x="70" y="707" class="muted" font-size="13.6">只有跨日才先补结算</text>
+  <text x="70" y="742" class="muted" font-size="13.2">StudyView 带 timing 阈值</text>
 </g>
 
-<line x1="258" y1="405" x2="290" y2="405" stroke="#9a4b33" stroke-width="3" marker-end="url(#arrow-rust)"/>
+<line x1="250" y1="352" x2="276" y2="352" stroke="#9a4b33" stroke-width="3" marker-end="url(#arrow-rust)"/>
 
 <g id="word-card">
-  <rect class="card" x="294" y="238" width="370" height="470" rx="20"/>
-  <text x="318" y="274" font-size="23" font-weight="800">② 单词卡</text>
-  <rect x="522" y="248" width="120" height="32" rx="16" fill="#f2ebde" stroke="#d8d0c1"/>
-  <text x="582" y="270" class="mono" font-size="14" font-weight="700" text-anchor="middle" fill="#5b4e40">phase = answer</text>
-  <text x="479" y="314" class="muted" font-size="15" text-anchor="middle">示例词（不是按钮）</text>
-  <text x="479" y="409" font-size="84" font-weight="900" text-anchor="middle">秒杀</text>
-  <text x="479" y="456" font-size="18" text-anchor="middle">这个词，你认识吗？</text>
+  <rect class="card" x="280" y="238" width="420" height="528" rx="20"/>
+  <text x="304" y="272" font-size="23" font-weight="800">② 单词卡</text>
+  <rect x="574" y="248" width="108" height="30" rx="15" fill="#f2ebde" stroke="#d8d0c1"/>
+  <text x="628" y="269" class="mono" font-size="13.2" font-weight="700" text-anchor="middle" fill="#5b4e40">phase=answer</text>
+  <text x="490" y="302" class="muted" font-size="14.5" text-anchor="middle">示例词（不是按钮）</text>
+  <text x="490" y="399" font-size="84" font-weight="900" text-anchor="middle">秒杀</text>
+  <text x="490" y="443" font-size="18" text-anchor="middle">这个词，你认识吗？</text>
 
-  <rect x="316" y="468" width="152" height="68" rx="14" fill="#f7e4dc" stroke="#ac4a32" stroke-width="2"/>
-  <text x="392" y="512" font-size="26" font-weight="800" text-anchor="middle" fill="#88301f">不认识</text>
-  <text x="392" y="560" font-size="15" font-weight="700" text-anchor="middle" fill="#9a4b33">→ FSRS again</text>
+  <rect x="304" y="450" width="116" height="70" rx="14" fill="#f7e8bb" stroke="#c49a32" stroke-width="1.8"/>
+  <text x="362" y="486" font-size="26" font-weight="800" text-anchor="middle" fill="#75550a">秒了</text>
+  <text x="362" y="506" class="mono" font-size="11.5" font-weight="700" text-anchor="middle" fill="#75550a">FSRS easy</text>
 
-  <rect x="484" y="468" width="152" height="68" rx="14" fill="#316b4f" stroke="#2a5b43" stroke-width="2"/>
-  <text x="560" y="512" font-size="26" font-weight="800" text-anchor="middle" fill="#ffffff">认识</text>
-  <text x="560" y="560" font-size="15" font-weight="700" text-anchor="middle" fill="#3d7d5d">→ FSRS good</text>
+  <rect x="432" y="450" width="116" height="70" rx="14" fill="#f7e4dc" stroke="#ac4a32" stroke-width="1.8"/>
+  <text x="490" y="486" font-size="26" font-weight="800" text-anchor="middle" fill="#88301f">不认识</text>
+  <text x="490" y="506" class="mono" font-size="11.5" font-weight="700" text-anchor="middle" fill="#88301f">FSRS again</text>
 
-  <line x1="318" y1="589" x2="640" y2="589" stroke="#e2d7c6"/>
-  <text x="479" y="618" class="muted" font-size="16" text-anchor="middle">没有新词 / 旧词按钮，也没有「秒了」</text>
-  <text x="479" y="648" font-size="16" font-weight="700" text-anchor="middle" fill="#8a3a2c">一张词卡 · 两个答案</text>
-  <text x="479" y="680" class="muted" font-size="15" text-anchor="middle">不显示释义、词根或例句</text>
+  <rect x="560" y="450" width="116" height="70" rx="14" fill="#e6f1e8" stroke="#3d7d5d" stroke-width="1.8"/>
+  <text x="618" y="486" font-size="26" font-weight="800" text-anchor="middle" fill="#214d36">认识</text>
+  <text x="618" y="506" class="mono" font-size="11.2" font-weight="700" text-anchor="middle" fill="#2d5c43">good / hard</text>
+
+  <text x="304" y="544" class="muted" font-size="14">10 秒倒计时 · 底部流动进度条</text>
+  <rect x="304" y="552" width="372" height="16" rx="8" fill="#eadfcf"/>
+  <g clip-path="url(#progress-clip)"><rect x="304" y="552" width="230" height="16" fill="url(#progress-fill)"/></g>
+  <line x1="490" y1="551" x2="490" y2="569" stroke="#211d18" stroke-width="1.6" opacity="0.5"/>
+  <text x="304" y="590" font-size="12.5" fill="#6f6356">0s</text>
+  <text x="490" y="590" font-size="12.5" text-anchor="middle" fill="#6f6356">5s 分界</text>
+  <text x="676" y="590" font-size="12.5" text-anchor="end" fill="#6f6356">10s → 自动提交</text>
+
+  <text x="304" y="620" font-size="14.3" fill="#2d5c43">认识 &lt; 5000ms → good（好像记得）</text>
+  <text x="304" y="642" font-size="14.3" fill="#8f2318">认识 ≥ 5000ms → hard（勉强记得）</text>
+  <text x="304" y="666" class="mono" font-size="12.8">到 0：choice=unknown · elapsed_ms=10000</text>
+  <text x="304" y="688" font-size="13.6">选了就锁：失败不重计时，同 op 同载荷重试</text>
+  <text x="304" y="711" font-size="14">三个选择都进详情；详情底部才有「下一个」</text>
+  <text x="304" y="734" font-size="13.4" font-weight="700" fill="#8a3a2c">「秒了」不等于永久退出：仍进 FSRS，仍按间隔复习</text>
 </g>
 
 <g id="answer-connector">
-  <text x="764" y="322" font-size="17" font-weight="800" text-anchor="middle">两个答案，同一条路</text>
-  <text x="764" y="350" class="mono" font-size="15" font-weight="700" text-anchor="middle">POST /srs/study/answer</text>
-  <text x="764" y="378" class="mono" font-size="13" text-anchor="middle">{ word_uid, answer,</text>
-  <text x="764" y="398" class="mono" font-size="13" text-anchor="middle">  operation_id }</text>
-  <text x="764" y="430" font-size="15" font-weight="700" text-anchor="middle" fill="#9a4b33">不认识 → again</text>
-  <text x="764" y="453" font-size="15" font-weight="700" text-anchor="middle" fill="#3d7d5d">认识 → good</text>
-  <line x1="664" y1="482" x2="858" y2="482" stroke="#9a4b33" stroke-width="3" marker-end="url(#arrow-rust)"/>
-  <text x="764" y="510" class="muted" font-size="15" text-anchor="middle">成功才进入同词的详情</text>
-  <text x="764" y="532" class="muted" font-size="15" text-anchor="middle">answered_count + 1</text>
+  <text x="760" y="287" font-size="15.5" font-weight="800" text-anchor="middle">任一选择</text>
+  <text x="760" y="309" font-size="15.5" font-weight="800" text-anchor="middle">同一条路</text>
+  <text x="760" y="338" class="mono" font-size="12.6" font-weight="700" text-anchor="middle">POST</text>
+  <text x="760" y="357" class="mono" font-size="12.4" font-weight="700" text-anchor="middle">/srs/study/answer</text>
+  <text x="760" y="380" class="mono" font-size="11.2" text-anchor="middle">{ word_uid, choice,</text>
+  <text x="760" y="397" class="mono" font-size="11.2" text-anchor="middle">elapsed_ms,</text>
+  <text x="760" y="414" class="mono" font-size="11.2" text-anchor="middle">operation_id }</text>
+  <text x="760" y="442" font-size="12.8" font-weight="700" text-anchor="middle" fill="#75550a">秒了 → easy</text>
+  <text x="760" y="462" font-size="12.8" font-weight="700" text-anchor="middle" fill="#8f2318">不认识 → again</text>
+  <text x="760" y="482" font-size="12.8" font-weight="700" text-anchor="middle" fill="#2d5c43">认识 &lt;5s → good</text>
+  <text x="760" y="502" font-size="12.8" font-weight="700" text-anchor="middle" fill="#2d5c43">认识 ≥5s → hard</text>
+  <line x1="705" y1="520" x2="819" y2="520" stroke="#9a4b33" stroke-width="3" marker-end="url(#arrow-rust)"/>
+  <text x="760" y="544" font-size="13.2" font-weight="700" text-anchor="middle">answer 成功</text>
+  <text x="760" y="563" font-size="13.2" text-anchor="middle">才进入详情</text>
+  <text x="760" y="589" font-size="13.2" text-anchor="middle">只写 pending</text>
+  <text x="760" y="609" font-size="13.2" text-anchor="middle">attempt</text>
+  <text x="760" y="632" font-size="13.2" font-weight="700" text-anchor="middle" fill="#8a3a2c">不调 compute</text>
+  <text x="760" y="652" font-size="13.2" text-anchor="middle">失败留单词卡</text>
+  <text x="760" y="672" font-size="13.2" text-anchor="middle">同 op 同载荷重试</text>
+  <text x="760" y="693" font-size="13.2" text-anchor="middle">answer 无 503</text>
+  <text x="760" y="713" font-size="12.5" class="muted" text-anchor="middle">（不依赖 train）</text>
+  <text x="760" y="740" font-size="13.2" font-weight="700" text-anchor="middle" fill="#2d5c43">成功才可点下一个</text>
 </g>
 
 <g id="detail-page">
-  <rect class="card" x="864" y="238" width="402" height="470" rx="20"/>
-  <text x="888" y="274" font-size="23" font-weight="800">③ 单词详细页</text>
-  <rect x="1118" y="248" width="124" height="32" rx="16" fill="#f2ebde" stroke="#d8d0c1"/>
-  <text x="1180" y="270" class="mono" font-size="14" font-weight="700" text-anchor="middle" fill="#5b4e40">phase = detail</text>
-  <text x="888" y="305" class="mono" font-size="14.5">GET /words/{word_id} · 复用 WordDetail</text>
-  <text x="888" y="349" font-size="36" font-weight="900">秒杀</text>
-  <text x="996" y="346" class="muted" font-size="15">刚答完的同一个 word_id</text>
+  <rect class="card" x="824" y="238" width="380" height="528" rx="20"/>
+  <text x="848" y="272" font-size="23" font-weight="800">③ 单词详细页</text>
+  <rect x="1102" y="248" width="82" height="30" rx="15" fill="#f2ebde" stroke="#d8d0c1"/>
+  <text x="1143" y="269" class="mono" font-size="12.8" font-weight="700" text-anchor="middle" fill="#5b4e40">phase=detail</text>
+  <text x="848" y="301" class="mono" font-size="13.5">GET /words/{word_id} · 复用 WordDetail</text>
+  <text x="848" y="354" font-size="36" font-weight="900">秒杀</text>
+  <text x="960" y="345" class="muted" font-size="14">同一个 word_id</text>
 
   <g fill="#f8f2e7" stroke="#ddd2c0">
-    <rect x="888" y="369" width="112" height="37" rx="9"/><rect x="1008" y="369" width="112" height="37" rx="9"/><rect x="1128" y="369" width="112" height="37" rx="9"/>
-    <rect x="888" y="415" width="112" height="37" rx="9"/><rect x="1008" y="415" width="112" height="37" rx="9"/><rect x="1128" y="415" width="112" height="37" rx="9"/>
+    <rect x="848" y="369" width="106" height="36" rx="9"/><rect x="961" y="369" width="106" height="36" rx="9"/><rect x="1074" y="369" width="106" height="36" rx="9"/>
+    <rect x="848" y="411" width="106" height="36" rx="9"/><rect x="961" y="411" width="106" height="36" rx="9"/><rect x="1074" y="411" width="106" height="36" rx="9"/>
   </g>
   <g font-size="16" font-weight="700" text-anchor="middle" fill="#5b4e40">
-    <text x="944" y="394">义项</text><text x="1064" y="394">词根</text><text x="1184" y="394">近义词</text>
-    <text x="944" y="440">反义词</text><text x="1064" y="440">例句</text><text x="1184" y="440">词形变化</text>
+    <text x="901" y="393">义项</text><text x="1014" y="393">词根</text><text x="1127" y="393">近义词</text>
+    <text x="901" y="435">反义词</text><text x="1014" y="435">例句</text><text x="1127" y="435">词形变化</text>
   </g>
-  <text x="888" y="482" class="muted" font-size="15">缺失内容统一显示「暂无」，区块不隐藏</text>
-  <rect x="886" y="496" width="358" height="45" rx="10" fill="#fff1d6" stroke="#d9b56a"/>
-  <text x="1065" y="525" font-size="15.5" font-weight="700" text-anchor="middle" fill="#72510d">刷新 / 重进：直接回本页，不重新作答</text>
-  <rect x="886" y="559" width="358" height="60" rx="14" fill="#8f2318"/>
-  <text x="1065" y="599" font-size="25" font-weight="800" text-anchor="middle" fill="#ffffff">下一个 →</text>
-  <text x="1065" y="649" class="muted" font-size="15" text-anchor="middle">底部唯一操作；next 成功才置 done</text>
-  <text x="1065" y="676" class="muted" font-size="15" text-anchor="middle">音标 / 发音 / 释义 / 词根 / 关系 / 例句 / 词形</text>
+  <text x="848" y="470" class="muted" font-size="13.5">缺失内容统一显示「暂无」，区块不隐藏</text>
+  <rect x="848" y="481" width="332" height="38" rx="10" fill="#fff1d6" stroke="#d9b56a"/>
+  <text x="1014" y="506" font-size="13.5" font-weight="700" text-anchor="middle" fill="#72510d">刷新 / 重进：phase=detail → 直接显示本页</text>
+  <rect x="848" y="533" width="332" height="62" rx="14" fill="#8f2318"/>
+  <text x="1014" y="573" font-size="27" font-weight="800" text-anchor="middle" fill="#ffffff">下一个 →</text>
+  <text x="1014" y="617" class="muted" font-size="13.5" text-anchor="middle">底部唯一操作 · next 成功才置 done</text>
+  <text x="848" y="648" font-size="14" font-weight="700" fill="#8a3a2c">answer 成功前，下一个不可用</text>
+  <text x="848" y="671" font-size="14">详情加载失败 → 只重试 GET，不卡 next</text>
+  <text x="848" y="696" font-size="13" class="muted">词头 / 音标 / 发音 / 义项 / 词根 / 近义词</text>
+  <text x="848" y="717" font-size="13" class="muted">反义词 / 例句 / 词形变化；空值显示「暂无」</text>
+  <text x="848" y="743" class="muted" font-size="13.2">不新增 word-service 接口，不改字段</text>
 </g>
 
-<line x1="1266" y1="589" x2="1310" y2="589" stroke="#9a4b33" stroke-width="3" marker-end="url(#arrow-rust)"/>
+<line x1="1206" y1="324" x2="1232" y2="324" stroke="#9a4b33" stroke-width="3" marker-end="url(#arrow-rust)"/>
 
 <g id="next-action">
-  <rect class="card" x="1314" y="238" width="218" height="470" rx="20"/>
-  <text x="1338" y="274" font-size="23" font-weight="800">④ 下一个</text>
-  <text x="1338" y="305" class="mono" font-size="16" font-weight="700">POST</text>
-  <text x="1338" y="326" class="mono" font-size="15" font-weight="700">/srs/study/next</text>
-  <text x="1338" y="352" class="mono" font-size="15">{ word_uid }</text>
-  <line x1="1338" y1="370" x2="1508" y2="370" stroke="#e2d7c6"/>
-  <text x="1338" y="397" font-size="15" font-weight="700">成功才将当前项置 done</text>
-  <text x="1338" y="425" font-size="15" class="muted">不调 compute</text>
-  <text x="1338" y="450" font-size="15" class="muted">不写 attempt / review</text>
-  <text x="1338" y="475" font-size="15" class="muted">不改 answered_count</text>
-  <line x1="1338" y1="491" x2="1508" y2="491" stroke="#e2d7c6"/>
-  <text x="1338" y="520" font-size="15" font-weight="700">已 done 的同词重发</text>
-  <text x="1338" y="545" class="mono" font-size="13.5">→ 200 最新 StudyView</text>
-  <text x="1338" y="568" font-size="15">不再推进，不重复计</text>
-  <text x="1338" y="618" font-size="15" font-weight="700" fill="#3d7d5d">还有词 → 回到 ②</text>
-  <text x="1338" y="646" font-size="15" font-weight="700" fill="#8f2318">全部 done → ⑤</text>
+  <rect class="card" x="1236" y="238" width="252" height="528" rx="20"/>
+  <text x="1258" y="272" font-size="23" font-weight="800">④ 下一个</text>
+  <text x="1258" y="299" class="mono" font-size="13.8" font-weight="700">POST /srs/study/next</text>
+  <text x="1258" y="321" class="mono" font-size="13.8">{ word_uid }</text>
+  <text x="1258" y="342" class="muted" font-size="13">无 operation_id</text>
+  <line x1="1258" y1="355" x2="1466" y2="355" stroke="#e2d7c6"/>
+
+  <text x="1258" y="381" font-size="15" font-weight="800">非末项 next</text>
+  <text x="1258" y="403" font-size="13">当前项 done → 下一张卡</text>
+  <text x="1258" y="423" font-size="13">不调 compute，不写 attempt</text>
+  <text x="1258" y="443" font-size="13">只把队首推进到下一词</text>
+  <line x1="1258" y1="455" x2="1466" y2="455" stroke="#e2d7c6"/>
+
+  <text x="1258" y="480" font-size="15" font-weight="800" fill="#8a3a2c">末项 next 才结算</text>
+  <text x="1258" y="501" font-size="12.8">取本计划全部 pending attempts</text>
+  <text x="1258" y="522" class="mono" font-size="12.4" font-weight="700">POST /train/fsrs/compute-batch</text>
+  <text x="1258" y="542" font-size="12.8">1 次调用 · ≤50 条 · 不逐词</text>
+  <text x="1258" y="562" font-size="12.8" font-weight="700" fill="#2d5c43">全部成功才 done → closed=true</text>
+  <text x="1258" y="582" font-size="12.8" font-weight="700" fill="#8f2318">失败 503/90002 → 整批回滚</text>
+  <text x="1258" y="602" font-size="12.8">末项仍 detail，同 next 重试</text>
+  <line x1="1258" y1="615" x2="1466" y2="615" stroke="#e2d7c6"/>
+
+  <text x="1258" y="641" font-size="12.6">已 done 的同词再 next → 200</text>
+  <text x="1258" y="660" font-size="12.6">最新 StudyView，不再推进</text>
+  <text x="1258" y="684" font-size="12.6">错序 / 非队首 / 旧日 → 409</text>
+  <text x="1258" y="717" font-size="14.5" font-weight="800" fill="#2d5c43">还有词 → 回 ②</text>
+  <text x="1258" y="744" font-size="14.5" font-weight="800" fill="#8f2318">全部完成 → ⑤</text>
 </g>
 
-<line x1="1532" y1="395" x2="1572" y2="395" stroke="#3d7d5d" stroke-width="3" marker-end="url(#arrow-green)"/>
+<line x1="1490" y1="324" x2="1514" y2="324" stroke="#3d7d5d" stroke-width="3" marker-end="url(#arrow-green)"/>
 
 <g id="done">
-  <rect x="1576" y="302" width="136" height="255" rx="18" fill="#e6f1e8" stroke="#5d8d72" stroke-width="1.8"/>
-  <text x="1644" y="344" font-size="20" font-weight="800" fill="#2d5c43" text-anchor="middle">⑤</text>
-  <text x="1644" y="383" font-size="25" font-weight="800" fill="#214d36" text-anchor="middle">今日完成</text>
-  <text x="1644" y="419" font-size="15" fill="#2d5c43" text-anchor="middle">全部项 done</text>
-  <text x="1644" y="448" class="mono" font-size="13" text-anchor="middle">closed=true</text>
-  <text x="1644" y="469" class="mono" font-size="12" text-anchor="middle">current_head</text>
-  <text x="1644" y="485" class="mono" font-size="12" text-anchor="middle">= null</text>
-  <text x="1644" y="530" font-size="15" fill="#3d7d5d" text-anchor="middle">明天再来</text>
+  <rect x="1516" y="238" width="196" height="528" rx="20" fill="#e6f1e8" stroke="#5d8d72" stroke-width="1.8"/>
+  <text x="1614" y="298" font-size="30" font-weight="800" fill="#2d5c43" text-anchor="middle">⑤</text>
+  <text x="1614" y="338" font-size="26" font-weight="800" fill="#214d36" text-anchor="middle">今日完成</text>
+  <line x1="1542" y1="359" x2="1686" y2="359" stroke="#a9c9b4"/>
+  <text x="1614" y="390" class="mono" font-size="14" font-weight="700" text-anchor="middle" fill="#214d36">closed=true</text>
+  <text x="1614" y="412" class="mono" font-size="12.6" text-anchor="middle" fill="#214d36">current_head=null</text>
+  <text x="1614" y="443" font-size="15" font-weight="700" text-anchor="middle" fill="#214d36">全部项 done</text>
+  <text x="1614" y="480" font-size="13" text-anchor="middle" fill="#2d5c43">只有全部项 done</text>
+  <text x="1614" y="499" font-size="13" text-anchor="middle" fill="#2d5c43">且末项 next 结算成功</text>
+  <text x="1614" y="522" font-size="13" text-anchor="middle" fill="#2d5c43">closed 才为 true</text>
+  <text x="1614" y="571" font-size="13" text-anchor="middle" fill="#2d5c43">today 只读：不建新计划</text>
+  <text x="1614" y="592" font-size="13" text-anchor="middle" fill="#2d5c43">次日前无作答动作</text>
+  <text x="1614" y="636" font-size="13" text-anchor="middle" fill="#2d5c43">次日 enter 再建计划</text>
+  <text x="1614" y="697" font-size="13" text-anchor="middle" fill="#2d5c43">本计划已收尾</text>
+  <text x="1614" y="741" font-size="15" font-weight="700" text-anchor="middle" fill="#2d5c43">明天再来</text>
 </g>
 
-<!-- 下一词返回 -->
-<path d="M1423 708 V736 Q1423 762 1397 762 H505 Q479 762 479 736 V712" fill="none" stroke="#3d7d5d" stroke-width="3" marker-end="url(#arrow-green)"/>
-<rect x="688" y="746" width="436" height="31" rx="15.5" fill="#f5f0e7" stroke="#b9cdbd"/>
-<text x="906" y="767" font-size="15" font-weight="700" text-anchor="middle" fill="#2d5c43">还有下一词 → phase=answer · 回到同一张单词卡</text>
+<path d="M1368 766 V782 Q1368 800 1350 800 H430 Q400 800 400 782 V772" fill="none" stroke="#3d7d5d" stroke-width="2.5" marker-end="url(#arrow-green)"/>
+<rect x="720" y="782" width="386" height="27" rx="13.5" fill="#f5f0e7" stroke="#b9cdbd"/>
+<text x="913" y="801" font-size="14.5" font-weight="700" text-anchor="middle" fill="#2d5c43">还有下一词 → phase=answer，回到同一张单词卡</text>
+
+<g id="batch-band">
+  <rect class="card" x="48" y="836" width="1664" height="236" rx="20"/>
+  <text x="72" y="869" font-size="18.5" font-weight="800" fill="#8a3a2c">批次结算 · answer 只记 pending，末项 next 一次 compute-batch 清整批</text>
+  <text x="1688" y="869" font-size="13.2" text-anchor="end" fill="#6f6356">非末项 next 不调 compute</text>
+
+  <rect x="72" y="884" width="400" height="122" rx="14" fill="#f5efdf" stroke="#d9ceb8"/>
+  <text x="90" y="910" font-size="16" font-weight="800">① answer 成功 → 只写 pending</text>
+  <text x="90" y="937" font-size="13.2">计划项 → showing_detail，answered_count +1</text>
+  <text x="90" y="958" class="mono" font-size="12.4">study_attempts: choice, elapsed_ms, rating, stage</text>
+  <text x="90" y="979" font-size="13.2">review_record_id = NULL，hint_level = none</text>
+  <text x="90" y="999" font-size="13.2" font-weight="700" fill="#8a3a2c">不调 compute；不写 records / user_words</text>
+
+  <rect x="520" y="884" width="470" height="122" rx="14" fill="#8f2318" stroke="#7e1b12"/>
+  <text x="542" y="910" font-size="16.5" font-weight="800" fill="#ffffff">② 末项 next → 一次 compute-batch</text>
+  <text x="542" y="936" class="mono" font-size="13.4" font-weight="700" fill="#ffffff">POST /train/fsrs/compute-batch</text>
+  <text x="542" y="958" font-size="13.1" fill="#f9e9df">取本计划全部 pending attempts，按 created_at,id 排序（≤50）</text>
+  <text x="542" y="979" font-size="13.1" fill="#f9e9df">同一 user 参数只加载一次 · 逐条同一 FSRS 函数</text>
+  <text x="542" y="1000" font-size="13.1" fill="#f9e9df">item_id = attempt.operation_id · results 同长度同序</text>
+
+  <rect x="1034" y="884" width="280" height="122" rx="14" fill="#e6f1e8" stroke="#5d8d72"/>
+  <text x="1052" y="910" font-size="15" font-weight="800" fill="#214d36">③ 全部成功 → 同一 DB 事务</text>
+  <text x="1052" y="937" font-size="12.4" fill="#214d36">写 review_records</text>
+  <text x="1052" y="956" font-size="12.1" fill="#214d36">reviewed_at=attempt.created_at(UTC)</text>
+  <text x="1052" y="976" font-size="12.4" fill="#214d36">回填 review_record_id → 更新 user_words</text>
+  <text x="1052" y="997" font-size="12.4" fill="#214d36">当前项 done → closed=true</text>
+
+  <rect x="1326" y="884" width="362" height="122" rx="14" fill="#f9e4dc" stroke="#bd7158"/>
+  <text x="1344" y="910" font-size="15" font-weight="800" fill="#8f2318">④ 任一失败 → 503/90002 · 整批回滚</text>
+  <text x="1344" y="937" font-size="12.5">0 review_record；不回填；user_words 不变</text>
+  <text x="1344" y="957" font-size="12.5">末项仍 showing_detail，closed=false</text>
+  <text x="1344" y="977" font-size="12.5">同 next 重试；绝不降级成单条 compute</text>
+  <text x="1344" y="997" font-size="12.5" class="muted">超时 / 非 2xx / 缺 results 都按整批失败</text>
+
+  <rect x="72" y="1015" width="1616" height="38" rx="19" fill="#fff1d6" stroke="#d9b56a"/>
+  <text x="880" y="1040" font-size="14" font-weight="700" text-anchor="middle" fill="#72510d">跨日 enter：先按旧计划逐批结算旧 pending（每批一次 compute-batch，≤50）→ 成功才建今日计划；失败 503/90002 不建新计划，可重试。</text>
+</g>
 
 <g id="guards">
-  <text x="48" y="821" font-size="18" font-weight="800" fill="#8a3a2c" letter-spacing="0.6">守卫与重试 · 用户不会在错误的状态里前进</text>
-  <rect class="card" x="48" y="838" width="401" height="132" rx="16"/>
-  <text x="68" y="868" font-size="19" font-weight="800" fill="#8f2318">answer 失败 → 503 / 90002</text>
-  <text x="68" y="898" font-size="15">compute 不可用：不写记录、不扣次数，</text>
-  <text x="68" y="921" font-size="15">状态仍是 waiting_answer。</text>
-  <text x="68" y="946" font-size="15" font-weight="700">用同一个 operation_id 重试。</text>
+  <text x="48" y="1097" font-size="18" font-weight="800" fill="#8a3a2c">边界与守卫 · 状态、计时与失败都有确定出口</text>
 
-  <rect class="card" x="469" y="838" width="401" height="132" rx="16"/>
-  <text x="489" y="868" font-size="19" font-weight="800">重复点击 / 请求重放</text>
-  <text x="489" y="898" font-size="15">同 op 重放 → 200 最新 StudyView，不重复计。</text>
-  <text x="489" y="921" font-size="15">next 同词已 done → 200，不再推进。</text>
-  <text x="489" y="946" font-size="15" class="muted">错误顺序 / 旧日 / 非队首 → 409 / 10002</text>
+  <rect class="card" x="48" y="1110" width="401" height="118" rx="16"/>
+  <text x="68" y="1136" font-size="17" font-weight="800">10 秒 / 5 秒边界（服务端复算）</text>
+  <text x="68" y="1160" font-size="12.8">known 0–4999ms → good（好像记得）；5000–9999 → hard</text>
+  <text x="68" y="1179" font-size="12.8">恰好 5000 属 hard；known + 10000 → 400/10001</text>
+  <text x="68" y="1198" font-size="12.8">秒了→easy；不认识→again；elapsed_ms 为 0..10000 整数</text>
+  <text x="68" y="1217" font-size="12.8">到 0 自动 choice=unknown、elapsed_ms=10000</text>
 
-  <rect class="card" x="890" y="838" width="401" height="132" rx="16"/>
-  <text x="910" y="868" font-size="19" font-weight="800">刷新 / 重新进入</text>
-  <text x="910" y="898" font-size="15">phase=answer → 回单词卡。</text>
-  <text x="910" y="921" font-size="15">phase=detail → 直接回详细页。</text>
-  <text x="910" y="946" font-size="15" class="muted">不会重复作答，也不跳过详情。</text>
+  <rect class="card" x="469" y="1110" width="401" height="118" rx="16"/>
+  <text x="489" y="1136" font-size="17" font-weight="800">选后锁 · 重试同 op / 同载荷</text>
+  <text x="489" y="1160" font-size="12.8">点选即停表锁三按钮；失败不重新计时，不改成其它选择</text>
+  <text x="489" y="1179" font-size="12.8">同 op 同 word/choice/elapsed → 200 最新 StudyView</text>
+  <text x="489" y="1198" font-size="12.8">同 op 换任一字段 → 409/10002</text>
+  <text x="489" y="1217" font-size="12.8">成功 answer 只写 1 条 attempt</text>
 
-  <rect class="card" x="1311" y="838" width="401" height="132" rx="16"/>
-  <text x="1331" y="868" font-size="19" font-weight="800">详情读失败 / 缺数据</text>
-  <text x="1331" y="898" font-size="15">只重试 GET /words/{word_id}，不卡「下一个」。</text>
-  <text x="1331" y="921" font-size="15">没有的内容显示「暂无」，不编造。</text>
-  <text x="1331" y="946" font-size="15" class="muted">详情是独立阶段，读失败不退回答案。</text>
+  <rect class="card" x="890" y="1110" width="401" height="118" rx="16"/>
+  <text x="910" y="1136" font-size="17" font-weight="800">顺序与幂等</text>
+  <text x="910" y="1160" font-size="12.8">仅队首可 answer；next 只接受 detail，非末项只 done → 下一卡</text>
+  <text x="910" y="1182" font-size="12.8">同计划该词已 done 再 next → 200 最新 view，不再推进</text>
+  <text x="910" y="1203" font-size="12.8">错 phase / 非队首 / 旧当地日 / closed → 409/10002</text>
+
+  <rect class="card" x="1311" y="1110" width="401" height="118" rx="16"/>
+  <text x="1331" y="1136" font-size="17" font-weight="800">刷新 / 重新进入</text>
+  <text x="1331" y="1161" font-size="12.8">phase=detail → 直接详情，不重答不重计时</text>
+  <text x="1331" y="1182" font-size="12.8">phase=answer → 重新计时；未成功的已选仍锁原载荷</text>
+  <text x="1331" y="1203" font-size="12.8">详情读失败只重试 GET；缺失显示「暂无」，next 仍可点</text>
 </g>
 
 <g id="footer">
-  <line x1="48" y1="995" x2="1712" y2="995" stroke="#2b241d" stroke-width="1.5"/>
-  <text x="48" y="1035" font-size="16" font-weight="800" fill="#8f2318">已移除</text>
-  <text x="128" y="1035" font-size="17">新词 / 旧词分阶段 · learn-complete · grade · quick-known（秒了）· easy / hard</text>
-  <text x="48" y="1072" font-size="16" font-weight="800" fill="#2d5c43">仍然保留</text>
-  <text x="128" y="1072" font-size="17">daily_remember_limit = N（5–50，默认 20）· 到期优先 · 5:3:2 · 每词每天只出现一次 · FSRS 唯一调度</text>
-  <text x="48" y="1114" font-size="14" fill="#6f6356">详细状态、接口、数据层影响与回滚见 docs/26-统一学习流程设计稿.md。图中「秒杀」只是示例词，不是按钮。</text>
-  <text x="1712" y="1148" font-size="13" fill="#827867" text-anchor="end">26 · 统一学习流程设计稿</text>
+  <line x1="48" y1="1248" x2="1712" y2="1248" stroke="#2b241d" stroke-width="1.5"/>
+  <text x="48" y="1282" font-size="16" font-weight="800" fill="#8f2318">已移除</text>
+  <text x="128" y="1282" font-size="16">新词 / 旧词分阶段 · waiting_learn / waiting_recall / waiting_review · learn-complete · grade · quick-known 永久退出 · 新写 skipped_at · 逐词 compute</text>
+  <text x="48" y="1314" font-size="16" font-weight="800" fill="#2d5c43">仍然保留</text>
+  <text x="128" y="1314" font-size="16">daily_remember_limit = N（5–50，默认 20）· 到期优先 · 5:3:2 · 每词每日一次 · FSRS 唯一调度 · WordDetail 只读复用 · easy / hard 仅由 choice + elapsed_ms 派生</text>
+  <text x="48" y="1347" font-size="14" fill="#6f6356">详细状态、接口、数据层（B-23 待批）与回滚见 docs/26-统一学习流程设计稿.md。图中「秒杀」只是示例词，不是按钮。</text>
+  <text x="1712" y="1347" font-size="13" fill="#827867" text-anchor="end">v2 · 2026-12-19</text>
 </g>
 </svg>
