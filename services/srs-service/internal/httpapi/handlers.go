@@ -101,6 +101,23 @@ func (a *API) studyLearnComplete(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, out)
 }
 
+func (a *API) studyQuickKnown(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		WordUID     string `json:"word_uid"`
+		OperationID string `json:"operation_id"`
+	}
+	if err := decodeJSON(w, r, &req, false); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	out, err := a.Svc.SubmitStudyQuickKnown(r.Context(), currentUserID(r), strings.TrimSpace(req.WordUID), strings.TrimSpace(req.OperationID))
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeOK(w, out)
+}
+
 func (a *API) studyGrade(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		WordUID     string `json:"word_uid"`

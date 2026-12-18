@@ -269,7 +269,7 @@ func sameAttempt(a repo.StudyAttempt, planID int64, wordUID, stage, rating strin
 	if a.PlanID != planID || a.WordUID != wordUID || a.Stage != stage {
 		return false
 	}
-	if stage == domain.StageLearn {
+	if stage == domain.StageLearn || stage == domain.StageQuickKnown {
 		return a.Rating == nil
 	}
 	return a.Rating != nil && *a.Rating == rating
@@ -336,6 +336,79 @@ func (s *Service) SubmitStudyLearn(ctx context.Context, userID int64, wordUID, o
 	}
 	items[hi].State = nextState
 	items[hi].QueueRank = rank
+	if err := tx.Commit(ctx); err != nil {
+		return StudyView{}, err
+	}
+	return presentStudyView(p, items), nil
+}
+
+// SubmitStudyQuickKnown is POST /srs/study/quick-known. The current new-word
+// head is retired permanently as a skipped user_words row, without FSRS or a
+// review_records write. It still counts as remembered and consumes one of the
+// frozen plan's planned_n slots; its queue_rank does not change.
+func (s *Service) SubmitStudyQuickKnown(ctx context.Context, userID int64, wordUID, operationID string) (StudyView, error) {
+	if !domain.ValidWordUID(wordUID) {
+		return StudyView{}, errs.Paramf("word_uid 非法：%s", wordUID)
+	}
+	if !domain.ValidOperationID(operationID) {
+		return StudyView{}, errs.Paramf("operation_id 必须是 UUID")
+	}
+	pre, _, now, err := s.planForToday(ctx, userID)
+	if err != nil {
+		return StudyView{}, err
+	}
+	tx, err := s.Repo.Begin(ctx)
+	if err != nil {
+		return StudyView{}, err
+	}
+	defer tx.Rollback(ctx)
+	p, ok, err := s.Repo.LockStudyPlan(ctx, tx, userID, pre.LocalDate)
+	if err != nil {
+		return StudyView{}, err
+	}
+	if !ok {
+		return StudyView{}, errs.BadStatef("今日计划已不存在，请刷新")
+	}
+	items, err := s.Repo.ListStudyItems(ctx, tx, p.ID)
+	if err != nil {
+		return StudyView{}, err
+	}
+	// The accepted ledger is checked before the current-head guards: a retry
+	// returns the latest view even after the head has moved or the plan closed.
+	if a, exists, err := s.Repo.GetStudyAttemptByOperation(ctx, tx, userID, operationID); err != nil {
+		return StudyView{}, err
+	} else if exists {
+		if !sameAttempt(a, p.ID, wordUID, domain.StageQuickKnown, "") {
+			return StudyView{}, errs.BadStatef("operation_id 已用于其他学习动作")
+		}
+		return presentStudyView(p, items), nil
+	}
+	hi := headIndex(items)
+	if hi < 0 || countRemembered(items) >= p.PlannedN {
+		return StudyView{}, errs.BadStatef("今日学习计划已结束")
+	}
+	head := items[hi]
+	if head.WordUID != wordUID {
+		return StudyView{}, errs.BadStatef("只能提交当前队首词，请刷新后重试")
+	}
+	if head.Kind != domain.ItemKindNew || head.State != domain.StateWaitingLearn {
+		return StudyView{}, errs.BadStatef("当前队首不是待学新词")
+	}
+	if _, exists, err := s.Repo.GetUserWord(ctx, tx, userID, wordUID); err != nil {
+		return StudyView{}, err
+	} else if exists {
+		return StudyView{}, errs.BadStatef("该词已有学习记录，请刷新后重试")
+	}
+	if err := s.Repo.UpdateStudyItem(ctx, tx, head.ID, domain.StateDoneRemembered, head.QueueRank); err != nil {
+		return StudyView{}, err
+	}
+	if err := s.Repo.InsertSkippedWord(ctx, tx, userID, wordUID, p.BookUID, now); err != nil {
+		return StudyView{}, err
+	}
+	if _, err := s.Repo.InsertStudyAttempt(ctx, tx, repo.StudyAttemptInsert{UserID: userID, PlanID: p.ID, WordUID: wordUID, Stage: domain.StageQuickKnown, OperationID: operationID, CreatedAt: now}); err != nil {
+		return StudyView{}, err
+	}
+	items[hi].State = domain.StateDoneRemembered
 	if err := tx.Commit(ctx); err != nil {
 		return StudyView{}, err
 	}

@@ -158,7 +158,7 @@
 
 ## 4. srs-service（前缀 `/srs`）
 
-> v2 学习流程口径，依据 [22 · v2 学习流程后端落地设计稿](22-v2学习流程-后端落地设计稿.md)。旧 `/draw`、`/session/*`、`/skip/{word_id}` 已退役，不做 v1/v2 双写；服务端不保存会话，也没有 `session_id`、`cursor`、`expires_at`。
+> v2 学习流程口径，依据 [22 · v2 学习流程后端落地设计稿](22-v2学习流程-后端落地设计稿.md)。旧 `/draw`、`/session/*`、`/skip/{word_id}` 已退役，不做 v1/v2 双写；服务端不保存会话，也没有 `session_id`、`cursor`、`expires_at`。2026-12-18 已实现新词「秒了」动作（[25 · 秒了设计稿](25-秒了-设计稿.md)），见下文 `/study/quick-known`。
 
 ### 词书与今日计划
 
@@ -169,7 +169,7 @@
 | GET | `/today` | **只读**当前 `X-User-TZ` 当地日的计划；没有计划返 `has_plan:false`，不创建、不重抽、不改变队列 |
 | POST | `/study/enter` | 进入学习流程：没有当天计划就按当前书与 `daily_remember_limit` 建一份固定快照；已有计划原样返回（改 N/换书/换时区都不改当天计划） |
 
-`GET /today`、`POST /study/enter`、`POST /study/learn-complete`、`POST /study/grade` 的 `data` 同为 `StudyView`：
+`GET /today`、`POST /study/enter`、`POST /study/learn-complete`、`POST /study/grade`、`POST /study/quick-known` 的 `data` 同为 `StudyView`：
 
 ```json
 {
@@ -201,27 +201,30 @@
 | 方法 | 路径 | 请求 / 行为 |
 |---|---|---|
 | POST | `/study/learn-complete` | `{word_uid, operation_id}`；只接受当前队首且状态为 `waiting_learn`。不调 train、不写 `user_words`/`review_records`；把该计划项改为 `waiting_recall` 并把 `queue_rank` 提到当前最大值 +1，记一条 `learn` attempt |
+| POST | `/study/quick-known` | `{word_uid, operation_id}`；只接受当前队首且 `kind=new`、状态为 `waiting_learn` 的新词。不调 train、不写 `review_records`；把该项改为 `done_remembered`（`queue_rank` 不变，记住数 +1 并消耗 `planned_n` 名额，不补名额），写一条 `skipped_at=now` 的 `user_words`（`fsrs_state`/`next_review_at` 为 null）和一条 `quick_known` attempt（`rating`、`review_record_id` 为 null），此后该词永久退出复习与新词候选 |
 | POST | `/study/grade` | `{word_uid, rating, operation_id, hint_level?}`；只接受当前队首的 `waiting_review` 或 `waiting_recall`；按服务端状态决定阶段并执行下表 |
 | GET | `/state/{word_id}` | 无记录/仅跳过也返 200（`mastery:new` 可带 `skipped_at`）；已学带 `fsrs_state` 等状态 |
-| GET | `/streak` | 当前/最长连续天数、今日是否活跃；按 `study_attempts.created_at` 与用户本地日界算（任一已接受动作，含 learn-complete 与 again） |
+| GET | `/streak` | 当前/最长连续天数、今日是否活跃；按 `study_attempts.created_at` 与用户本地日界算（任一已接受动作，含 learn-complete、quick-known 与 again） |
 | GET / POST / DELETE | `/notebook`、`/notebook/add`、`/notebook/{word_id}` | 生词本；2026-12-16 已实现并部署，见 §4.2 与[生词本设计稿](../services/srs-service/design/srs-notebook-设计稿.md) |
 
-`word_uid` 必须匹配 `w_[0-9]{8}`；`operation_id` 是客户端为一次用户动作生成并在超时重试时复用的规范 UUID（8-4-4-4-12 十六进制）。`rating` 为 `again|hard|good|easy`，`hint_level` 缺省 `none`，可 `none|l1|l2|l3`。有效评分规则：`again` 恒为 `again`；`l3` 使非 again 的有效评分为 `again`；`l1/l2` 使 `good|easy` 的有效评分为 `hard`；其余保持原值。请求的原始 `rating` 仍按队首阶段白名单校验（首评不能传 `easy`），落到 attempt/FSRS 的是有效评分。每次成功提交（含 `learn-complete`）的响应都是最新 `StudyView`，`current_head` 可能已变成下一项或 `null`。
+`word_uid` 必须匹配 `w_[0-9]{8}`；`operation_id` 是客户端为一次用户动作生成并在超时重试时复用的规范 UUID（8-4-4-4-12 十六进制）。`rating` 为 `again|hard|good|easy`，`hint_level` 缺省 `none`，可 `none|l1|l2|l3`。有效评分规则：`again` 恒为 `again`；`l3` 使非 again 的有效评分为 `again`；`l1/l2` 使 `good|easy` 的有效评分为 `hard`；其余保持原值。请求的原始 `rating` 仍按队首阶段白名单校验（首评不能传 `easy`），落到 attempt/FSRS 的是有效评分。每次成功提交（含 `learn-complete`、`quick-known`）的响应都是最新 `StudyView`，`current_head` 可能已变成下一项或 `null`。
 
-队列状态机（每行是一个已接受动作，全部写一条 `study_attempts`；attempt 字段含 `stage`、有效 `rating`（learn 为 null）、`operation_id` 与 `review_record_id`，只在 `review`/`first_recall` 的成功 FSRS 落库时非空）：
+队列状态机（每行是一个已接受动作，全部写一条 `study_attempts`；attempt 字段含 `stage`、有效 `rating`（learn、quick_known 为 null）、`operation_id` 与 `review_record_id`，只在 `review`/`first_recall` 的成功 FSRS 落库时非空）：
 
 | 队首 state | stage | 动作 | FSRS / `user_words` | 项结果 | 记住 +1 |
 |---|---|---|---|---|---|
 | `waiting_review` | `review` | `grade again` | 不调 compute、不写 `user_words`/`review_records` | 仍 `waiting_review`，`queue_rank` 提到队尾 | 否 |
 | `waiting_review` | `review` | `grade hard/good/easy` | 用旧状态调 train `compute`；成功后更新 `user_words` 并写 1 条 `review_records`（`state_before` 非空） | `done_remembered` | 是 |
 | `waiting_learn` | `learn` | `learn-complete` | 不调 compute、不写 `user_words`/`review_records` | `waiting_recall`，`queue_rank` 提到队尾 | 否 |
+| `waiting_learn` 且 `kind=new` | `quick_known` | `quick-known` | 不调 compute、不写 `review_records`；写 `user_words.skipped_at=now`（`fsrs_state`/`next_review_at` 为 null） | `done_remembered`，`queue_rank` 不变 | 是 |
 | `waiting_recall` | `first_recall` | `grade again` | `state_before=null` 调 train `compute`；成功写初始 `user_words` 与 1 条 `review_records`；`next_review_at` 固定为该计划时区的下一当地日 00:00（忽略 compute 首次 interval） | `done_not_remembered`，不回队尾 | 否 |
 | `waiting_recall` | `first_recall` | `grade hard/good` | 同上，但落到 `user_words` 的评分档按实际有效评分 | `done_remembered` | 是 |
 
 - **compute fail-closed**：`first_recall` 或 `waiting_review` 最终通过时，train 超时/失败/返回空 `new_stability`/`new_difficulty` → `503` `code=90002`，本次不写 `user_words`/`review_records`/attempt，不改 item 与记住数，队首保持。客户端用**同一个 `operation_id`** 重试；SRS 不本地计算 FSRS，不写空 S/D，不保留 `degraded` 成功响应。非再次的旧词复习在 compute 成功后按返回值计算下次复习时间。
+- **秒了（永久退出）**：只接受当天固定计划当前队首 `kind=new`、`state=waiting_learn` 的新词，不复用旧 `/skip`，不适用于 `waiting_recall` 首评或 `waiting_review` 复习。请求只有 `word_uid` 与 `operation_id`，没有 `rating`/`hint_level` 等字段；它不调 compute、不写 FSRS 或 `review_records`。接受后该计划项变 `done_remembered`、`queue_rank` 不变、`remembered_count` +1 并消耗 `planned_n` 一个名额（不补名额）；同时写 `user_words`（`skipped_at=now`，`fsrs_state`、`next_review_at` 为 null）与一条 `study_attempts`（`stage=quick_known`、`rating=null`、`review_record_id=null`），该词此后既不再到期复习也不再进入新词抽取。已有任一 `user_words` 行（含历史跳过）→ `409/10002`，不覆盖旧记录。只做单次当前队首动作，不支持 easy/批量/撤销/恢复或回填；stats 仅把它算作活跃日，不增加 `new_learned`、`reviewed_count`、`correct_rate` 或掌握度，也没有公开的 quick-known 计数。
 - **幂等**：`operation_id` 在用户内唯一。已接受的动作再次提交且 plan、word、stage、有效 rating 相同 → 返回当前最新 `StudyView`（即使队首已前进）；相同 `operation_id` 用于不同动作/词/评分 → `409/10002`。失败（含 compute 不可用）不占 operation_id。并发请求先锁 plan 后重查 attempt；同一次动作只能产生一个 item 推进、一条 attempt，以及至多一条 `review_records`。
-- 计划项状态只会按上表转换；不存在另一个 `remembered_count` 冗余列。队列在记住数达到 N 或没有 `waiting_*` 时结束，早于 N 也不补名额；到次日由新当地日新建计划，旧计划不改写，未首评的新词没有 `user_words`，自然回新词候选。`daily_new_words` 不再存在，N 唯一来源是设置 `daily_remember_limit`。
-- **错误语义**：参数/格式/UUID/评分或 hint 值非法 → `400/10001`；未带当天计划、计划已结束、队首已变/不是该词、阶段与动作不符、首评传 `easy`、`operation_id` 冲突、旧当地日计划 → `409/10002`。缺鉴权 `401/20001`，无权 `403/30001`；compute 暂不可用 `503/90002` 可重试。所有错误信封同 §0.2，不泄露内部 URL/凭据。
+- 计划项状态只会按上表转换；不存在另一个 `remembered_count` 冗余列。队列在记住数达到 N 或没有 `waiting_*` 时结束，早于 N 也不补名额；到次日由新当地日新建计划，旧计划不改写，普通 `learn-complete` 后未首评的新词没有 `user_words`，自然回新词候选；`quick-known` 已写入 `skipped_at` 的 `user_words`，永远不回复习也不回新词候选。`daily_new_words` 不再存在，N 唯一来源是设置 `daily_remember_limit`。
+- **错误语义**：参数/格式/UUID/评分或 hint 值非法 → `400/10001`；未带当天计划、计划已结束、队首已变/不是该词、阶段与动作不符、首评传 `easy`、`operation_id` 冲突、旧当地日计划、quick-known 遇到已有 `user_words` 记录 → `409/10002`。缺鉴权 `401/20001`，无权 `403/30001`；compute 暂不可用 `503/90002` 可重试（`quick-known` 不调 compute，没有此路径）。所有错误信封同 §0.2，不泄露内部 URL/凭据。
 
 ### 内部接口
 
@@ -310,8 +313,8 @@ stats-service 的日指标与 streak 数据源；只读 v2 `study_attempts`，�
 }
 ```
 
-- `stage` ∈ `learn|review|first_recall`；`rating` 为有效评分 `again|hard|good|easy`，`learn` 时为 `null`，首评没有 `easy`。包含被接受但未写 FSRS 的 `review again` 与 `learn-complete`；验证失败/依赖失败从不入账。不导出 `user_id`/`plan_id`/`review_record_id` 等内部字段。
-- 统计口径：`new_learned` = 当日本地日 `stage=first_recall` 的不同 `word_id`（含 `again`）；`reviewed_count` = 当日 `stage=review` 的 attempt 条数（含 `again` 和最终通过）；`correct_rate` = 同分母中 `rating != "again"` 的比例（无分母为 `null`）；`streak_days` = 任一已接受 attempt（含 learn/again）的当地日连续天数；`mastered_count`/分布仍取 `states/batch` 当前已学词。与 §7.2/§7.3 一致。
+- `stage` ∈ `learn|review|first_recall|quick_known`；`rating` 为有效评分 `again|hard|good|easy`，`learn`、`quick_known` 时为 `null`，首评没有 `easy`。包含被接受但未写 FSRS 的 `review again`、`learn-complete` 与 `quick-known`；验证失败/依赖失败从不入账。不导出 `user_id`/`plan_id`/`review_record_id` 等内部字段。
+- 统计口径：`new_learned` = 当日本地日 `stage=first_recall` 的不同 `word_id`（含 `again`）；`reviewed_count` = 当日 `stage=review` 的 attempt 条数（含 `again` 和最终通过）；`correct_rate` = 同分母中 `rating != "again"` 的比例（无分母为 `null`）；`streak_days` = 任一已接受 attempt（含 learn/again/quick_known）的当地日连续天数；`mastered_count`/分布仍取 `states/batch` 当前已学词。`quick_known` 只算活跃日，不进 `new_learned`/`reviewed_count`/`correct_rate`/掌握度，也没有单独的公开指标。与 §7.2/§7.3 一致。
 
 ## 5. train-service（前缀 `/train`）
 
@@ -839,7 +842,7 @@ word-service 不可用或超时 → `502` + `90003`（**本端点不降级**：�
 - 全部需 `Authorization: Bearer <user access token>`；用户 id 只取验签后正十进制 `sub` 对应的数字（`token_use=user`）。不接受 `X-User-Id`、query/body 的 `user_id`。无 token / 非法 → `401` `20001`，过期 → `401` `20002`。
 - 可选 `X-User-TZ` 是 IANA 时区名；缺失或非法回落 `STATS_DEFAULT_TZ`（默认 `Asia/Shanghai`），与 SRS 的回落一致；响应 `timezone` 是实际解析结果。`date/from/to` 均为该时区的本地日期，日界用 IANA 时区把本地零点换 UTC，不用固定 +8。
 - 响应统一信封，时间戳 `computed_at` 是 UTC RFC3339 毫秒。未知/多余 query、非法 `days` → `400` `10001`。SRS 超时、非 2xx 或不符合契约 → `502` `90003`，**不得**降级返回 0 或旧数据；真实空数据才返回 0 / `null`。
-- `streak_days` 与 SRS `/srs/streak.current` 同口径：按上述时区把任一**已接受学习动作**的 `created_at` 分日去重（`learn-complete`、`review again`、首评、最终通过都算）；今天活跃则从今天往前数连续日，否则昨天活跃则从昨天往前数，都不活跃为 0。无效请求、compute 失败与未进入学习不产 attempt，不算活跃。
+- `streak_days` 与 SRS `/srs/streak.current` 同口径：按上述时区把任一**已接受学习动作**的 `created_at` 分日去重（`learn-complete`、`quick-known`、`review again`、首评、最终通过都算）；今天活跃则从今天往前数连续日，否则昨天活跃则从昨天往前数，都不活跃为 0。无效请求、compute 失败与未进入学习不产 attempt，不算活跃。
 
 ### 7.2 GET `/stats/today`
 
@@ -862,9 +865,9 @@ word-service 不可用或超时 → `502` + `90003`（**本端点不降级**：�
 |---|---|---|
 | `date` | string | 本次响应对应的本地日期 `YYYY-MM-DD` |
 | `timezone` | string | 解析后的 IANA 时区 |
-| `new_learned` | integer | 当日 `stage == first_recall` 的已接受 study_attempt 覆盖的不同 `word_id` 数（含首评 `again`；只学完未首评不算） |
-| `reviewed_count` | integer | 当日 `stage == review` 的已接受 study_attempt 条数（含 `again` 和最终通过；`learn`/`first_recall` 不进） |
-| `correct_rate` | number\|null | `reviewed_count == 0` 时 `null`；否则其中有效 `rating != "again"` 的占比，四舍五入（ROUND_HALF_UP）到 4 位小数；`again` 不算对，首评不进分子分母 |
+| `new_learned` | integer | 当日 `stage == first_recall` 的已接受 study_attempt 覆盖的不同 `word_id` 数（含首评 `again`；只学完未首评不算，`quick_known` 不算） |
+| `reviewed_count` | integer | 当日 `stage == review` 的已接受 study_attempt 条数（含 `again` 和最终通过；`learn`/`first_recall`/`quick_known` 不进） |
+| `correct_rate` | number\|null | `reviewed_count == 0` 时 `null`；否则其中有效 `rating != "again"` 的占比，四舍五入（ROUND_HALF_UP）到 4 位小数；`again` 不算对，首评与 `quick_known` 不进分子分母 |
 | `streak_days` | integer | §7.1 的当前连续天数（任一已接受 study_attempt，全部历史，按该时区） |
 | `mastered_count` | integer | 当前 SRS states 中 `mastery == "mastered"` 的已学词数（全史当前状态，不随当日窗口变） |
 | `computed_at` | string | 本次实时计算时刻，UTC RFC3339 毫秒 |
@@ -891,7 +894,7 @@ Query：`days` 可选整数，默认 `30`，范围 `1–365`；越界或非法 �
 
 - `points` 恰有 `days` 项，含首尾、按日期升序、连续每个本地日期；没有记录的日期也为 `new_learned:0, reviewed_count:0, correct_rate:null`。每项日指标与 §7.2 同口径。
 - `mastery_distribution` 是 `computed_at` 时的**当前**状态（不是历史求和，也不随 `days` 缩小范围），只含 SRS `states/batch` 返回的已学词（`fsrs_state != null`）：`learning`/`familiar`/`mastered` 直接取 `mastery`；`unknown` 收 `mastery == null` 或未知值；`total` 为四者之和。未学的 `new` 不在 states 里，不能凑进分布。
-- 取数走现成内部接口：`GET /srs/internal/study-attempts/export`（scope `srs:attempts:export`，固定 `until=computed_at`，从 `1970-01-01T00:00:00Z` 起分页收齐记录，见 §4.3）供日指标和 streak；取其中 `stage ∈ {review, first_recall}` 的不同 `word_id`（这两类才建有 `user_words`；只 `learn` 的没有 FSRS 状态），用 `POST /srs/internal/states/batch`（scope `srs:states:read`，每次 ≤2000 个，数字 user_id）取当前状态。**不用**已 deprecated 的 `GET /srs/internal/states/{user_id}`，也不跨库。
+- 取数走现成内部接口：`GET /srs/internal/study-attempts/export`（scope `srs:attempts:export`，固定 `until=computed_at`，从 `1970-01-01T00:00:00Z` 起分页收齐记录，见 §4.3）供日指标和 streak；取其中 `stage ∈ {review, first_recall}` 的不同 `word_id`（这两类才建有可查的 FSRS 状态；只 `learn` 的没有 FSRS 状态；`quick_known` 仅有 `skipped_at` 的 `user_words` 且 `fsrs_state` 为 null，不查），用 `POST /srs/internal/states/batch`（scope `srs:states:read`，每次 ≤2000 个，数字 user_id）取当前状态。**不用**已 deprecated 的 `GET /srs/internal/states/{user_id}`，也不跨库。
 - 两次上游调用之间可能发生并发复习：export 固定 `until`，states 是调用时的当前快照；响应不承诺跨服务事务，`computed_at` 只标生成时刻。P0 每次全历史读取是早期方案的已知代价；大规模后应由 SRS 设计聚合接口，不在 stats 保存错误时区的快照。
 
 ### 7.4 P1 GET `/stats/review/forecast`
@@ -921,7 +924,7 @@ P0 不实现；无 query，鉴权/时区同 §7.1。由当前 SRS states 的 `ne
   srs → word-service 取卡片内容 / 频段
   srs → train-service compute  （评分后算下次间隔）
   srs 首评/最终通过 compute 不可用时：fail-closed，队首不动，503 可重试（见 07）
-前端 → srs/study/learn-complete 或 srs/study/grade（返回新 StudyView）
+前端 → srs/study/learn-complete、srs/study/quick-known 或 srs/study/grade（返回新 StudyView）
 前端 → stats/today 与 stats/learning/curve
   stats → srs/internal/study-attempts/export → attempts；states/batch → mastery
 训练时（离线，GPU 机）：trainer → srs export reviews（仅实际 FSRS 迁移）→ trainer 产出 model.json → train-service 导入

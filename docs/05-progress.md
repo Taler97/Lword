@@ -1,7 +1,7 @@
 # 05 · 进度看板
 
 > **唯一事实来源。** 每次 PR 顺手改自己那一行，review 时进度自动同步，不用开会问"你做到哪了"。
-> 最后更新：2026-12-18 10:50 CST（§1.19 #74/#75/#76 已上线并完成 E2E；§1.16 阅读画布与 L2 语法拆分已部署，LLM parse 待 key；§1.18 srs v2 学习流程已上线）｜维护：两人共同
+> 最后更新：2026-12-18 21:28 CST（§1.20「秒了」已在 feat/srs-quick-known（PR #89）本地实现：srs quick-known 路由、数据层 migration/baseline、stats 接受 quick_known；本地测试通过，待 PR #89 合并、未部署。§1.19 #74/#75/#76 已上线并完成 E2E；§1.16 阅读画布与 L2 语法拆分已部署，LLM parse 待 key；§1.18 srs v2 学习流程已上线）｜维护：两人共同
 
 ## 0. 图例与"完成"的判定标准
 
@@ -215,6 +215,7 @@
 | B-19 | srs 生词本 4 条路由原为 501：`notebook_entries` 未建表；v1 40004 与 v2 冲突；read 仍用用户 token 调公开 add | srs/read P0 第 2 条验收 | A 线 owner（数据层 + service scope） | ✅ 2026-12-16 已解决：owner 批准 [srs-notebook-设计稿](../services/srs-service/design/srs-notebook-设计稿.md)；加 1 表 + 2 partial index、4 路由与 read internal service token 上线，69/69 真实验收（§1.13）。D2/D6 明确不创建学习记录/不进复习队列，原 P0「次日复习」另有缺口 |
 | B-20 | 开发期网关只监听 HTTP `:80`，nginx 未配置 CORS 响应头/OPTIONS；不同源的浏览器前端不能直接联调 | 前端远程联调、正式上线 | owner（域名、HTTPS、CORS 白名单） | ⛔ 2026-12-16 文档对齐发现，详见 §1.14；开发期走同源代理，上线前补 |
 | B-21 | 网关 `client_max_body_size 64k` 低于 read 画布契约 256KB 序列化上限，大画布经网关可能先被 nginx 413（非 JSON 信封） | 前端画布保存 | A 线网关配置 / owner | 🟡 2026-12-18 网关 client_max_body_size 已调至 256k 并 reload（§1.19）；尚未专门实测 413 |
+| B-22 | 新词「秒了」快捷动作：owner 已确认仅新词卡片右上角有按钮、正常占 N 名额、之后不再复习/不再抽到；owner 2026-12-18 说「开工」，按 Q3 请示视为批准 `skipped_at` + quick_known stage 的数据层与 stats 口径 | srs 新词体验 / 排期 | owner | 🚧 已在 feat/srs-quick-known 实现（PR #89，§1.20）；待合并、部署与真实验收 |
 
 ### 1.18 srs v2 学习流程实现（2026-12-17 本地实现；2026-12-18 已上线，见 §1.19）
 
@@ -231,6 +232,15 @@
 - **真实网关 E2E**：一次性账号验证注册/登录/刷新、无计划只读、enter → 5 次 learn-complete → first_recall（again/hard/good 边界）→ 完成、review again 回队尾、幂等重放与 409 冲突、503/90002 fail-closed 后同 operation 重试成功、today/streak/曲线/掌握分布，以及设置、词书、阅读列表和 Reader；浏览器 UI 验证 5 词完整学习、结果/完成页、Today/Progress 同步与空正确率「—」。
 - **清理与残留**：验收后按 user_id 清除 2 个账号及全部测试数据（auth_sessions 3、user_settings 2、study_attempts 71、study_plan_items 45、study_plans 3、review_records 45、user_words 25、notebook_entries 1）；清理后 accounts 0、user_settings 0、SRS 用户表 0，books 8、articles 55、service_clients 3 不变。真实语法解析待配置 key 后验收；B-20 的正式域名 / HTTPS 仍待 owner。
 
+### 1.20 「秒了」新词快捷动作实现（2026-12-18，`feat/srs-quick-known`，PR #89，本地实现，待合并部署）
+
+- **触发/范围（owner 已确认）**：四六级词书常碰到初高中已会的词；只有新词卡片右上角有「秒了」按钮；永久退出，之后不再复习也不再抽到；仍然正常计算名额（今日已记住 +1、占 N，不补抽）。设计稿 [docs/25](25-秒了-设计稿.md) 已随设计 PR #80 合并（2026-12-18）；按 D1–D8 实现。
+- **srs 行为**：新增 `POST /srs/study/quick-known {word_uid, operation_id}`，只接受当日队首 `kind=new`、`state=waiting_learn`。置 `done_remembered`、`queue_rank` 不变、`remembered_count` +1 并占 `planned_n` 名额；写 `user_words.skipped_at`（`fsrs_state`/`next_review_at` 为 null）使该词永久退出复习和新词候选；写一条 `study_attempts(stage=quick_known, rating=NULL, review_record_id=NULL)`。不调 compute、不写 FSRS/`review_records`，无 503 compute 分支；已有 `user_words` 行、非队首、状态不符、无计划/已结束/非当日及 `operation_id` 冲突为 409/10002，非法参数 400/10001；已接受 op 重放返回当日最新 StudyView，失败不占 op。不恢复旧 /skip，不做 easy/批量/撤回/补抽。
+- **数据层**：新增 [202612182115__srs__quick_known.sql](../db/migrations/202612182115__srs__quick_known.sql) 放宽 `study_attempts_stage_check`（+quick_known）与 `study_attempts_stage_rating_check`（`quick_known AND rating IS NULL`），同步 [03-svc_srs baseline](../db/baseline/03-svc_srs.sql)。临时库：旧 baseline→migration 与更新 baseline 结构签名一致（182 行），约束探针接受 quick_known+NULL、拒绝 quick_known+good；未动 B 机真库。
+- **stats 口径**：stats-service [srs.py](../services/stats-service/app/srs.py) 接受 `quick_known` 且只接受 rating null；它照常把当日算作活跃日/streak，不计 `new_learned`、`reviewed_count`、`correct_rate`、mastery，也没有单独「秒了次数」字段；states batch 仍只查 review/first_recall。
+- **文档**：docs/02 §4 加接口、状态机与导出 stage；docs/03、09、srs API/README、stats README 同步。Q4 旧 skip 描述未改（未获单独确认）：[PRD §3.1](00-PRD.md) 与 [README](../README.md) 和 [20](20-学习流程设计稿.md)/[22](22-v2学习流程-后端落地设计稿.md) 的冲突仍待清理。
+- **验证（2026-12-18，本地/临时库，未部署）**：srs 无测试库 40 PASS / 8 SKIP / 0 FAIL，临时迁移库 48 PASS / 0 SKIP / 0 FAIL（新增 4 个 quick-known 集成用例：永久退出与名额、守卫无写、并发单一接受、次日不重抽）；stats `python -m pytest -q` 120 passed（+4）。全部 Go 包与 Python 测试通过；相对链接检查 54 个文件、596 条链接、0 断链。尚未做合并后部署、真实网关 E2E 或上线验收。
+- **回滚**：按 docs/25 §4，只需撤路由/入口并回退代码，保留宽 CHECK、stats 白名单与已落库 skipped/quick_known 数据；不得删数据或缩回 CHECK。没有已接受 quick_known 行时才可按设计稿给的 SQL 恢复旧 CHECK。
 
 ## 4. 基础设施
 
