@@ -452,9 +452,9 @@ stats-service 的日指标与 streak 数据源；只读 v2 `study_attempts`，�
 | GET | `/healthz` | 探活，不查库 | 运维 | ✅ |
 | GET | `/readyz` | 就绪，含一次 DB ping | 运维 | ✅ |
 | POST | `/articles/import` | 粘贴文本导入 | P1 | ⬜ |
-| GET | `/articles/{article_uid}/grammar` | 取语法拆分整层（L2） | P2 | 🚧 已实现，待部署 |
-| POST | `/articles/{article_uid}/grammar/parse` | 对当前整句 / 整段选区调 LLM 拆分并替换相交旧项 | P2 | 🚧 已实现，待部署 |
-| DELETE | `/articles/{article_uid}/grammar/items/{item_id}` | 删除一条 L2 拆分（幂等） | P2 | 🚧 已实现，待部署 |
+| GET | `/articles/{article_uid}/grammar` | 取语法拆分整层（L2） | P2 | ✅ 2026-12-18 已部署 |
+| POST | `/articles/{article_uid}/grammar/parse` | 对当前整句 / 整段选区调 LLM 拆分并替换相交旧项 | P2 | ⚠️ 2026-12-18 已部署；未配置 LLM key，当前 502/90004，待真实解析验收 |
+| DELETE | `/articles/{article_uid}/grammar/items/{item_id}` | 删除一条 L2 拆分（幂等） | P2 | ✅ 2026-12-18 已部署 |
 
 **鉴权**：除 `/healthz`、`/readyz` 外全部要求 `Authorization: Bearer <user access token>`
 （`token_use=user`；`sub` 必须是正纯数字 user id，不接受 `u_` 前缀或旧 `access` token_use）。
