@@ -179,4 +179,4 @@ uvicorn app.main:app --port 8005
 - `tests/test_auth.py`：13 例，JWKS、scope 路由矩阵、过期/非法 token、service 角色。
 - `tests/test_store_snapshot.py`：5 例，`DbParamStore.snapshot()` 的通用/个性化读取、缺行/坏 JSON fail-closed、只读一次。
 - `tests/test_store_db.py`：7 例真实 svc_train（无 `TRAIN_TEST_DATABASE_URL` 则 skip）。
-- 2026-12-19 本地合计 **156 passed / 7 skipped（163 collected，未设真库环境变量）**；v3 实现待 PR 合并/部署。
+- 2026-12-19 本地合计 **156 passed / 7 skipped（163 collected，未设真库环境变量）**；PR #92 已合并，并随统一学习流程 v3 于 2026-12-19 上线（见 [docs/05 §1.24](../../docs/05-progress.md)）。

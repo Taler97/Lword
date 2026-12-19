@@ -1,4 +1,4 @@
-> 最后更新：2026-12-19 08:31 CST（§1.23 统一学习流程 v3 已实现、待 PR 合并；B-23 数据层在本分支落 migration/baseline，owner 已授权开工；§1.22 设计稿 v3 已随 PR #91 合并 f37bc6b；§1.21 #90 已合并 e173086、待部署；§1.20 #89 的旧新词秒了已由 v3 取代；§1.19 srs v2 已上线）｜维护：两人共同
+> 最后更新：2026-12-19 13:35 CST（§1.24 统一学习流程 v3 已上线并完成真实 E2E；PR #92 合 47b0233、前端 PR #1 合 fe8c18f；上线瞬态缺 #89 的 stage CHECK 已 13:21 热修，仓库前向 migration 待补 PR；§1.23 为上线前实现验证；§1.22 设计 PR #91 合 f37bc6b；§1.21 #90 已随 v3 上线；§1.20 #89 的旧新词秒了已由 v3 取代；§1.19 srs v2 历史）｜维护：两人共同
 
 > **唯一事实来源。** 每次 PR 顺手改自己那一行，review 时进度自动同步，不用开会问"你做到哪了"。
 
@@ -22,10 +22,10 @@
 | auth-service | A | ✅ | ✅ 3 表（`svc_auth` 于 2026-12-15 建库/建表，baseline 07 已导出） | — | 🚧 Go 核心（register/login/refresh/logout/改密/me/service-token/JWKS/authctl）+ 单测/HTTP/真库 store 用例通过；sqlc/goose 待接 | 🚧 核心接口已实现，资源服务未切 | ✅ B 机 systemd（127.0.0.1:8001）+ 开发期网关 `:80` `/auth/*` | A |
 | user-service | A | ✅ v2 Go 重写设计已合并（PR #59） | ✅ 只余 1 表 `user_settings`（已清空；旧 `users`/`current_book_id`/FK 已删除） | — 无真实数据（`u_local` 占位设置已按 owner 决定清除） | ✅ Go v2（chi+pgx）：EdDSA/JWKS、设置读写、模型状态占位；单测与真 PG/auth 集成用例通过 | ✅ 设置/内部接口真实读写，SRS 选书联调通过；模型状态为 P2 占位；旧认证路由已退役 | ✅ B 机 systemd（`user-service.service`，127.0.0.1:8002，网关 `/users/*`；见 §1.8） | A |
 | word-service | B | ✅ | ✅ 4 表（v2 重建） | ✅ 17,178 词 / 8 词书 / 71,434 例句 / 21,723 关系 / 3,713 词素 | ✅ TS/Fastify/Kysely：详情/搜索/内部接口 + EdDSA/JWKS + service scope + 统一信封；59 passed / 8 skipped（67 用例） | ✅ 已部署并与 srs 真实抽词/查词联通；网关 `/words/*` | ✅ B 机 systemd（`word-service.service`，127.0.0.1:3002，网关 `/words/*`；见 §1.9） | B |
-| srs-service | A | ✅ | ✅ baseline 10 表（v3：8 业务 + 2 回滚快照；202612190800 migration 已在临时库回放，待合并；B 机线上仍 v2 8 表） | ✅ 8 本书（v2 装载） | 🚧 统一学习流程 v3 已实现、待 PR 合并：三选一/计时、answer→detail→next、永久退出 + GET 秒杀名单、compute-batch 同批结算与午夜 sweeper；本地/临时库测试见 §1.23。线上仍 v2 | 🚧 v3 未部署/未验收；线上仍是 v2 `study/*` 与计数/streak（§1.19） | ✅ B 机 systemd（srs-service.service，127.0.0.1:8003，网关 /srs/*；见 §1.8/§1.9/§1.13、§1.19）；2026-12-18 v2 已上线，v3 未部署 | A |
-| train-service | A | ✅ | ✅ 3 表 | ✅ `fsrs_params_universal` v1（FSRS-6 / 21 权重） | ✅ FSRS-6 + compute/params + compute-batch、switch/import + EdDSA 服务鉴权；156 passed / 7 skipped（无库），compute-batch 严格参数快照 fail-closed；v3 待 PR 合并 | ✅ 真实复习提交触发 compute 并推进间隔；写入接口生产已关闭（403/40005） | ✅ B 机 systemd（`train-service.service`，127.0.0.1:8005；仅回环，不经网关；见 §1.9） | A |
+| srs-service | A | ✅ | ✅ baseline 10 表（v3：8 业务 + 2 回滚快照；2026-12-19 已应用 202612190800，B 机 10 表；stage CHECK 已热修，回补 migration 待 PR） | ✅ 8 本书（v2 装载） | ✅ 统一学习流程 v3 已上线（2026-12-19）：三选一/计时、answer→detail→next、永久退出 + GET 秒杀名单、compute-batch 同批结算与午夜 sweeper；生产 E2E 见 §1.24 | ✅ v3 线上可用（§1.24）；旧 learn-complete/grade/quick-known POST 已退役 | ✅ B 机 systemd（srs-service.service，127.0.0.1:8003，网关 /srs/*；见 §1.8/§1.9/§1.13、§1.19）；2026-12-18 v2、2026-12-19 13:12 CST v3 已上线（§1.24） | A |
+| train-service | A | ✅ | ✅ 3 表 | ✅ `fsrs_params_universal` v1（FSRS-6 / 21 权重） | ✅ FSRS-6 + compute/params + compute-batch、switch/import + EdDSA 服务鉴权；156 passed / 7 skipped（无库），compute-batch 严格参数快照 fail-closed；2026-12-19 已随 v3 上线（§1.24） | ✅ compute-batch 已随 v3 上线（§1.24）；真实复习提交触发 compute 并推进间隔；写入接口生产已关闭（403/40005） | ✅ B 机 systemd（`train-service.service`，127.0.0.1:8005；仅回环，不经网关；见 §1.9） | A |
 | read-service | B | ✅ | ✅ 5 表（`articles` 加 `author`/`source_url`/`license`；新增 `grammar_parse_cache`、`user_article_grammar_items`，baseline/migration 已回放） | ✅ 55 篇公版文章（4 级） | ✅ TS/Fastify/Kysely：8 P0 接口 + 3 条 L2 语法接口 + EdDSA/JWKS + service token + 统一信封/降级；113 passed / 6 skipped（119 用例），typecheck/build 通过；阅读画布与语法前端在 `apps/reader` | ✅ 8/8 接口真实可用；生词本改走 srs internal add 并经网关验收（69/69，§1.13；D2/D6 不进入复习队列，原始 P0 第2条仍不称全通过）。语法拆分与阅读画布 2026-12-18 已上线并做浏览器验收；语法 parse 因未配置 LLM key 尚待真实验收（§1.19） | ✅ B 机 systemd（`read-service.service`，127.0.0.1:3003，网关 `/read/*`；旧 8010 实例已替换；见 §1.9/§1.13；§1.16 新版本 2026-12-18 已上线（§1.19）） | B |
-| stats-service | A | ✅ P0 设计已合并（[设计稿](../services/stats-service/design/stats-service-设计稿.md)；docs/02 §7 字段级定义） | ✅ 1 表（P0 不读不写，见 docs/03 §6） | — | ✅ Python 3.12 / FastAPI + asyncpg：日指标/streak 改读 SRS v2 `study_attempts` 导出，121 passed（含 v3 first_recall easy、缺当前状态口径，待 PR 合并），2026-12-18 已部署并 E2E（§1.19） | ✅ v2 统计口径已生效；stats client 已改为 `srs:attempts:export`（1 行 UPDATE，2026-12-18） | ✅ B 机 systemd（`stats-service.service`，127.0.0.1:8004，网关 `/stats/*`；见 §1.10）；2026-12-18 v2 已上线（§1.19） | A |
+| stats-service | A | ✅ P0 设计已合并（[设计稿](../services/stats-service/design/stats-service-设计稿.md)；docs/02 §7 字段级定义） | ✅ 1 表（P0 不读不写，见 docs/03 §6） | — | ✅ Python 3.12 / FastAPI + asyncpg：日指标/streak 改读 SRS v2 `study_attempts` 导出，121 passed（含 v3 first_recall easy、缺当前状态口径），已随统一 v3 上线（§1.24） | ✅ v3 统计口径已生效（§1.24）；stats client 已改为 `srs:attempts:export`（1 行 UPDATE，2026-12-18） | ✅ B 机 systemd（`stats-service.service`，127.0.0.1:8004，网关 `/stats/*`；见 §1.10）；2026-12-18 v2、2026-12-19 v3 已上线（§1.24） | A |
 
 > 负责人按 [04-dev-handbook.md](04-dev-handbook.md) 第 1 节填的 A/B 代号，**请两位确认后替换成名字**。
 
@@ -214,8 +214,8 @@
 | B-19 | srs 生词本 4 条路由原为 501：`notebook_entries` 未建表；v1 40004 与 v2 冲突；read 仍用用户 token 调公开 add | srs/read P0 第 2 条验收 | A 线 owner（数据层 + service scope） | ✅ 2026-12-16 已解决：owner 批准 [srs-notebook-设计稿](../services/srs-service/design/srs-notebook-设计稿.md)；加 1 表 + 2 partial index、4 路由与 read internal service token 上线，69/69 真实验收（§1.13）。D2/D6 明确不创建学习记录/不进复习队列，原 P0「次日复习」另有缺口 |
 | B-20 | 开发期网关只监听 HTTP `:80`，nginx 未配置 CORS 响应头/OPTIONS；不同源的浏览器前端不能直接联调 | 前端远程联调、正式上线 | owner（域名、HTTPS、CORS 白名单） | ⛔ 2026-12-16 文档对齐发现，详见 §1.14；开发期走同源代理，上线前补 |
 | B-21 | 网关 `client_max_body_size 64k` 低于 read 画布契约 256KB 序列化上限，大画布经网关可能先被 nginx 413（非 JSON 信封） | 前端画布保存 | A 线网关配置 / owner | 🟡 2026-12-18 网关 client_max_body_size 已调至 256k 并 reload（§1.19）；尚未专门实测 413 |
-| B-22 | 新词「秒了」快捷动作（#89 历史实现）：owner 已确认仅新词卡片右上角有按钮、正常占 N 名额、之后不再复习/不再抽到；owner 2026-12-18 说「开工」，按 Q3 请示视为批准 `skipped_at` + quick_known stage 的数据层与 stats 口径 | srs 新词体验 / 排期 | owner | 🚧 PR #89 已合并（62f7394，§1.20），待部署与真实验收；仅新词限制已被 [26 · 统一学习流程](26-统一学习流程设计稿.md)（§1.22，已合 #91）取代——v3 恢复永久退出并扩展到所有词，另加秒杀名单，实现见 §1.23 |
-| B-23 | **统一学习流程 v3 的数据层改动**：`study_plan_items.state` 5→3 并改 CHECK、删 `kind` 及其 CHECK；`study_plans` 删 `initial_review_count` / `initial_new_count`；`study_attempts` 新增可空 `choice` / `elapsed_ms`、choice+用时→rating 与 10s 特例的 CHECK、`idx_sa_pending`（排除 instant）并放宽 `first_recall` 允许 `easy`；stats 的 rating 白名单需允许 first_recall easy（无结构改）。另加 `GET /srs/quick-known` 秒杀名单与 plan 时区次日 00:00 的 sweeper。还需 migration、[03 baseline](../db/baseline/03-svc_srs.sql) 同步与历史 state 迁移，见 [26 §2.8](26-统一学习流程设计稿.md)。 | srs-service、stats-service、学习前端、实施排期 | owner 已授权实现 | 🚧 owner 2026-12-19 说「开始实现吧已经合并了」= 批准按已合并设计开工；本分支已写 [migration](../db/migrations/202612190800__srs__unified_study_flow.sql) + [baseline](../db/baseline/03-svc_srs.sql)，临时库回放通过，待实现 PR 评审合并；未应用 B 机 |
+| B-22 | 新词「秒了」快捷动作（#89 历史实现）：owner 已确认仅新词卡片右上角有按钮、正常占 N 名额、之后不再复习/不再抽到；owner 2026-12-18 说「开工」，按 Q3 请示视为批准 `skipped_at` + quick_known stage 的数据层与 stats 口径 | srs 新词体验 / 排期 | owner | ✅ PR #89 已合并（62f7394，§1.20），并随统一 v3 于 2026-12-19 上线（§1.24）；仅新词限制已被 [26 · 统一学习流程](26-统一学习流程设计稿.md)（§1.22，已合 #91）取代——v3 恢复永久退出并扩展到所有词，另加秒杀名单，实现见 §1.23/§1.24 |
+| B-23 | **统一学习流程 v3 的数据层改动**：study_plan_items.state 5→3 并改 CHECK、删 kind 及其 CHECK；study_plans 删 initial_review_count / initial_new_count；study_attempts 新增可空 choice / elapsed_ms、choice+用时→rating 与 10s 特例的 CHECK、idx_sa_pending（排除 instant）并放宽 first_recall 允许 easy；stats 的 rating 白名单需允许 first_recall easy（无结构改）。另加 GET /srs/quick-known 秒杀名单与 plan 时区次日 00:00 的 sweeper。见 [26 §2.8](26-统一学习流程设计稿.md)。 | srs-service、stats-service、学习前端、实施排期 | owner 已授权实现 | ✅ owner 2026-12-19 说「开始实现吧已经合并了」= 批准按已合并设计开工；[migration](../db/migrations/202612190800__srs__unified_study_flow.sql) + [baseline](../db/baseline/03-svc_srs.sql) 已随 PR #92 合并并应用于 B 机（10 表，回放 + 生产 E2E 见 §1.24）。上线暴露直切遗漏 #89 的 stage_check，13:21 已生产热修；仓库前向回补 [202612191330__srs__quick_known_stage_check.sql](../db/migrations/202612191330__srs__quick_known_stage_check.sql) 待修复 PR 合并、不改 baseline |
 
 ### 1.18 srs v2 学习流程实现（2026-12-17 本地实现；2026-12-18 已上线，见 §1.19）
 
@@ -232,7 +232,7 @@
 - **真实网关 E2E**：一次性账号验证注册/登录/刷新、无计划只读、enter → 5 次 learn-complete → first_recall（again/hard/good 边界）→ 完成、review again 回队尾、幂等重放与 409 冲突、503/90002 fail-closed 后同 operation 重试成功、today/streak/曲线/掌握分布，以及设置、词书、阅读列表和 Reader；浏览器 UI 验证 5 词完整学习、结果/完成页、Today/Progress 同步与空正确率「—」。
 - **清理与残留**：验收后按 user_id 清除 2 个账号及全部测试数据（auth_sessions 3、user_settings 2、study_attempts 71、study_plan_items 45、study_plans 3、review_records 45、user_words 25、notebook_entries 1）；清理后 accounts 0、user_settings 0、SRS 用户表 0，books 8、articles 55、service_clients 3 不变。真实语法解析待配置 key 后验收；B-20 的正式域名 / HTTPS 仍待 owner。
 
-### 1.20 「秒了」新词快捷动作实现（2026-12-18，`feat/srs-quick-known`，PR #89，已合并 62f7394，待部署）
+### 1.20 「秒了」新词快捷动作实现（2026-12-18，feat/srs-quick-known，PR #89，已合并 62f7394；已由 v3 取代，见 §1.24）
 
 - **触发/范围（owner 已确认）**：四六级词书常碰到初高中已会的词；只有新词卡片右上角有「秒了」按钮；永久退出，之后不再复习也不再抽到；仍然正常计算名额（今日已记住 +1、占 N，不补抽）。设计稿 [docs/25](25-秒了-设计稿.md) 已随设计 PR #80 合并（2026-12-18）；按 D1–D8 实现。
 - **srs 行为**：新增 `POST /srs/study/quick-known {word_uid, operation_id}`，只接受当日队首 `kind=new`、`state=waiting_learn`。置 `done_remembered`、`queue_rank` 不变、`remembered_count` +1 并占 `planned_n` 名额；写 `user_words.skipped_at`（`fsrs_state`/`next_review_at` 为 null）使该词永久退出复习和新词候选；写一条 `study_attempts(stage=quick_known, rating=NULL, review_record_id=NULL)`。不调 compute、不写 FSRS/`review_records`，无 503 compute 分支；已有 `user_words` 行、非队首、状态不符、无计划/已结束/非当日及 `operation_id` 冲突为 409/10002，非法参数 400/10001；已接受 op 重放返回当日最新 StudyView，失败不占 op。不恢复旧 /skip，不做 easy/批量/撤回/补抽。
@@ -242,7 +242,7 @@
 - **验证（2026-12-18，本地/临时库，未部署）**：srs 无测试库 40 PASS / 8 SKIP / 0 FAIL，临时迁移库 48 PASS / 0 SKIP / 0 FAIL（新增 4 个 quick-known 集成用例：永久退出与名额、守卫无写、并发单一接受、次日不重抽）；stats `python -m pytest -q` 120 passed（+4）。全部 Go 包与 Python 测试通过；相对链接检查 54 个文件、596 条链接、0 断链。尚未做合并后部署、真实网关 E2E 或上线验收。
 - **回滚**：按 docs/25 §4，只需撤路由/入口并回退代码，保留宽 CHECK、stats 白名单与已落库 skipped/quick_known 数据；不得删数据或缩回 CHECK。没有已接受 quick_known 行时才可按设计稿给的 SQL 恢复旧 CHECK。
 
-### 1.21 后端审查 1–10、12 号修复实现（2026-12-18，整合 PR #90，已合并 e173086，待部署）
+### 1.21 后端审查 1–10、12 号修复实现（2026-12-18，整合 PR #90，已合并 e173086；随统一 v3 于 2026-12-19 上线）
 
 - **依据与拆分**：按已合并的 [24 设计稿](24-后端审查1-10-12号修复设计稿.md)（PR #81）分服务实现后，按 owner 要求整合为单个 PR #90（分支 `fix/backend-review-1-12`）。原 6 个实现 PR #87 auth（#1 #2）、#82 srs（#4）、#83 word（#3、#10/#12 word 侧）、#84 train（#5 #6）、#85 read（#10/#12 read 侧）、#86 apps/reader（#7 #8 #9）已关闭并各留指路评论。
 - **范围**：auth 时间入参归一 UTC，会话吊销写路径按账号行串行；srs 按请求头时区当地日取今日计划；train 导入落真实 store 并按 FSRS-6 bounds 逐项校验 21 个权重；word 关系反查补齐对称关系、并发信号量 finally 归还、传输层解析错误映射；read 归还并发信号量并映射解析错误；reader 无画布时保留阅读壳、加载失败可重试、自动保存串行补发最新修订并在卸载前 flush。
@@ -257,9 +257,9 @@
 - **数据层与影响面**：见 [26 §2.6](26-统一学习流程设计稿.md)（compute-batch 契约）、§2.8（数据层）与 §3–§5（影响面/回滚/验收）。数据层登记为 B-23：`study_plan_items.state` 5→3、删 `kind` / 初始计数，`study_attempts.choice/elapsed_ms` 按 choice 与用时阈值映射 rating 的 CHECK、待结部分索引（排除 instant）；`user_words` / `review_records` 结构不改，`first_recall` 白名单需接受 `easy`。还新增 `GET /srs/quick-known` 名单与当地次日 00:00 的 sweeper（非结构改）。owner 2026-12-19 已授权按该设计开工，数据层授权与实施见 §1.23。**设计 PR #91 无代码、migration、baseline 或 seed 改动**，不改变当时线上流程。
 - **设计合入时线上状态**：§1.20 的 #89（62f7394）与 §1.21 的 #90（e173086）已合并、未部署，线上仍是 v2；实现分支见 §1.23，部署前不改线上。
 
-### 1.23 统一学习流程 v3 实现（2026-12-19，feat/srs-unified-study-flow，待 PR 合并）
+### 1.23 统一学习流程 v3 实现（2026-12-19，feat/srs-unified-study-flow，PR #92 已合并 47b0233；2026-12-19 已上线，见 §1.24）
 
-- **依据与范围**：按已合并的 [26 · 统一学习流程设计稿 v3](26-统一学习流程设计稿.md) 实现 srs / train / stats 改造；owner 2026-12-19 说「开始实现吧已经合并了」= 批准开工并授权 B-23 数据层。本分支只完成实现、文档与本地/临时库验证，待实现 PR 评审合并；**未合并前线上仍是 v2**，未部署 B 机。
+- **依据与范围**：按已合并的 [26 · 统一学习流程设计稿 v3](26-统一学习流程设计稿.md) 实现 srs / train / stats 改造；owner 2026-12-19 说「开始实现吧已经合并了」= 批准开工并授权 B-23 数据层。实现 PR #92 已合并（47b0233），并于 2026-12-19 上线、通过真实网关验收（§1.24）；以下保留合并前本地/临时库验证记录。
 - **srs 学习流程**：所有词同一流程 `waiting_answer → showing_detail → done`。`StudyView` 改为 `timing`（10000 / 2000 / 5000 毫秒常量）+ `current_head.phase`，不再返回 `remembered_count` / 初始计数 / `stage` / `state` / `queue_rank`。`POST /srs/study/answer {word_uid,choice,elapsed_ms,operation_id}` 三选一：`instant` 永久退出、`unknown`→again、`known` <2s→easy、2–<5s→good、≥5s→hard；10 秒到点不自动提交，之后 `known`→easy、`unknown`→again；`POST /srs/study/next {word_uid}` 只把详情确认成 `done`，永不 compute。旧 `learn-complete` / `grade` / `quick-known` POST 同版退役。
 - **秒了与秒杀名单**：`instant` 可对所有词使用，仍计当天完成一项。事务内写 `study_attempts(stage=quick_known, rating NULL, choice=instant, elapsed_ms, review_record_id NULL)`，清 `user_words` 的 FSRS 状态/计数并写 `skipped_at`（已有行保留原 `book_uid`），不写 `review_records`、不调 compute。新增 `GET /srs/quick-known` 分页名单（`skipped_at DESC, word_uid DESC`，经 word-service 批量补 `WordRef`，只读、不可移出）；word-service 不可达返回 503/90002。
 - **批次 compute**：正常 `answer` 只写 pending attempt（`choice=unknown|known` 且 `review_record_id IS NULL`），`next` 不触发 compute。使 `answered_count == total_items` 的最后一条 answer 在同一事务内把本计划全部 pending attempts 一次 `POST /train/fsrs/compute-batch`（≤50 条），成功才写 `review_records`、回填 `review_record_id`、更新 `user_words`；失败 503/90002 整条 answer 回滚，可同 `operation_id` 重试。部分完成由常驻午夜 sweeper 在**计划时区**次日 00:00 交已完成子批，`enter` 到期补结兜底；0 完成 / 全秒了 / 只有 instant 不发空批。`reviewed_at` 取 attempt 的 UTC 创建时间，首评 `next_review_at` 取计划当地次日的 00:00。
@@ -267,21 +267,29 @@
 - **stats**：`first_recall` rating 白名单加入 `easy`，更新会拒绝 easy 的旧测试并补回归；`states/batch` 缺少无当前 FSRS 状态的词（pending first_recall 尚无 `user_words`，或历史已学词后秒了清空状态）不再判 502/坏包——合法省略，仅不计 `mastery_distribution`；计分公式、`quick_known` 只计活跃/streak 不计已学与正确率的口径不变。
 - **数据层（B-23）**：新增 [202612190800__srs__unified_study_flow.sql](../db/migrations/202612190800__srs__unified_study_flow.sql)，同步 [03-svc_srs.sql baseline](../db/baseline/03-svc_srs.sql)：`study_plan_items.state` 五值→三值、删 `kind` 及两个 CHECK；`study_plans` 删两个 initial 计数字段；`study_attempts` 加 `choice` / `elapsed_ms` 及映射 CHECK、放宽 `first_recall` 允许 `easy`、新增排除 instant 的 `idx_sa_pending`；`user_words` / `review_records` 结构不改。旧 `skipped_at` 沿用；临时库「旧 baseline→migration」与新 baseline 回放通过后删除临时库。
 - **审查修正**：跨时区进入新当地日时，待结正常 attempt 的词被排除出复选/抽词候选，避免重复抽中 pending first_recall 导致后来永久 503；`StudyReviewCandidates` 与 `StudyUnavailableWordUIDs` 同步排除 pending。stats 缺状态误判与 train 参数快照另见上两条。
-- **验证（本地/临时库，未部署）**：srs 真库 `go test -json ./... -count=1` 全包通过：**54 个顶层测试 PASS / 0 SKIP / 0 FAIL**（含子测试 137 个 pass），config / domain / httpapi / repo / service 全绿（service 含学习集成用例与跨时区用例）；stats `121 passed`；train `156 passed / 7 skipped`（未设真库 DSN 时跳过 store 真库用例）；全量相对链接检查 55 文件 / 674 链接 / 0 断链；`git diff --check` 通过。
+- **验证（2026-12-19 上线前，本地/临时库）**：srs 真库 `go test -json ./... -count=1` 全包通过：**54 个顶层测试 PASS / 0 SKIP / 0 FAIL**（含子测试 137 个 pass），config / domain / httpapi / repo / service 全绿（service 含学习集成用例与跨时区用例）；stats `121 passed`；train `156 passed / 7 skipped`（未设真库 DSN 时跳过 store 真库用例）；全量相对链接检查 55 文件 / 674 链接 / 0 断链；`git diff --check` 通过。
 - **未做/下一道门槛**：实现 PR 评审合并；合并后再走部署审批与真实网关验收；不自动合并、不部署，不改 B 机。前端三选一与秒杀名单页尚未接入（另线）。
+
+### 1.24 统一学习流程 v3 上线与验收（2026-12-19，已部署）
+
+- **发布与数据层**：owner 批准后按 [26 §3](26-统一学习流程设计稿.md) 顺序发布 main 47b0233（后端，含 PR #92）与独立前端 fe8c18f（前端仓库 PR #1）：train 13:10:39 CST、stats 13:11:01 CST 先行，13:12:28–30 CST 切 srs /opt/srs-service/srsd 并同批替换 /opt/app；srs `/healthz` `/readyz` 200，8 个 systemd 单元 active。切换前备份在 B 机 `/root/rtw-rollout-20261219/backup/`（pg_dump + schema + 旧文件），临时库恢复校验通过；at-cutover 再备份。应用 [202612190800__srs__unified_study_flow.sql](../db/migrations/202612190800__srs__unified_study_flow.sql) 后 svc_srs 10 表：items130 从旧五态映射为 done52 / waiting_answer78，attempts160 的 choice/elapsed 均 NULL，review_records52、user_words52 不变，backup_items130 / backup_plans8，idx_sa_pending 存在。
+- **上线瞬态缺陷与回补**：v2→v3 直切未单独应用 #89 的 [202612182115__srs__quick_known.sql](../db/migrations/202612182115__srs__quick_known.sql)，生产 `study_attempts_stage_check` 仍只允许 review/first_recall/learn；首条 instant answer 因此 500/90001（SQLSTATE 23514）。13:21:14 CST 只热修该 CHECK 为四值（不改数据），随后回归通过。仓库补前向 migration [202612191330__srs__quick_known_stage_check.sql](../db/migrations/202612191330__srs__quick_known_stage_check.sql)；临时库回放旧 v2 baseline → v3 migration 后复现 23514，应用该文件后接受 `quick_known`/instant 与 `first_recall`/easy（回滚探针行后 attempts=0），临时库已删；此回补待 PR 合并，baseline 已正确无需改。
+- **真实网关 E2E · Plan A（20 词）**：新 plan（Asia/Shanghai，local_date 2026-12-19，planned_n=total=20）按 20 条答案覆盖三选一/边界：unknown/again 5、known/easy 5、known/good 4、known/hard 5、instant 1。最后一条 answer 触发一次 compute-batch（19 条，一次结算），得 attempts20、review_records19、user_words20、skipped1；record 19 条均 hint none、reviewed_at=attempt.created_at、state_before NULL；首评 next_review_at 全为计划次日当地 00:00（DB 2026-12-19 16:00:00 UTC）。instant 词 w_00002033（kingdom）清空 FSRS 且 skipped，GET /srs/quick-known 第 1 页 total1、越界空、page=0 400/10001；同 op 同载荷重放、异 choice 409/10002、末次 next closed/head null、之后重放返回最新 closed 视图均通过。
+- **真实网关 E2E · Plan B（部分完成 + 午夜 sweeper）**：把测试 plan 的 local_date 回拨到昨日，建立 2 个到期 review + 3 个新词的 5 词计划，完成 3 条答案（review easy、first_recall easy、quick_known instant）且不就最后一词触发整批。到计划时区次日 00:00（测试时钟）后不调用 enter，常驻 sweeper 自动提交已完成 pending 子批：records=2（review/easy、first_recall/easy），3 项 done、未答的 2 项保持 waiting_answer，未伪造 done；reviewed_at 均取 attempt.created_at。随后 stats today 返回 new_learned20、reviewed_count1、correct_rate1.0、streak_days1、mastered0，curve mastery total19（learning14、familiar5），缺当前 FSRS 状态的历史词不再 502。
+- **清理与结论**：一次性测试账号 uid28 及 SRS/SVC_USER/SVC_STATS/SVC_AUTH 测试行按归属清理，清理后全局计数恢复 plans8/items130/attempts160/review_records52/user_words52、orphan_plan_items0；8 单元 active，stats `/readyz` 200。真实生产 Plan C（0 完成不提交）未单独跑，由单元/集成测试覆盖。统一 v3 上线完成，后续回补 migration 走独立修复 PR（不自行合并）。
 
 ## 4. 基础设施
 
 | 项 | 状态 | 证据 |
 |---|---|---|
 | 库 + 服务角色 | ✅ | 7 库 7 角色已建（`svc_auth` 于 2026-12-15 建库/建表）；已分别验证跨库连接被拒；口令在 `.local/db-credentials.tsv`（gitignore） |
-| 表结构版本化 | ✅ | [db/baseline/](../db/baseline/) 7 份快照 + 角色创建脚本（含 `07-svc_auth.sql`，2026-12-15 B 机建库）；B 机 `svc_word` 4 表 / `svc_srs` 5 表（2026-12-16 加 `notebook_entries`：migration + baseline 同步）；2026-12-18 B 机已应用迁移，`svc_srs` 为 8 表（新增 study_plans/study_plan_items/study_attempts 的 migration 与 baseline）；`svc_user` 于 2026-12-16 清理为仅 `user_settings` 1 张空表，旧 `users`/`current_book_id`/FK 已删除 |
+| 表结构版本化 | ✅ | [db/baseline/](../db/baseline/) 7 份快照 + 角色创建脚本（含 `07-svc_auth.sql`，2026-12-15 B 机建库）；B 机 `svc_word` 4 表 / `svc_srs` 5 表（2026-12-16 加 `notebook_entries`：migration + baseline 同步）；2026-12-18 B 机已应用迁移，`svc_srs` 为 8 表（新增 study_plans/study_plan_items/study_attempts 的 migration 与 baseline）；`svc_user` 于 2026-12-16 清理为仅 `user_settings` 1 张空表，旧 `users`/`current_book_id`/FK 已删除；2026-12-19 统一 v3 migration 后 B 机 `svc_srs` 为 10 表（8 业务 + 2 回滚快照，见 §1.24） |
 | FSRS 冷参数 | ✅ | `svc_train` 以自己角色执行 [seeds/01](../seeds/01_fsrs_params_universal.sql)，重复执行仍为 1 行 |
 | 词表分档 | ✅ | v2 装载 17,178 词，`freq_band` 按 `freq_rank` 分档（rank≤3000 / ≤5000 / 其余），见 [16](16-数据装载决策.md) §1.5；旧 6000 词重切 SQL（[seeds/02](../seeds/02_word_freq_band.sql)）保留为历史 |
 | 技术栈（**按服务定**） | ✅ | 全部定稿：Python（train / trainer / stats）、Go（auth / user / srs）、TypeScript（word / read）；见 [技术栈选定.md](../技术栈选定.md) 与 §4.1 |
 | 训练部署形态 | ⬜ | 计划：离线 trainer 跑 GPU 机，P2 落地；B 机不跑训练（内存不够） |
 | B 机容器 | ⬜ | `docker ps` 为空 |
-| 代码部署 | ✅ | auth/user/srs/word/read/train/stats 七个服务已部署 B 机（systemd + 回环 `8001`/`8002`/`8003`/`3002`/`3003`/`8005`/`8004`）；开发期网关 `retain-gateway` 已上线（`:80`，`/auth/*`→8001、`/users/*`→8002、`/srs/*`→8003、`/words/*`→3002、`/read/*`→3003、`/stats/*`→8004；各 `/internal/*` 与 `/auth/healthz`、`/words/healthz|readyz` 为 403；train 仅回环不暴露；其余 → gift-web 8090）。stats P0 验收见 §1.10；2026-12-16 生词本 migration 与 srs/read 新版已上线，见 §1.13；2026-12-18 #74/#75/#76 上线，新增 /opt/app、/opt/reader、/app/*、/reader/*，见 §1.19。 |
+| 代码部署 | ✅ | auth/user/srs/word/read/train/stats 七个服务已部署 B 机（systemd + 回环 `8001`/`8002`/`8003`/`3002`/`3003`/`8005`/`8004`）；开发期网关 `retain-gateway` 已上线（`:80`，`/auth/*`→8001、`/users/*`→8002、`/srs/*`→8003、`/words/*`→3002、`/read/*`→3003、`/stats/*`→8004；各 `/internal/*` 与 `/auth/healthz`、`/words/healthz|readyz` 为 403；train 仅回环不暴露；其余 → gift-web 8090）。stats P0 验收见 §1.10；2026-12-16 生词本 migration 与 srs/read 新版已上线，见 §1.13；2026-12-18 #74/#75/#76 上线，新增 /opt/app、/opt/reader、/app/*、/reader/*，见 §1.19；2026-12-19 统一学习流程 v3 与独立前端已上线（§1.24）。 |
 | 迁移工具 | 🟡 | 已随技术栈定：Python→Alembic、Go→goose、TypeScript→node-pg-migrate；当前仍手写 SQL + 定期 squash，流程见 [db/README.md](../db/README.md) |
 
 ### 4.1 各服务技术栈
@@ -295,9 +303,9 @@
 | trainer（离线，GPU 机） | Python（PyTorch） | ✅ 已定 |
 | user-service | Go（chi + pgx） | ✅ v2 已部署 B 机（旧 Python 已删；见 §1.8） |
 | word-service | TypeScript（Node.js + Fastify + zod + Kysely） | ✅ 已部署 B 机（见 §1.9） |
-| srs-service | Go（chi + pgx） | ✅ v2 Go 已部署 B 机（§1.13）；✅ v2 学习流程 2026-12-18 已上线（§1.19） |
+| srs-service | Go（chi + pgx） | ✅ v2 Go 已部署 B 机（§1.13）；✅ 统一学习流程 v3 2026-12-19 已上线（§1.24） |
 | read-service | TypeScript（Node.js 22 + Fastify + zod + Kysely） | ✅ 已部署 B 机；生词本已接 srs internal add（§1.13；D2/D6 不进入复习队列） |
-| stats-service | Python（FastAPI + asyncpg） | ✅ P0 已实现并部署 B 机（127.0.0.1:8004，网关 `/stats/*`；109 passed；见 §1.10）；✅ v2 口径 116 passed、2026-12-18 已上线（§1.19） |
+| stats-service | Python（FastAPI + asyncpg） | ✅ P0 已实现并部署 B 机（127.0.0.1:8004，网关 `/stats/*`；109 passed；见 §1.10）；✅ v2 口径 116 passed、2026-12-18 已上线（§1.19）；✅ v3 口径 121 passed、2026-12-19 已上线（§1.24） |
 | auth-service | Go（chi + pgx/sqlc） | ✅ 已定（Go 核心已实现，sqlc/goose 待接） |
 
 **不要求全栈统一**：跨服务只走 HTTP，语言不一致不影响协作，但字段格式必须严格按 [02-api-contract.md](02-api-contract.md)。

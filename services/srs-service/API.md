@@ -1,6 +1,6 @@
 # srs-service API（统一学习流程 v3）
 
-> 给调用方看的服务速查。字段唯一权威是 [docs/02-api-contract.md](../../docs/02-api-contract.md) §4；流程依据 [26 · 统一学习流程设计稿](../../docs/26-统一学习流程设计稿.md)。2026-12-19 的实现分支已改为 v3：所有词同一条「三选一 → 单词详细页 → 下一个」流程，秒了是永久退出旁路并进入秒杀名单；旧 v2 的五态、`learn-complete` / `grade` / 旧 `quick-known` POST 同版退役。分支待 PR 合并，未部署；线上仍是 v2。
+> 给调用方看的服务速查。字段唯一权威是 [docs/02-api-contract.md](../../docs/02-api-contract.md) §4；流程依据 [26 · 统一学习流程设计稿](../../docs/26-统一学习流程设计稿.md)。2026-12-19 已上线 v3（PR #92 / 47b0233，见 [docs/05 §1.24](../../docs/05-progress.md)）：所有词同一条「三选一 → 单词详细页 → 下一个」流程，秒了是永久退出旁路并进入秒杀名单；旧 v2 的五态、`learn-complete` / `grade` / 旧 `quick-known` POST 同版退役。
 
 - 前缀：`/srs`；默认监听 `:8003`（`SRS_LISTEN_ADDR`）。健康检查 `GET /healthz`（存活）与 `GET /readyz`（PostgreSQL 可用，失败 503）在根路径。
 - 用户路由：`Authorization: Bearer <auth-service user access token>`；服务端按已验签的数值 `sub` 取 `user_id`。`X-User-TZ` 可带，缺省/非法回退 `SRS_DEFAULT_TZ`（`Asia/Shanghai`）。
