@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 import uuid
 from contextlib import asynccontextmanager
@@ -21,12 +22,12 @@ from typing import Literal
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app import db as dbm
 from app import auth
 from app import fsrs
-from app.store import STORE, get_store, param_write_enabled
+from app.store import STORE, ParamsUnavailableError, get_store, param_write_enabled
 
 logging.basicConfig(level=os.environ.get("TRAIN_LOG_LEVEL", "INFO").upper())
 log = logging.getLogger("train.main")
@@ -97,6 +98,44 @@ class ComputeRequest(BaseModel):
 
 class CurveRequest(ComputeRequest):
     pass
+
+
+class ComputeBatchItem(BaseModel):
+    """One independent item in a batch; no choice=instant item is ever sent."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    item_id: str = Field(min_length=1, max_length=200, description="调用方的不透明关联 id，批内唯一")
+    word_id: int | str | None = None
+    rating: Literal["again", "hard", "good", "easy"]
+    hint_level: Literal["none", "l1", "l2", "l3"] = "none"
+    stability: float | None = None
+    difficulty: float | None = None
+    elapsed_days: int | None = None
+    reviewed_at: datetime | None = None
+
+    @field_validator("item_id")
+    @classmethod
+    def _item_id_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("item_id 不能为空")
+        return value
+
+    @field_validator("stability", "difficulty")
+    @classmethod
+    def _finite_number(cls, value: float | None) -> float | None:
+        if value is not None and not math.isfinite(value):
+            raise ValueError("stability/difficulty 必须是有限数值")
+        return value
+
+
+class ComputeBatchRequest(BaseModel):
+    """Batch compute: same semantics as single compute, at most one plan per call."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: int | str
+    items: list[ComputeBatchItem] = Field(min_length=1, max_length=50)
 
 
 class ParamsRequest(BaseModel):
@@ -232,6 +271,62 @@ async def compute(body: ComputeRequest) -> dict:
             "params_version": await store.version_of(user_id),
         }
     )
+
+
+@app.post("/train/fsrs/compute-batch")
+async def compute_batch(body: ComputeBatchRequest) -> dict:
+    """Compute one plan's pending attempts in one call.
+
+    Parameters are loaded once per user and the same FSRS function is applied
+    in request order. Any validation error rejects the whole batch; nothing is
+    persisted here and callers can safely retry the same request.
+    """
+    try:
+        user_id = _user_id(body.user_id)
+        grades = [_grade_of(item.rating) for item in body.items]
+    except fsrs.FSRSInputError as exc:
+        return bad(str(exc))
+
+    seen: set[str] = set()
+    for item in body.items:
+        if item.item_id in seen:
+            return bad(f"items 中 item_id 重复：{item.item_id}")
+        seen.add(item.item_id)
+        if item.stability is not None and item.elapsed_days is None:
+            return bad("给了 stability 就必须给 elapsed_days")
+
+    try:
+        # One snapshot for params + metadata: no mixed reads across a switch, and
+        # missing/corrupt parameter data fails closed instead of using defaults.
+        params, model_kind, params_version = await store.snapshot(user_id)
+    except ParamsUnavailableError as exc:
+        log.error("compute-batch 参数不可用 user=%s: %s", user_id, exc)
+        return JSONResponse(
+            status_code=500,
+            content={"code": ERR_INTERNAL, "message": "FSRS 参数不可用", "data": None},
+        )
+    results: list[dict] = []
+    for item, grade in zip(body.items, grades):
+        try:
+            result = fsrs.compute(
+                stability=item.stability,
+                difficulty=item.difficulty,
+                elapsed_days=max(0, item.elapsed_days or 0) if item.elapsed_days is not None else None,
+                rating=grade,
+                params=params,
+            )
+        except fsrs.FSRSInputError as exc:
+            return bad(str(exc))
+        results.append(
+            {
+                "item_id": item.item_id,
+                "next_interval_days": result.interval,
+                "new_stability": round(result.stability, 6),
+                "new_difficulty": round(result.difficulty, 6),
+                "retrievability": None if item.stability is None else round(result.retrievability, 6),
+            }
+        )
+    return ok({"model_kind": model_kind, "params_version": params_version, "results": results})
 
 
 @app.post("/train/fsrs/curve")

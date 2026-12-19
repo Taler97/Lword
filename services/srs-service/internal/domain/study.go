@@ -2,116 +2,119 @@ package domain
 
 import "strings"
 
-// v2 study plan item kinds, states, and attempt stages.
+// Unified study flow (docs/26): one queue for every word, no new/review kind.
 const (
-	ItemKindReview = "review"
-	ItemKindNew    = "new"
+	StateWaitingAnswer = "waiting_answer"
+	StateShowingDetail = "showing_detail"
+	StateDone          = "done"
 
-	StateWaitingReview     = "waiting_review"
-	StateWaitingLearn      = "waiting_learn"
-	StateWaitingRecall     = "waiting_recall"
-	StateDoneRemembered    = "done_remembered"
-	StateDoneNotRemembered = "done_not_remembered"
+	PhaseAnswer = "answer"
+	PhaseDetail = "detail"
 
 	StageReview      = "review"
 	StageFirstRecall = "first_recall"
-	StageLearn       = "learn"
-	// StageQuickKnown is an attempt-ledger-only stage for the new-word
-	// "秒了" action; it is never a queue-head stage returned by StageForState.
-	StageQuickKnown = "quick_known"
+	StageQuickKnown  = "quick_known"
+
+	ChoiceInstant = "instant"
+	ChoiceUnknown = "unknown"
+	ChoiceKnown   = "known"
+
+	AnswerLimitMs     = 10000
+	KnownEasyBeforeMs = 2000
+	KnownGoodBeforeMs = 5000
 )
 
-// StageForState maps the queue head's stored state to the action stage the
-// server exposes. The client never chooses review vs first_recall itself.
-func StageForState(state string) (string, bool) {
-	switch state {
-	case StateWaitingReview:
-		return StageReview, true
-	case StateWaitingLearn:
-		return StageLearn, true
-	case StateWaitingRecall:
-		return StageFirstRecall, true
-	default:
-		return "", false
-	}
+// ValidChoice reports whether choice is one of the three card answers.
+func ValidChoice(choice string) bool {
+	return choice == ChoiceInstant || choice == ChoiceUnknown || choice == ChoiceKnown
 }
 
-// ValidStageRating reports whether rating is accepted for stage. Learn is an
-// action without a rating; first recall has no easy; review has all four.
+// ChoiceRating maps a card choice and elapsed time to the FSRS rating.
+// instant is a permanent exit with no rating (nil). unknown is always again;
+// known uses the confirmed thresholds: <2s easy, 2s..<5s good, >=5s hard,
+// except an answer recorded at the 10s limit is easy. Callers validate the
+// 0..10000 integer range before calling this helper.
+func ChoiceRating(choice string, elapsedMs int) (*string, bool) {
+	if elapsedMs < 0 || elapsedMs > AnswerLimitMs {
+		return nil, false
+	}
+	rating := ""
+	switch choice {
+	case ChoiceInstant:
+		return nil, true
+	case ChoiceUnknown:
+		rating = "again"
+	case ChoiceKnown:
+		switch {
+		case elapsedMs < KnownEasyBeforeMs:
+			rating = "easy"
+		case elapsedMs < KnownGoodBeforeMs:
+			rating = "good"
+		case elapsedMs < AnswerLimitMs:
+			rating = "hard"
+		default:
+			rating = "easy"
+		}
+	default:
+		return nil, false
+	}
+	return &rating, true
+}
+
+// StageForChoice picks the attempt stage. Only normal choices are scored;
+// instant is a quick_known exit and has no rating or FSRS transition.
+func StageForChoice(choice string, hadFSRS bool) string {
+	if choice == ChoiceInstant {
+		return StageQuickKnown
+	}
+	if hadFSRS {
+		return StageReview
+	}
+	return StageFirstRecall
+}
+
+// ValidStageRating reports whether rating is valid for a scored attempt stage.
+// The unified flow allows easy on first recall as well as review.
 func ValidStageRating(stage, rating string) bool {
 	switch stage {
-	case StageLearn:
-		return false
-	case StageFirstRecall:
-		return rating == "again" || rating == "hard" || rating == "good"
-	case StageReview:
+	case StageFirstRecall, StageReview:
 		return ValidRating(rating)
 	default:
 		return false
 	}
 }
 
-// NextStudyState is the pure queue transition. reschedule means the item goes
-// to the tail after the accepted action; persisted means a final grade that
-// must be settled with FSRS.
-func NextStudyState(state, rating string) (next string, reschedule, persisted, ok bool) {
-	switch state {
-	case StateWaitingLearn:
-		if rating == "" {
-			return StateWaitingRecall, true, false, true
-		}
-	case StateWaitingRecall:
-		switch rating {
-		case "again":
-			return StateDoneNotRemembered, false, true, true
-		case "hard", "good":
-			return StateDoneRemembered, false, true, true
-		}
-	case StateWaitingReview:
-		switch rating {
-		case "again":
-			return StateWaitingReview, true, false, true
-		case "hard", "good", "easy":
-			return StateDoneRemembered, false, true, true
-		}
-	}
-	return "", false, false, false
-}
-
-func IsWaitingStudyState(state string) bool {
-	return state == StateWaitingReview || state == StateWaitingLearn || state == StateWaitingRecall
-}
-
-func IsPlanClosed(plannedN, remembered, waiting int) bool {
-	return remembered >= plannedN || waiting == 0
+// IsAnsweredStudyState counts an item already answered, including one waiting
+// for the user to press next from its detail page.
+func IsAnsweredStudyState(state string) bool {
+	return state == StateShowingDetail || state == StateDone
 }
 
 // PlanItem is a freshly built plan row (before it receives a database id).
 type PlanItem struct {
 	WordUID   string
-	Kind      string
 	State     string
 	QueueRank int
 }
 
 // BuildStudyPlanItems assigns the single queue: reviews first in due order,
-// then new words in learning order. All initial items are waiting.
+// then new words in learning order. All initial items wait for an answer.
 func BuildStudyPlanItems(reviewIDs, newIDs []string) []PlanItem {
 	out := make([]PlanItem, 0, len(reviewIDs)+len(newIDs))
 	rank := 1
 	for _, id := range reviewIDs {
-		out = append(out, PlanItem{WordUID: id, Kind: ItemKindReview, State: StateWaitingReview, QueueRank: rank})
+		out = append(out, PlanItem{WordUID: id, State: StateWaitingAnswer, QueueRank: rank})
 		rank++
 	}
 	for _, id := range newIDs {
-		out = append(out, PlanItem{WordUID: id, Kind: ItemKindNew, State: StateWaitingLearn, QueueRank: rank})
+		out = append(out, PlanItem{WordUID: id, State: StateWaitingAnswer, QueueRank: rank})
 		rank++
 	}
 	return out
 }
 
 // ValidOperationID checks the canonical 8-4-4-4-12 UUID form accepted as the
-// v2 idempotency key. The client generates it once per user action.
+// idempotency key. The client generates it once per user action.
 func ValidOperationID(s string) bool {
 	if len(s) != 36 {
 		return false

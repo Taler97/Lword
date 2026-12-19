@@ -2,110 +2,122 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/Taler97/retain-the-word/services/srs-service/internal/domain"
 	"github.com/Taler97/retain-the-word/services/srs-service/internal/repo"
 )
 
-func TestPresentStudyView(t *testing.T) {
-	plan := repo.StudyPlan{PlanUID: "00000000-0000-4000-8000-000000000001", LocalDate: "2026-12-17", Timezone: "Asia/Shanghai",
-		PlannedN: 5, InitialReviewCount: 2, InitialNewCount: 3}
+func TestPresentStudyViewUnified(t *testing.T) {
+	plan := repo.StudyPlan{PlanUID: "00000000-0000-4000-8000-000000000001", LocalDate: "2026-12-19", Timezone: "Asia/Shanghai", PlannedN: 5}
 	items := []repo.StudyItem{
-		{WordUID: "w_00000001", Kind: domain.ItemKindReview, State: domain.StateWaitingReview, QueueRank: 3},
-		{WordUID: "w_00000002", Kind: domain.ItemKindReview, State: domain.StateDoneRemembered, QueueRank: 1},
-		{WordUID: "w_00000003", Kind: domain.ItemKindNew, State: domain.StateWaitingLearn, QueueRank: 4},
-		{WordUID: "w_00000004", Kind: domain.ItemKindNew, State: domain.StateDoneNotRemembered, QueueRank: 2},
+		{WordUID: "w_00000001", State: domain.StateDone, QueueRank: 1},
+		{WordUID: "w_00000002", State: domain.StateShowingDetail, QueueRank: 2},
+		{WordUID: "w_00000003", State: domain.StateWaitingAnswer, QueueRank: 3},
+		{WordUID: "w_00000004", State: domain.StateWaitingAnswer, QueueRank: 4},
 	}
 	view := presentStudyView(plan, items)
-	if !view.HasPlan || view.PlanUID == nil || *view.PlanUID != plan.PlanUID || view.RememberedCount != 1 ||
-		view.PlannedN != 5 || view.InitialReviewCount != 2 || view.InitialNewCount != 3 || view.Closed {
-		t.Fatalf("view = %+v", view)
+	if !view.HasPlan || view.PlanUID == nil || *view.PlanUID != plan.PlanUID || view.TotalItems != 4 || view.PlannedN != 5 {
+		t.Fatalf("view identity/totals = %+v", view)
 	}
-	if view.CurrentHead == nil || view.CurrentHead.WordID != "w_00000001" || view.CurrentHead.Stage != domain.StageReview {
-		t.Fatalf("head should be lowest-rank waiting item: %+v", view.CurrentHead)
+	if view.AnsweredCount != 2 || view.Closed {
+		t.Fatalf("answered/closed = %d/%v want 2/false", view.AnsweredCount, view.Closed)
 	}
-
-	// A queue may run dry before N. That closes the plan and must not expose a head.
-	view = presentStudyView(plan, []repo.StudyItem{
-		{WordUID: "w_00000002", Kind: domain.ItemKindReview, State: domain.StateDoneRemembered, QueueRank: 1},
-		{WordUID: "w_00000004", Kind: domain.ItemKindNew, State: domain.StateDoneNotRemembered, QueueRank: 2},
-	})
-	if !view.Closed || view.CurrentHead != nil || view.RememberedCount != 1 {
-		t.Fatalf("early-drained view = %+v", view)
+	if view.Timing.AnswerLimitMs != 10000 || view.Timing.KnownEasyBeforeMs != 2000 || view.Timing.KnownGoodBeforeMs != 5000 {
+		t.Fatalf("timing = %+v", view.Timing)
+	}
+	if view.CurrentHead == nil || view.CurrentHead.WordID != "w_00000002" || view.CurrentHead.Phase != domain.PhaseDetail {
+		t.Fatalf("head should be the lowest-rank non-done showing_detail item: %+v", view.CurrentHead)
 	}
 
-	// Reaching N closes the plan even if a waiting row exists defensively.
-	plan.PlannedN = 1
+	// Everything done closes the plan, even if total_items is below the original N.
 	view = presentStudyView(plan, []repo.StudyItem{
-		{WordUID: "w_00000002", Kind: domain.ItemKindReview, State: domain.StateDoneRemembered, QueueRank: 1},
-		{WordUID: "w_00000001", Kind: domain.ItemKindReview, State: domain.StateWaitingReview, QueueRank: 2},
+		{WordUID: "w_00000001", State: domain.StateDone, QueueRank: 1},
+		{WordUID: "w_00000002", State: domain.StateDone, QueueRank: 2},
 	})
-	if !view.Closed || view.CurrentHead != nil || view.RememberedCount != 1 {
-		t.Fatalf("N-reached view = %+v", view)
+	if !view.Closed || view.CurrentHead != nil || view.AnsweredCount != 2 || view.TotalItems != 2 {
+		t.Fatalf("closed view = %+v", view)
+	}
+
+	// showing_detail counts as answered; only done closes all of the work.
+	view = presentStudyView(plan, []repo.StudyItem{
+		{WordUID: "w_00000001", State: domain.StateShowingDetail, QueueRank: 1},
+	})
+	if view.Closed || view.AnsweredCount != 1 || view.CurrentHead == nil || view.CurrentHead.Phase != domain.PhaseDetail {
+		t.Fatalf("single detail view = %+v", view)
+	}
+
+	// waiting answer is the first phase and is not counted as answered.
+	view = presentStudyView(plan, []repo.StudyItem{
+		{WordUID: "w_00000003", State: domain.StateWaitingAnswer, QueueRank: 7},
+	})
+	if view.Closed || view.AnsweredCount != 0 || view.CurrentHead == nil || view.CurrentHead.WordID != "w_00000003" || view.CurrentHead.Phase != domain.PhaseAnswer {
+		t.Fatalf("single waiting view = %+v", view)
 	}
 }
 
-func TestStudyWriteValidation(t *testing.T) {
+func TestStudyViewJSONShape(t *testing.T) {
+	view := presentStudyView(repo.StudyPlan{PlanUID: "00000000-0000-4000-8000-000000000001", LocalDate: "2026-12-19", Timezone: "Asia/Shanghai", PlannedN: 5}, []repo.StudyItem{{WordUID: "w_00000001", State: domain.StateWaitingAnswer, QueueRank: 1}})
+	b, err := json.Marshal(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"has_plan", "plan_uid", "local_date", "timezone", "planned_n", "total_items", "answered_count", "closed", "timing", "current_head"} {
+		if _, ok := got[k]; !ok {
+			t.Fatalf("StudyView JSON missing %q: %s", k, b)
+		}
+	}
+	for _, k := range []string{"remembered_count", "initial_review_count", "initial_new_count"} {
+		if _, ok := got[k]; ok {
+			t.Fatalf("StudyView JSON still has removed field %q: %s", k, b)
+		}
+	}
+	timing, ok := got["timing"].(map[string]any)
+	if !ok || len(timing) != 3 {
+		t.Fatalf("timing JSON = %#v", got["timing"])
+	}
+	for _, k := range []string{"answer_limit_ms", "known_easy_before_ms", "known_good_before_ms"} {
+		if _, ok := timing[k]; !ok {
+			t.Fatalf("timing JSON missing %q: %s", k, b)
+		}
+	}
+	head := got["current_head"].(map[string]any)
+	if head["word_id"] != "w_00000001" || head["phase"] != "answer" || len(head) != 2 {
+		t.Fatalf("current_head JSON = %#v", head)
+	}
+}
+
+func TestStudyActionValidation(t *testing.T) {
 	s := &Service{}
 	ctx := context.Background()
-	bad := []string{"", "w_1", "u_00000001", "w_0000000", "w_0000000x", "W_00000001"}
-	for _, word := range bad {
-		_, err := s.SubmitStudyLearn(ctx, 7, word, "00000000-0000-4000-8000-000000000000")
+	op := "00000000-0000-4000-8000-000000000000"
+	for _, word := range []string{"", "w_1", "u_00000001", "w_0000000", "w_0000000x", "W_00000001"} {
+		_, err := s.StudyAnswer(ctx, 7, word, "known", 1000, op)
 		wantAPIError(t, err, 10001, 400)
-		_, err = s.SubmitStudyQuickKnown(ctx, 7, word, "00000000-0000-4000-8000-000000000000")
-		wantAPIError(t, err, 10001, 400)
-		_, err = s.SubmitStudyGrade(ctx, 7, word, "good", "", "00000000-0000-4000-8000-000000000000")
+		_, err = s.StudyNext(ctx, 7, word)
 		wantAPIError(t, err, 10001, 400)
 	}
-	for _, op := range []string{"", "not-a-uuid", "00000000-0000-4000-8000-00000000000", "00000000-0000-4000-8000-00000000000g"} {
-		_, err := s.SubmitStudyLearn(ctx, 7, "w_00000001", op)
-		wantAPIError(t, err, 10001, 400)
-		_, err = s.SubmitStudyQuickKnown(ctx, 7, "w_00000001", op)
-		wantAPIError(t, err, 10001, 400)
-		_, err = s.SubmitStudyGrade(ctx, 7, "w_00000001", "good", "none", op)
+	for _, choice := range []string{"", "easy", "Good", " known"} {
+		_, err := s.StudyAnswer(ctx, 7, "w_00000001", choice, 1000, op)
 		wantAPIError(t, err, 10001, 400)
 	}
-	for _, rating := range []string{"", "Good", "easyy"} {
-		_, err := s.SubmitStudyGrade(ctx, 7, "w_00000001", rating, "none", "00000000-0000-4000-8000-000000000000")
+	for _, elapsed := range []int{-1, 10001, 100000} {
+		_, err := s.StudyAnswer(ctx, 7, "w_00000001", "known", elapsed, op)
+		wantAPIError(t, err, 10001, 400)
+		_, err = s.StudyAnswer(ctx, 7, "w_00000001", "instant", elapsed, op)
 		wantAPIError(t, err, 10001, 400)
 	}
-	for _, hint := range []string{"bad", "None"} {
-		_, err := s.SubmitStudyGrade(ctx, 7, "w_00000001", "good", hint, "00000000-0000-4000-8000-000000000000")
+	for _, opID := range []string{"", "not-a-uuid", "00000000-0000-4000-8000-00000000000", "00000000-0000-4000-8000-00000000000g"} {
+		_, err := s.StudyAnswer(ctx, 7, "w_00000001", "unknown", 1000, opID)
 		wantAPIError(t, err, 10001, 400)
 	}
-	// "again" + hint normalizes to again; an invalid pair is rejected before DB access.
-	_, err := s.SubmitStudyGrade(ctx, 7, "w_00000001", "easy", "definition", "00000000-0000-4000-8000-000000000000")
-	wantAPIError(t, err, 10001, 400)
-}
-
-func TestSameAttempt(t *testing.T) {
-	rating := "good"
-	a := repo.StudyAttempt{PlanID: 9, WordUID: "w_00000001", Stage: domain.StageReview, Rating: &rating}
-	if !sameAttempt(a, 9, "w_00000001", domain.StageReview, "good") {
-		t.Fatal("identical grade attempt should match")
-	}
-	if sameAttempt(a, 9, "w_00000001", domain.StageFirstRecall, "good") || sameAttempt(a, 9, "w_00000002", domain.StageReview, "good") || sameAttempt(a, 9, "w_00000001", domain.StageReview, "hard") {
-		t.Fatal("different plan/word/stage/rating must not match")
-	}
-	learn := repo.StudyAttempt{PlanID: 9, WordUID: "w_00000001", Stage: domain.StageLearn}
-	if !sameAttempt(learn, 9, "w_00000001", domain.StageLearn, "") {
-		t.Fatal("identical learn attempt should match")
-	}
-	if sameAttempt(learn, 9, "w_00000001", domain.StageReview, "good") {
-		t.Fatal("learn attempt must not match a grade")
-	}
-	quickKnown := repo.StudyAttempt{PlanID: 9, WordUID: "w_00000001", Stage: domain.StageQuickKnown}
-	if !sameAttempt(quickKnown, 9, "w_00000001", domain.StageQuickKnown, "") {
-		t.Fatal("identical quick-known attempt should match")
-	}
-	if sameAttempt(quickKnown, 9, "w_00000001", domain.StageLearn, "") ||
-		sameAttempt(quickKnown, 9, "w_00000001", domain.StageReview, "good") {
-		t.Fatal("quick-known must only replay as quick-known")
-	}
-	badRating := "good"
-	quickKnown.Rating = &badRating
-	if sameAttempt(quickKnown, 9, "w_00000001", domain.StageQuickKnown, "") {
-		t.Fatal("quick-known attempt with a rating must not match")
-	}
+	_, err := s.StudyAnswer(ctx, 0, "w_00000001", "known", 1000, op)
+	wantAPIError(t, err, 20001, 401)
+	_, err = s.StudyNext(ctx, 0, "w_00000001")
+	wantAPIError(t, err, 20001, 401)
 }

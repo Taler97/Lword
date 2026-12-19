@@ -19,7 +19,7 @@ _OPERATION_ID = re.compile(
 _STAGES = frozenset({"review", "first_recall", "learn", "quick_known"})
 _STAGE_RATINGS = {
     "review": frozenset({"again", "hard", "good", "easy"}),
-    "first_recall": frozenset({"again", "hard", "good"}),
+    "first_recall": frozenset({"again", "hard", "good", "easy"}),
     "learn": frozenset({None}),
     "quick_known": frozenset({None}),
 }
@@ -231,7 +231,7 @@ class SrsClient:
         return attempts
 
     async def get_states(self, user_id: int, word_ids: list[str]) -> list[StateItem]:
-        """Fetch current states for every requested learned word; a missing state is a 502."""
+        """Fetch currently stored states; words without an FSRS state are simply absent."""
         result: list[StateItem] = []
         if not word_ids:
             return result
@@ -254,8 +254,9 @@ class SrsClient:
                 if item.word_id in found:
                     raise _bad_payload("states/batch 返回重复 word_id")
                 found[item.word_id] = item
-            missing = [word_id for word_id in chunk if word_id not in found]
-            if missing:
-                raise _bad_payload(f"states/batch 缺少 {len(missing)} 个已学词的状态")
-            result.extend(found[word_id] for word_id in chunk)
+            # Attempt history can contain a pending first_recall (no user_words yet)
+            # or a word later marked 秒了 (its FSRS state is cleared). The internal
+            # endpoint only returns words that currently have an FSRS state, so an
+            # omitted requested word is valid; it contributes no mastery bucket.
+            result.extend(found[word_id] for word_id in chunk if word_id in found)
         return result

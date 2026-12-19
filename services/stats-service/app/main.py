@@ -179,8 +179,10 @@ def create_app(
     async def load_snapshot(request: Request, user_id: int, computed_at: datetime):
         client = request.app.state.srs_client
         attempts = await client.export_study_attempts(user_id, computed_at)
-        # learn-complete alone does not create a user_word. Only graded stages
-        # have FSRS state; asking states/batch about a learn-only word would 502.
+        # Graded attempt history can outlive the current FSRS state: a pending
+        # first recall has no user_words row yet, and a word later marked 秒了
+        # has its state cleared. states/batch returns only words that currently
+        # have a state; legitimate omissions contribute to no mastery bucket.
         word_ids = sorted(
             {
                 attempt.word_id

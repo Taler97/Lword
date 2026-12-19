@@ -105,6 +105,12 @@ PowerShell 下 `npm` 要用 `npm.cmd`（`npm.ps1` 被执行策略拦），且需
 
 跨服务字段的权威口径见 [docs/02-api-contract.md](../../docs/02-api-contract.md) 第 3 节（两者冲突时以契约为准）。
 
+## 统一学习流程 v3 的只读流量（2026-12-19，代码未改）
+
+- 前端单词详细页复用现有 `GET /words/{word_id}` 的 `WordDetail`（音标、义项、例句、词形、词根、近义/反义/形近等）；`srs-service` 不代取详情，没有新增字段或接口。
+- `GET /srs/quick-known` 经现有 service token `POST /words/internal/batch` 批量补 `WordRef`（`word_id,lemma,phonetic_uk,phonetic_us,pos,gloss_zh`，既有 `freq_band/freq_rank` 可附带）；word-service 不可达时 srs 返回 503/90002，查不到的单词为 `word:null`。
+- 本流程不改 word-service、DB、scope 或部署，只会增加只读详情与内部批量取词流量；实现与影响面见 [docs/26](../../docs/26-统一学习流程设计稿.md)。
+
 ## 自有库
 `svc_word`：`words`、`morphemes`、`word_examples`、`word_relations`。详见 [docs/14-数据库设计v2.md](../../docs/14-数据库设计v2.md)。
 

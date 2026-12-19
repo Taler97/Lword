@@ -76,7 +76,7 @@ class FakeSrs:
         self.state_calls.append((user_id, list(word_ids)))
         if self.error is not None:
             raise self.error
-        return [self.states[word_id] for word_id in word_ids]
+        return [self.states[word_id] for word_id in word_ids if word_id in self.states]
 
 
 class DbPing:
@@ -334,3 +334,32 @@ def test_upstream_failure_is_propagated_as_502_90003_not_silent_zero(settings) -
             assert response.status_code == 502
             assert response.json()["code"] == 90003
             assert response.json()["data"] is None
+
+def test_pending_and_skipped_history_without_a_current_state_keeps_stats_200(settings) -> None:
+    attempts = [
+        att("w_00000011", datetime(2026, 12, 16, 2, 0, tzinfo=timezone.utc), "first_recall", "good"),
+        att("w_00000012", datetime(2026, 12, 16, 3, 0, tzinfo=timezone.utc), "review", "easy"),
+        att("w_00000013", datetime(2026, 12, 16, 4, 0, tzinfo=timezone.utc), "review", "good"),
+    ]
+    # w_11 is a pending first recall (no user_words yet); w_12 was later marked 秒了
+    # and its FSRS state was cleared. states/batch omits both. Only w_13 still has one.
+    states = {"w_00000013": StateItem("w_00000013", "learning", "learning")}
+    srs = FakeSrs(attempts, states)
+    with TestClient(app_for(settings, srs=srs)) as client:
+        today = client.get("/stats/today", headers=auth())
+        curve = client.get("/stats/learning/curve?days=2", headers=auth())
+    assert today.status_code == 200
+    data = today.json()["data"]
+    assert data["new_learned"] == 1
+    assert data["reviewed_count"] == 2
+    assert data["correct_rate"] == 1.0
+    assert data["mastered_count"] == 0
+    assert curve.status_code == 200
+    assert curve.json()["data"]["mastery_distribution"] == {
+        "learning": 1,
+        "familiar": 0,
+        "mastered": 0,
+        "unknown": 0,
+        "total": 1,
+    }
+    assert srs.state_calls and srs.state_calls[0][1] == ["w_00000011", "w_00000012", "w_00000013"]

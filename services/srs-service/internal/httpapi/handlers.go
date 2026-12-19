@@ -84,16 +84,22 @@ func (a *API) studyEnter(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, out)
 }
 
-func (a *API) studyLearnComplete(w http.ResponseWriter, r *http.Request) {
+func (a *API) studyAnswer(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		WordUID     string `json:"word_uid"`
+		Choice      string `json:"choice"`
+		ElapsedMs   *int   `json:"elapsed_ms"`
 		OperationID string `json:"operation_id"`
 	}
-	if err := decodeJSON(w, r, &req, false); err != nil {
+	if err := decodeJSONStrict(w, r, &req); err != nil {
 		a.fail(w, r, err)
 		return
 	}
-	out, err := a.Svc.SubmitStudyLearn(r.Context(), currentUserID(r), strings.TrimSpace(req.WordUID), strings.TrimSpace(req.OperationID))
+	if req.ElapsedMs == nil {
+		a.fail(w, r, errs.Paramf("elapsed_ms 必须是 0–10000 的整数"))
+		return
+	}
+	out, err := a.Svc.StudyAnswer(r.Context(), currentUserID(r), req.WordUID, req.Choice, *req.ElapsedMs, req.OperationID)
 	if err != nil {
 		a.fail(w, r, err)
 		return
@@ -101,16 +107,15 @@ func (a *API) studyLearnComplete(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, out)
 }
 
-func (a *API) studyQuickKnown(w http.ResponseWriter, r *http.Request) {
+func (a *API) studyNext(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		WordUID     string `json:"word_uid"`
-		OperationID string `json:"operation_id"`
+		WordUID string `json:"word_uid"`
 	}
-	if err := decodeJSON(w, r, &req, false); err != nil {
+	if err := decodeJSONStrict(w, r, &req); err != nil {
 		a.fail(w, r, err)
 		return
 	}
-	out, err := a.Svc.SubmitStudyQuickKnown(r.Context(), currentUserID(r), strings.TrimSpace(req.WordUID), strings.TrimSpace(req.OperationID))
+	out, err := a.Svc.StudyNext(r.Context(), currentUserID(r), req.WordUID)
 	if err != nil {
 		a.fail(w, r, err)
 		return
@@ -118,18 +123,18 @@ func (a *API) studyQuickKnown(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, out)
 }
 
-func (a *API) studyGrade(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		WordUID     string `json:"word_uid"`
-		Rating      string `json:"rating"`
-		HintLevel   string `json:"hint_level"`
-		OperationID string `json:"operation_id"`
-	}
-	if err := decodeJSON(w, r, &req, false); err != nil {
+func (a *API) quickKnownList(w http.ResponseWriter, r *http.Request) {
+	page, err := queryInt(r, "page", 1)
+	if err != nil {
 		a.fail(w, r, err)
 		return
 	}
-	out, err := a.Svc.SubmitStudyGrade(r.Context(), currentUserID(r), strings.TrimSpace(req.WordUID), strings.TrimSpace(req.Rating), strings.TrimSpace(req.HintLevel), strings.TrimSpace(req.OperationID))
+	pageSize, err := queryInt(r, "page_size", 20)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	out, err := a.Svc.QuickKnownList(r.Context(), currentUserID(r), page, pageSize)
 	if err != nil {
 		a.fail(w, r, err)
 		return

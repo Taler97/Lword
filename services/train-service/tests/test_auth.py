@@ -130,6 +130,7 @@ async def test_jwks_cache_and_unknown_kid_refresh():
 
 def test_required_scope_matrix():
     assert auth.required_scope("POST", "/train/fsrs/compute") == "train:compute"
+    assert auth.required_scope("POST", "/train/fsrs/compute-batch") == "train:compute"
     assert auth.required_scope("GET", "/train/params/42") == "train:compute"
     assert auth.required_scope("PUT", "/train/params/42") == "train:model:import"
     assert auth.required_scope("DELETE", "/train/params/42") == "train:model:import"

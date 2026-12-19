@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -163,10 +164,14 @@ func (c *Client) SetCurrentBook(ctx context.Context, userToken, bookUID string) 
 }
 
 type Word struct {
-	WordID   string `json:"word_id"`
-	Lemma    string `json:"lemma"`
-	FreqBand *int   `json:"freq_band"`
-	FreqRank *int   `json:"freq_rank"`
+	WordID     string  `json:"word_id"`
+	Lemma      string  `json:"lemma"`
+	PhoneticUK *string `json:"phonetic_uk"`
+	PhoneticUS *string `json:"phonetic_us"`
+	Pos        *string `json:"pos"`
+	GlossZh    *string `json:"gloss_zh"`
+	FreqBand   *int    `json:"freq_band"`
+	FreqRank   *int    `json:"freq_rank"`
 }
 type wordBatchData struct {
 	Items   []Word   `json:"items"`
@@ -277,6 +282,138 @@ func (c *Client) Compute(ctx context.Context, req ComputeRequest) (*ComputeResul
 			continue
 		}
 		return &data, false
+	}
+	return nil, true
+}
+
+type ComputeBatchItem struct {
+	ItemID      string   `json:"item_id"`
+	WordID      string   `json:"word_id"`
+	Rating      string   `json:"rating"`
+	HintLevel   string   `json:"hint_level"`
+	ElapsedDays *int     `json:"elapsed_days"`
+	Stability   *float64 `json:"stability"`
+	Difficulty  *float64 `json:"difficulty"`
+	ReviewedAt  string   `json:"reviewed_at,omitempty"`
+}
+
+type ComputeBatchRequest struct {
+	UserID int64              `json:"user_id"`
+	Items  []ComputeBatchItem `json:"items"`
+}
+
+type ComputeBatchResult struct {
+	ItemID           string
+	NextIntervalDays int
+	NewStability     float64
+	NewDifficulty    float64
+	Retrievability   *float64
+}
+
+type ComputeBatchResponse struct {
+	ModelKind     string
+	ParamsVersion string
+	Results       []ComputeBatchResult
+}
+
+type rawComputeBatchResult struct {
+	ItemID           string   `json:"item_id"`
+	NextIntervalDays *int     `json:"next_interval_days"`
+	NewStability     *float64 `json:"new_stability"`
+	NewDifficulty    *float64 `json:"new_difficulty"`
+	Retrievability   *float64 `json:"retrievability"`
+}
+
+type rawComputeBatchData struct {
+	ModelKind     string                   `json:"model_kind"`
+	ParamsVersion string                   `json:"params_version"`
+	Results       []rawComputeBatchResult  `json:"results"`
+}
+
+// ComputeBatch calls train-service /train/fsrs/compute-batch once for one
+// plan's pending answers. (nil, true) means degraded; the caller must then
+// roll back its transaction and never compute FSRS locally. Missing fields,
+// a shortened/reordered result list, or non-finite numbers are all treated as
+// transport/protocol failure so the whole batch stays all-or-nothing.
+func (c *Client) ComputeBatch(ctx context.Context, userID int64, items []ComputeBatchItem) (*ComputeBatchResponse, bool) {
+	if len(items) == 0 || len(items) > 50 {
+		return nil, true
+	}
+	req := ComputeBatchRequest{UserID: userID, Items: items}
+	body, err := json.Marshal(req)
+	if err != nil {
+		return nil, true
+	}
+	attempts := 1 + c.TrainRetries
+	if attempts < 1 {
+		attempts = 1
+	}
+	tok, tokErr := c.Tokens.Token(ctx)
+	if tokErr != nil {
+		return nil, true
+	}
+	for i := 0; i < attempts; i++ {
+		if i > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, true
+			case <-time.After(30 * time.Millisecond):
+			}
+		}
+		tctx, cancel := context.WithTimeout(ctx, c.TrainTimeout)
+		request, _ := http.NewRequestWithContext(tctx, http.MethodPost, c.TrainBase+"/train/fsrs/compute-batch", bytes.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Authorization", "Bearer "+tok)
+		resp, err := c.HTTP.Do(request)
+		if err != nil {
+			cancel()
+			continue
+		}
+		pay, rerr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		resp.Body.Close()
+		cancel()
+		if resp.StatusCode == 401 && i+1 < attempts {
+			c.Tokens.Invalidate(tok)
+			tok, tokErr = c.Tokens.Token(ctx)
+			if tokErr != nil {
+				return nil, true
+			}
+			continue
+		}
+		if rerr != nil || resp.StatusCode != 200 {
+			continue
+		}
+		var env envelope
+		if json.Unmarshal(pay, &env) != nil || env.Code != 0 {
+			continue
+		}
+		var data rawComputeBatchData
+		if json.Unmarshal(env.Data, &data) != nil {
+			continue
+		}
+		if data.ModelKind != "universal" && data.ModelKind != "personalized" {
+			continue
+		}
+		if strings.TrimSpace(data.ParamsVersion) == "" || len(data.Results) != len(items) {
+			continue
+		}
+		out := ComputeBatchResponse{ModelKind: data.ModelKind, ParamsVersion: data.ParamsVersion, Results: make([]ComputeBatchResult, 0, len(items))}
+		valid := true
+		for j, rr := range data.Results {
+			if rr.ItemID != items[j].ItemID || rr.NextIntervalDays == nil || rr.NewStability == nil || rr.NewDifficulty == nil || *rr.NextIntervalDays <= 0 || math.IsNaN(*rr.NewStability) || math.IsInf(*rr.NewStability, 0) || math.IsNaN(*rr.NewDifficulty) || math.IsInf(*rr.NewDifficulty, 0) || *rr.NewStability <= 0 || *rr.NewDifficulty <= 0 {
+				valid = false
+				break
+			}
+			if rr.Retrievability != nil && (math.IsNaN(*rr.Retrievability) || math.IsInf(*rr.Retrievability, 0)) {
+				valid = false
+				break
+			}
+			out.Results = append(out.Results, ComputeBatchResult{ItemID: rr.ItemID, NextIntervalDays: *rr.NextIntervalDays, NewStability: *rr.NewStability, NewDifficulty: *rr.NewDifficulty, Retrievability: rr.Retrievability})
+		}
+		if !valid {
+			continue
+		}
+		return &out, false
 	}
 	return nil, true
 }
