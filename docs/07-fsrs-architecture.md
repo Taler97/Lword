@@ -88,25 +88,25 @@
 
 `import` 只负责"存成候选"，**不负责启用**。启用永远走 `model/switch`，这样回滚就是再切一次。
 
-## 7. compute 不可用时的 fail-closed 策略（v2 取代旧降级提交）
+## 7. compute 不可用时的 fail-closed 策略（v3 取代旧降级提交）
 
 **旧约定**（04-dev-handbook §4）："train 挂了 srs 用默认参数兜底"。
 **问题**：兜底要求 srs 自己实现公式，等于公式有两份，而且兜底会用**通用参数**悄悄绕过用户的专属模型，污染 `model_kind`。
 
-**新约定（v2）**：`first_recall` 或 `review` 最终通过需要 compute 时，compute 超时/失败/返回空 `new_stability` 或 `new_difficulty` → srs **fail-closed，不在本地计算**：本次不写 `user_words`/`review_records`/`study_attempts`，不改计划项、记住数或队首，返回 `503/90002`。客户端使用**同一个 `operation_id`** 重试，失败不占幂等键。
+**新约定（统一流程 v3）**：正常 `answer` 只写 pending `study_attempts`（`choice=unknown|known`，`review_record_id=NULL`）并返回详情，不调 compute。使计划 `answered_count == total_items` 的最后一条 answer 在同一事务里，用一次 `POST /train/fsrs/compute-batch` 提交该 plan 的全部 pending attempts；部分完成由 srs 午夜 sweeper 在 plan 时区的下一当地日 00:00 提交已完成子批（`enter` 到期补结）。compute 超时、失败、缺结果或返回空/非法 `new_stability`/`new_difficulty` → srs **fail-closed，不在本地计算**：整批不写 `review_records`、不更新 `user_words`、不回填 `review_record_id`，返回 `503/90002`。若失败发生在最后一条 answer 的事务内，整条 answer（attempt/计划项等）回滚，客户端以**同一 `operation_id`** 同载荷重试（失败不占幂等键）；sweeper 失败则保留 pending 下轮重试。`choice=instant`（秒了）永久退出，永不调 compute。
 
 | 项 | compute 不可用时 |
 |---|---|
 | `user_words` / `learning_states` | 不变，不写空 S/D，不假装评分成功 |
 | `next_review_at` | 不变；不把队列推到次日 |
 | `review_records` | 不写；旧降级行没有 `degraded` 列，不能用 interval 相等猜 |
-| `study_attempts` | 不写；该动作尚未被接受 |
-| 计划项 / 记住数 / 队首 | 不变，可重试 |
-| 不依赖 compute 的动作 | 新词 `learn-complete` 与旧词 `review again` 照常接受并入账 |
+| `study_attempts` | 之前已接受的 pending attempt 保留；触发结算的最后一条 answer 事务回滚，不留新 attempt |
+| 计划项 / 队首 | 不改；该批 pending 项仍为 `showing_detail`，成功才回填并推进；末条 answer 失败时整条回到 `waiting_answer` |
+| 不依赖 compute 的动作 | `choice=instant` 秒了与 `POST /study/next`（只置 done）永不调 compute；非末条 answer 只写 pending |
 
 这样失败不会污染训练样本、不会把「没保存」当成功，且**公式永远只有一份**。
 
-> 代价：compute 长时间不可用会卡住需要 FSRS 结算的队首；前端看到 503/90002 用同一 `operation_id` 重试。B 机上 compute 与 srs 同机回环，可用性由 systemd 自愈保证，比写两份公式或静默降级更可控。
+> 代价：compute 长时间不可用会卡住该批结算（末条 answer 返回 503、sweeper 保留 pending 重试）。前端看到 503/90002 用同一 `operation_id` 重试。B 机上 compute 与 srs 同机回环，可用性由 systemd 自愈保证，比写两份公式或静默降级更可控。
 
 ## 8. 三个反例（为什么单一写者不是官腔）
 
@@ -121,7 +121,7 @@
 | 原表述 | 新表述 |
 |---|---|
 | "FSRS 的间隔计算只在 train-service" | **保留**，含义是"只有一份实现、一个写者"，不是"只有一台机器" |
-| "srs 绝对不能硬编码 FSRS 间隔算法" | **保留并强化**：srs 不实现任何 FSRS 公式；v2 compute 不可用时 fail-closed 503，不降级落库 |
+| "srs 绝对不能硬编码 FSRS 间隔算法" | **保留并强化**：srs 不实现任何 FSRS 公式；v3 compute-batch 不可用时 fail-closed 503，不降级落库 |
 | "train-service 绝对不能写学习记录" | **保留**，且 trainer 更严格——连数据库都不连 |
 
 ## 10. 遗留待办

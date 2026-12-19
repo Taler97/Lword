@@ -137,6 +137,23 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any, optional bool) 
 	return nil
 }
 
+// decodeJSONStrict is used by the unified study action endpoints: they accept
+// exactly the documented fields and do not silently ignore e.g. rating or
+// hint_level aliases sent by an old client.
+func decodeJSONStrict(w http.ResponseWriter, r *http.Request, dst any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return errs.Paramf("请求体不是有效的学习动作 JSON，或包含不支持的字段")
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return errs.Paramf("请求体必须是单个 JSON 对象")
+	}
+	return nil
+}
+
 func New(svc *service.Service, verifier *auth.Verifier, log *slog.Logger) http.Handler {
 	if log == nil {
 		log = slog.Default()
@@ -154,9 +171,9 @@ func New(svc *service.Service, verifier *auth.Verifier, log *slog.Logger) http.H
 			r.Post("/books/{book_id}/join", a.joinBook)
 			r.Get("/today", a.today)
 			r.Post("/study/enter", a.studyEnter)
-			r.Post("/study/learn-complete", a.studyLearnComplete)
-			r.Post("/study/quick-known", a.studyQuickKnown)
-			r.Post("/study/grade", a.studyGrade)
+			r.Post("/study/answer", a.studyAnswer)
+			r.Post("/study/next", a.studyNext)
+			r.Get("/quick-known", a.quickKnownList)
 			r.Get("/state/{word_id}", a.state)
 			r.Get("/streak", a.streak)
 			r.Get("/notebook", a.notebookList)

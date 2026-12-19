@@ -352,3 +352,222 @@ async def test_weight_guard_accepts_inclusive_bounds(client, weights, fragment):
     r = await client.post("/train/internal/models/import", json=model)
     assert r.status_code == 200, r.text
     assert STORE.kind_of(8) == "universal"
+
+
+BATCH = "/train/fsrs/compute-batch"
+
+
+async def test_compute_batch_matches_single_results_in_request_order(client):
+    items = [
+        {"item_id": "op-new-easy", "word_id": "w_1", "rating": "easy"},
+        {
+            "item_id": "op-review-good",
+            "word_id": "w_2",
+            "rating": "good",
+            "hint_level": "none",
+            "stability": 5.0,
+            "difficulty": 5.0,
+            "elapsed_days": 5,
+            "reviewed_at": "2026-12-19T00:00:00Z",
+        },
+        {
+            "item_id": "op-review-again",
+            "word_id": 12,
+            "rating": "again",
+            "stability": 2.5,
+            "difficulty": 7.0,
+            "elapsed_days": 0,
+        },
+        {
+            "item_id": "op-review-hard",
+            "word_id": "w_4",
+            "rating": "hard",
+            "stability": 10.0,
+            "difficulty": 5.0,
+            "elapsed_days": 20,
+        },
+    ]
+    r = await client.post(BATCH, json={"user_id": "u_7", "items": items})
+    assert r.status_code == 200, r.text
+    data = r.json()["data"]
+    assert data["model_kind"] == "universal"
+    assert data["params_version"] == "v1"
+    results = data["results"]
+    assert [x["item_id"] for x in results] == [x["item_id"] for x in items]
+    assert len(results) == len(items)
+
+    # 空状态这一条走首评 easy 的既有一致性：S0/D0 取黄金值，且没有 retrievability。
+    assert results[0]["new_stability"] == pytest.approx(8.2956, abs=1e-4)
+    assert results[0]["new_difficulty"] == pytest.approx(1.0, abs=1e-4)
+    assert results[0]["retrievability"] is None
+    assert results[1]["retrievability"] == pytest.approx(0.9, abs=1e-6)
+
+    for item, result in zip(items, results):
+        single_body = {k: v for k, v in item.items() if k != "item_id"}
+        single = await _compute(client, **single_body)
+        assert single["status"] == 200, single
+        sdata = single["json"]["data"]
+        assert result["next_interval_days"] == sdata["next_interval_days"]
+        assert result["new_stability"] == sdata["new_stability"]
+        assert result["new_difficulty"] == sdata["new_difficulty"]
+        if sdata["retrievability"] is None:
+            assert result["retrievability"] is None
+        else:
+            assert result["retrievability"] == sdata["retrievability"]
+        assert data["model_kind"] == sdata["model_kind"]
+        assert data["params_version"] == sdata["params_version"]
+
+
+async def test_compute_batch_loads_params_and_metadata_once(client, monkeypatch):
+    STORE.put(7, _valid_weights(0.5))
+    STORE.switch(7, "personalized")
+    calls = {"get": 0, "kind_of": 0, "version_of": 0}
+    for name in calls:
+        original = getattr(main.store, name)
+
+        async def counted(*args, _name=name, _original=original, **kwargs):
+            calls[_name] += 1
+            return await _original(*args, **kwargs)
+
+        monkeypatch.setattr(main.store, name, counted)
+
+    r = await client.post(
+        BATCH,
+        json={
+            "user_id": "u_7",
+            "items": [
+                {"item_id": "op-1", "rating": "again"},
+                {"item_id": "op-2", "rating": "again"},
+                {"item_id": "op-3", "rating": "again"},
+            ],
+        },
+    )
+    assert r.status_code == 200, r.text
+    data = r.json()["data"]
+    assert calls == {"get": 1, "kind_of": 1, "version_of": 1}
+    assert data["model_kind"] == "personalized"
+    assert data["params_version"] == "v1"
+    assert [x["new_stability"] for x in data["results"]] == pytest.approx([0.5, 0.5, 0.5])
+
+
+@pytest.mark.parametrize(
+    "items",
+    [
+        pytest.param([], id="empty"),
+        pytest.param([{"item_id": f"op-{i}", "rating": "good"} for i in range(51)], id="over-50"),
+        pytest.param(
+            [{"item_id": "dup", "rating": "good"}, {"item_id": "dup", "rating": "again"}],
+            id="duplicate-item-id",
+        ),
+        pytest.param([{"item_id": "   ", "rating": "good"}], id="blank-item-id"),
+        pytest.param([{"item_id": "op-1", "rating": "5"}], id="unknown-rating"),
+        pytest.param([{"item_id": "op-1", "rating": "good", "hint_level": "l4"}], id="bad-hint"),
+        pytest.param(
+            [
+                {"item_id": "op-valid-first", "rating": "good"},
+                {"item_id": "op-bad-second", "rating": "good", "stability": 5.0},
+            ],
+            id="stability-without-elapsed-in-second-item",
+        ),
+        pytest.param(
+            [{"item_id": "op-1", "rating": "good", "choice": "instant"}],
+            id="extra-choice-field",
+        ),
+        pytest.param([{"rating": "good"}], id="missing-item-id"),
+        pytest.param([{"item_id": "op-1"}], id="missing-rating"),
+    ],
+)
+async def test_compute_batch_rejects_bad_input_as_a_whole(client, items):
+    r = await client.post(BATCH, json={"user_id": "u_7", "items": items})
+    assert r.status_code == 400, r.text
+    body = r.json()
+    assert body["code"] == 10001
+    assert body["data"] is None
+    assert "results" not in body
+
+
+async def test_compute_batch_rejects_non_finite_numbers(client):
+    payload = {
+        "user_id": "u_7",
+        "items": [
+            {"item_id": "op-ok", "rating": "good"},
+            {"item_id": "op-nan", "rating": "good", "stability": float("nan"), "elapsed_days": 1},
+        ],
+    }
+    r = await _raw_json(client, "POST", BATCH, payload)
+    assert r.status_code == 400
+    assert r.json()["code"] == 10001
+
+
+async def test_compute_batch_fsrs_error_rejects_last_item_without_partial_results(client, monkeypatch):
+    original = main.fsrs.compute
+    calls = {"n": 0}
+
+    def fail_on_second(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise main.fsrs.FSRSInputError("第二条非法")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(main.fsrs, "compute", fail_on_second)
+    r = await client.post(
+        BATCH,
+        json={
+            "user_id": "u_7",
+            "items": [
+                {"item_id": "op-ok", "rating": "good"},
+                {"item_id": "op-bad", "rating": "good", "stability": 5.0, "difficulty": 5.0, "elapsed_days": 1},
+            ],
+        },
+    )
+    assert r.status_code == 400, r.text
+    assert r.json()["code"] == 10001
+    assert "results" not in r.json()
+    # compute-batch 只读：既有的参数/候选状态没有因调用而改变。
+    assert STORE.count() == 0
+    assert STORE.candidates == {}
+    assert STORE._by_user == {}
+
+
+async def test_compute_batch_parameter_load_failure_is_internal_error(client, monkeypatch):
+    async def missing(user_id):
+        raise RuntimeError("参数数据不存在")
+
+    called = {"compute": 0}
+
+    def spy(*args, **kwargs):
+        called["compute"] += 1
+        return main.fsrs.compute(*args, **kwargs)
+
+    monkeypatch.setattr(main.store, "get", missing)
+    monkeypatch.setattr(main.fsrs, "compute", spy)
+    transport = httpx.ASGITransport(app=main.app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://train") as raw_client:
+        r = await raw_client.post(
+            BATCH,
+            json={"user_id": "u_7", "items": [{"item_id": "op-1", "rating": "good"}]},
+        )
+    assert r.status_code == 500
+    assert r.json()["code"] == 90001
+    assert called["compute"] == 0
+
+async def test_compute_batch_unavailable_params_snapshot_fails_closed(client, monkeypatch):
+    async def unavailable(user_id):
+        raise main.ParamsUnavailableError("FSRS 通用参数不存在")
+
+    called = {"compute": 0}
+
+    def spy(*args, **kwargs):
+        called["compute"] += 1
+        return main.fsrs.compute(*args, **kwargs)
+
+    monkeypatch.setattr(main.store, "snapshot", unavailable)
+    monkeypatch.setattr(main.fsrs, "compute", spy)
+    r = await client.post(
+        BATCH,
+        json={"user_id": "u_7", "items": [{"item_id": "op-1", "rating": "good"}]},
+    )
+    assert r.status_code == 500, r.text
+    assert r.json()["code"] == 90001
+    assert r.json()["message"] == "FSRS 参数不可用"
+    assert called["compute"] == 0

@@ -9,10 +9,11 @@ FSRS-6 计算与个性化参数。**全系统只有这里实现 FSRS 公式**，
 - 与离线 `trainer` 同语言——二者共享同一份 FSRS 公式实现，换语言等于公式写两遍（见 [07](../../docs/07-fsrs-architecture.md) §1）
 - `compute` 是纯算术，**不依赖 PyTorch**；torch 只出现在离线 trainer 侧
 - 部署在 B 机，与 srs 同机回环
-- **鉴权**：除 `/`、`/healthz`、`/docs` 等公开入口外，所有 `/train/*` 路由要求 auth-service 签发的 EdDSA service token（远端 JWKS；校验 iss/aud/exp/iat/sub/jti/token_use，sub 以 svc: 开头，过期 401/20002）。compute/curve/GET params 要 train:compute；import/switch/PUT·DELETE params 要 train:model:import；角色或 scope 不符 403/30001。鉴权实现见 app/auth.py，TRAIN_AUTH_DISABLED 仅测试用。
+- **鉴权**：除 `/`、`/healthz`、`/docs` 等公开入口外，所有 `/train/*` 路由要求 auth-service 签发的 EdDSA service token（远端 JWKS；校验 iss/aud/exp/iat/sub/jti/token_use，sub 以 svc: 开头，过期 401/20002）。compute/compute-batch/curve/GET params 要 train:compute；import/switch/PUT·DELETE params 要 train:model:import；角色或 scope 不符 403/30001。鉴权实现见 app/auth.py，TRAIN_AUTH_DISABLED 仅测试用。
 
 ## 职责
 - `POST /train/fsrs/compute`：给定当前 `(S, D)`、距上次复习天数、评分（again/hard/good/easy），返回 `(S', D', 下次间隔)`
+- `POST /train/fsrs/compute-batch`：统一学习流程 v3 的批量入口（1–50 项，同一 `user_id` 一次加载参数快照、逐项同一 FSRS 函数、结果同序；无效整批 400/10001，参数快照不可用 500/90001）
 - `POST /train/fsrs/curve`：一次返回四档评分各自的去向后（前端预演）
 - `GET /train/fsrs/params`：当前通用冷参数（21 个权重）
 - `PUT/DELETE /train/params/{user_id}`：个性化参数覆盖（P2 由 model/switch 触发）
@@ -33,9 +34,10 @@ FSRS-6 计算与个性化参数。**全系统只有这里实现 FSRS 公式**，
 | `app/store.py` | 参数存储抽象 | `ParamStore` 协议、`MemoryParamStore`（默认，进程内）、`DbParamStore`（`svc_train`）；`get_store()` 按 `TRAIN_DATABASE_URL` 选择；`UserParam` 是行记录 |
 | `app/db.py` | 数据库访问 | `init_pool` / `close_pool` / `is_ready` / `fetch_one` / `fetch_all` / `fetch_val` / `execute`，只有 store 用 |
 | `tests/test_fsrs_golden.py` | 黄金数值 25 例 | 逐条对 docs/06 §12 的 S0/D0/R/成功/遗忘/夹取 |
-| `tests/test_api.py` | 接口契约 16 例 | compute/curve/params 生命周期 + 错误信封 |
+| `tests/test_api.py` | 接口契约 43 例（含 compute-batch） | compute/curve/params 生命周期 + 错误信封 |
 | `tests/test_auth.py` | 鉴权 13 例 | JWKS 缓存、scope/路由矩阵、过期/非法 token、service 角色 |
-| `tests/test_store_db.py` | 真库 4 例 | 读通用参数 / 个性化写读停用 / 非法权重拒绝（无库则 skip） |
+| `tests/test_store_db.py` | 真库 7 例 | 读通用参数 / 个性化写读停用 / 非法权重拒绝（无库则 skip） |
+| `tests/test_store_snapshot.py` | 参数快照 strict 5 例 | 通用/个性化快照读取、缺行/损坏 fail-closed、元数据一次读取 |
 
 ## 数据流
 
@@ -50,7 +52,7 @@ flowchart TB
         ST[app/store.py<br/>get_store()]
     end
     DB[(PostgreSQL<br/>svc_train)]
-    SRS -->|POST /train/fsrs/compute| API
+    SRS -->|POST /train/fsrs/compute-batch| API
     FE -->|POST /train/fsrs/curve| API
     CLI -->|POST /train/internal/models/import| API
     API --> ST
@@ -59,7 +61,7 @@ flowchart TB
     FS -->|S', D', interval, retrievability| API
 ```
 
-## 调用链（compute 一次请求）
+## 调用链（单条 compute 兼容入口）
 
 ```mermaid
 sequenceDiagram
@@ -85,13 +87,21 @@ sequenceDiagram
     API-->>SRS: code 0 + next_interval_days / new_stability / new_difficulty / retrievability / model_kind / params_version
 ```
 
+## 批量 compute（统一学习流程 v3）
+
+- `POST /train/fsrs/compute-batch`，scope `train:compute`。请求 `{user_id, items:[...]}`，items 1–50 项；每项 `item_id`（必填非空 ≤200，同批唯一）、`word_id`（可空）、`rating`、`hint_level`、可空 `stability` / `difficulty`、`elapsed_days`、`reviewed_at`。`stability` 非空必须给 `elapsed_days`；重复 item_id、字段类型/枚举/范围非法整批 `400/10001`。
+- 响应 `data={model_kind,params_version,results:[...]}`；每条 result 为 `{item_id,next_interval_days,new_stability,new_difficulty,retrievability}`，results 与 items 同长、同序、item_id 一一对应；新词 stability=null 时 retrievability=null。
+- 同 `user_id` 的通用/个性化参数、`model_kind`、`params_version` 由 `store.snapshot()` **一次原子读取**并发使用，不在逐项计算中重读。旧 `MemoryParamStore` 仍可用于本地/测试（默认内存参数）。
+- **批量路径 fail-closed**：通用参数缺失、权重 JSON 缺失/损坏、字符转换失败等参数快照错误 → `500/90001`，不回退硬编码默认权重、不返回半批结果。旧单条 `/train/fsrs/compute` 保留兼容；v3 srs 不再逐词调用它。
+
+## 实现策略
 ## 实现策略
 
 - **纯函数内核**（docs/07 §1）：`compute` 不碰 store、不碰 DB，参数显式传入 → 同输入必同输出，黄金用例可逐条复算。
 - **参数来源可插拔**：进程内（默认，重启回默认，够调试/演示）↔ PostgreSQL（`TRAIN_DATABASE_URL`）；对外接口与字段完全不变。
 - **版本语义**：通用参数 `v<version>`（`fsrs_params_universal` 中 `enabled_at` 最新的一条）；个性化 `u<user_id>`（`user_fsrs_models`，`is_active=false` 即停用并回落通用）。
 - **权重护栏**：PUT/import 必须 21 个权重、逐项有限且满足 py-fsrs 的 `LOWER/UPPER`（见 [02 契约](../../docs/02-api-contract.md) §5.2）、`0<retention≤1`、`1≤max_interval≤36500`，否则 400；不接受“半有效”的模型。
-- **失败语义**：库连不上不阻断启动；`compute` 回退默认权重并打日志；坏输入（如 grade 越界、缺 elapsed_days）→ 400，绝不静默算。
+- **失败语义**：库连不上不阻断启动；单条 `compute` 的旧兼容路径仍用进程内参数/默认回退；`compute-batch` 的 `store.snapshot()` 在通用参数缺失或个性化/通用权重损坏时 `500/90001` fail-closed（不静默用默认值）。坏输入（如 grade 越界、缺 elapsed_days）→ 400，绝不静默算。
 - **契约**：字段名与 docs/02 §5 逐字一致；新词首评 `retrievability=null`；`model_kind` 必须是 `universal|personalized`。
 - **权重只在一个地方**：21 个常量在 `fsrs.py` 顶部（FSRS-6 官方默认，docs/06 §9），任何别的文件不得复制粘贴。
 
@@ -134,7 +144,7 @@ sequenceDiagram
 - 接口：`GET /train/fsrs/params`、`GET /train/fsrs/compute`… 同前，新增 `POST /train/fsrs/model/switch`。
 - `compute` 仍是纯函数：参数由 store 取好再传进去（docs/07 §1），同输入必同输出。
 - 版本号：通用参数为 `v<version>`；个性化用户为 `u<user_id>`（写库后 `params_version` 会变，srs 侧可直接展示）。
-- 连不上库不阻断启动：`compute` 回退默认权重，日志报错。
+- 连不上库不阻断启动：单条 `compute` 保持旧兼容回退并记日志；统一流程的 `compute-batch` 严格从库内参数快照取数，缺失/损坏即 `500/90001`，不硬编码兜底。
 
 ```bash
 # 有库时
@@ -163,8 +173,10 @@ uvicorn app.main:app --port 8005
 依赖：`fastapi`、`uvicorn`、`pydantic`、`asyncpg`、`httpx`、`PyJWT[crypto]`（JWT EdDSA 验签）。有库时使用 svc_train；没有库可用进程内参数。
 
 ## 测试现状
-- `tests/test_fsrs_golden.py`：25 例，逐条对 docs/06 §12 的黄金数值（S0/D0/R/成功/遗忘/夹取/护栏）
-- `tests/test_api.py`：16 例，接口契约、候选不启用、switch 启停、写入开关 403
-- `tests/test_auth.py`：13 例，等 JWKS、scope 路由矩阵、过期/非法 token、service 角色
-- `tests/test_store_db.py`：4 例真实 svc_train（读通用参数 / 候选+training_tasks 同事务 / switch 启停 / 非法权重），无 `TRAIN_TEST_DATABASE_URL` 则 skip
-- 合计 **54 passed / 4 skipped（58 collected，未设真库环境变量）**
+
+- `tests/test_fsrs.py`：70 例 FSRS 单元/边界；`tests/test_fsrs_golden.py`：25 例逐条对 docs/06 §12 的黄金数值。
+- `tests/test_api.py`：43 例，接口契约、参数候选不启用、switch 启停、写入开关 403、compute-batch 校验/顺序/失败与参数快照只读一次。
+- `tests/test_auth.py`：13 例，JWKS、scope 路由矩阵、过期/非法 token、service 角色。
+- `tests/test_store_snapshot.py`：5 例，`DbParamStore.snapshot()` 的通用/个性化读取、缺行/坏 JSON fail-closed、只读一次。
+- `tests/test_store_db.py`：7 例真实 svc_train（无 `TRAIN_TEST_DATABASE_URL` 则 skip）。
+- 2026-12-19 本地合计 **156 passed / 7 skipped（163 collected，未设真库环境变量）**；v3 实现待 PR 合并/部署。

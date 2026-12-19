@@ -1,12 +1,12 @@
 # 00 · 产品需求文档（PRD v1.0）
 
-> 本定稿融合了团队 v0.1 草案与 v2 学习流程设计（[22](22-v2学习流程-后端落地设计稿.md)）。凡旧稿冲突之处，以本文及 [02 契约](02-api-contract.md) 为准：调度权威归 FSRS，首评作答只作评分输入。
+> 本定稿融合了团队 v0.1 草案与 v2 学习流程设计（[22](22-v2学习流程-后端落地设计稿.md)）。**2026-12-19 起 §3.2–3.4 按已合并的[统一学习流程设计稿 v3（26）](26-统一学习流程设计稿.md)更新：v2 的「先学后测」、五态阶段、learn-complete/grade/旧 quick-known 已被取代，旧稿 20/22/25 只作历史。**凡旧稿冲突之处，以本文及 [02 契约](02-api-contract.md) 为准：调度权威归 FSRS，答案只作评分输入。
 
 ## 1. 产品定位与核心闭环
 
 **一句话**：以「记忆科学 + 真实阅读」为核心的单词学习工具。每天从词书随机拿词，按 FSRS 复习，再通过读文章把词用起来。
 
-核心闭环：选词书 → 每日固定学习计划（先到期复习，再 5:3:2 补新词）→ 先学后首评 → 进入 FSRS 复习队列 → 阅读文章 → 划词查词 → 生词回流复习。
+核心闭环：选词书 → 每日固定学习计划（先到期复习，再 5:3:2 补新词）→ 单词卡三选一（秒了可永久退出）→ 看详细页再点下一个 → 作为一批进入 FSRS 复习 → 阅读文章 → 划词查词 → 生词回流复习。
 
 ## 2. 模块一：单词服务
 
@@ -33,26 +33,28 @@
 
 ### 3.1 词书
 - 列表按分类（考试/教材/主题/我的），显示词数、难度、进度
-- 同一时间只有一本「当前词书」负责每日新词
-- 用户只设一个当日预算 `daily_remember_limit`（今日记住上限 N，5–50，默认 20）；当天计划在 `study/enter` 冻结，中途改设置/换书不改旧计划
+- 同一时间只有一本「当前词书」负责每日任务
+- 用户只设一个当日预算 `daily_remember_limit`（**每日任务上限 N**，5–50，默认 20；设置名沿用）；当天计划在 `study/enter` 冻结，中途改设置/换书不改旧计划
+- 统一流程不再把 N 当「今日记住数」上限：每天固定最多 N 项任务，所有词同一流程；**秒了**也算当日任务完成一项，永久退出但**不补名额**。`answered_count` 是已接受 answer 的项数（含停在详情页和秒了的），全部项 `done` 才 `closed`；候选不足时 `total_items &lt; planned_n`，不补空档
 
 ### 3.2 分层随机抽词（已决策）
-词书按词频分三层：高频（前 50%）、中频（50%–85%）、低频（85%–100%）。每日新词名额按 **5:3:2** 在层内抽取，层内均匀随机、跨天去重；某层抽空配额顺延；跳过词计入已见、不再抽到。计划先取已学、未跳过、到期早于下一当地日 00:00 的复习词（按到期升序，最多 N 个），不足 N 的名额再按 5:3:2 补新词，不再按积压自动下调名额；候选不足也不编造或补空档。
+词书按词频分三层：高频（前 50%）、中频（50%–85%）、低频（85%–100%）。每日新词名额按 **5:3:2** 在层内抽取，层内均匀随机、跨天去重；某层抽空配额顺延。计划先取已学、未跳过（`skipped_at IS NULL`）、`next_review_at &lt; 下一当地日 00:00` 的到期词，按到期升序最多 N 个；不足 N 的名额再按 5:3:2 补未学新词，不按积压自动下调名额，候选不足也不编造或补空档。**秒了（skipped）的词永久退出、不再抽到**；新流程建计划不保存 review/new 的 kind 或 initial counts（比例只用于那一瞬的抽词）。`queue_rank` 固定 1..total_items，不回队尾。
 
-### 3.3 新词学习流程（v2：先学后测）
-1. 进入当日计划：先做到期旧词与新词混合的**唯一队列**（先复习后新词，队尾通过 `current_head` 暴露）
-2. 新词先完成学习（翻面看中文、英文、例句、关系等，点「学完了」）；此步不评分、不调 FSRS、不占记住数
-3. 学完的新词回队尾，之后以 `first_recall` 首次回忆三档作答：**again / hard / good**（v2 不存在 easy；旧 unknown/vague/known 自评退役）
-4. `hard/good` 计为今日已记住并写初始 FSRS 状态；`again` 表示没记住、结束该项且**不占**今日记住数，但同样留下首评记录。首评当天不进复习队列，`next_review_at` 统一为**下一当地日 00:00**（已决策：次日起复习）
-5. 今日记住数达到 N 或没有等待项即结束，早于 N 也不补名额；旧词 `review` 选 `again` 只回队尾，选 `hard/good/easy` 才按 FSRS 推进并计入今日记住数
+### 3.3 统一学习流程（v3：三选一 → 详细页 → 下一个）
+**所有词（无论之前有没有 FSRS 状态）走同一条流程，不再分新词学习、首评、复习阶段。** 每天计划是一串 `queue_rank` 固定的项，`current_head` 给当前词的 `word_id` 与 `phase: answer|detail`：
 
-### 3.4 复习流程 + FSRS
-- 到期旧词仍在同一队列的队首；每项必须按服务端给的 `current_head` 阶段提交，不能跳词
-- 四档评分：**忘记 / 困难 / 良好 / 简单**，按钮显示预计间隔
-- 提示通过 → 映射 Hard 且清空连续计数；未通过 / 三级提示 → Again
-- 新词 `first_recall` 只接受 again/hard/good，不接受 easy；提交成功才推进队首，失败（含 compute 不可用）不改状态
-- `first_recall` 与最终通过的旧词复习需要 train `compute`：不可用/超时/返回空 S/D 时 **fail-closed** 返回 503/90002，不写记录、不改队首，客户端用同一 `operation_id` 重试；不在 srs 本地兜底、不写空 S/D。旧词 `again` 与学完动作不依赖 compute
-- 每次用户动作有唯一 `operation_id`；含再次提交在内，重试不重复入账
+1. **单词卡（`phase=answer`）**：正面是单词（例如「秒杀」等普通词，单词卡本身不是按钮），底部三个选择「**秒了** / **不认识** / **认识**」和一条流动的进度条，从当前卡首次可操作开始计时 **10 秒**。`elapsed_ms` 由前端单调时钟计量、封顶 10000，阈值由 `StudyView.timing` 提供。到点停表但**不自动提交**、不锁按钮；第一次点选才提交并锁定，刷新未答卡重新计时，服务端不防作弊。
+2. **三选一怎么映射 FSRS**：`choice=instant`「秒了」→ 永久退出旁路（无 rating、不调 compute、不写 `review_records`）；「不认识」`unknown` → `again`（任意用时，含到点）；「认识」`known` → 用时 &lt;2 秒 `easy`、2 秒到 &lt;5 秒 `good`、5 秒后未到点 `hard`；到 10 秒的「认识」只记 `easy`，**到点后不产生 good/hard**。提示等级退役，新写 `hint_level=none`；首评也接受四档（含 easy）。
+3. **任何选择成功 → 单词详细页（`phase=detail`）**：同词先看词根、近义/反义、例句、词义、音标发音、词形等详细内容（复用 `GET /words/{word_id}`；缺失显示「暂无」），底部唯一主按钮「**下一个**」。还在详情页时刷新仍回详情，不会重答；`next` 才把该词置 `done` 并进入下一词；最后一项 next 后 `closed:true`、`current_head:null`。不能跳过详情直接 next。
+4. **秒了 = 永久退出 + 秒杀名单**：任一词都能选。同一事务写 `user_words.skipped_at=now`、清当前 FSRS 状态/掌握度/连续与次数成 skipped 形态（历史 review_records/attempts 不删），写一条 `stage=quick_known, rating NULL, choice=instant, review_record_id=NULL` 的 accepted attempt；计当天 `answered_count+1`，之后照常 `next→done`。不调 compute、不写 review_records；永久不进入未来学习/复习候选。用户有只读**秒杀名单**（`GET /srs/quick-known`，按跳过时间新到旧，可分页；含历史 skipped）可随时查看，无移出操作。
+5. **批次提交 compute**：普通 answer 先只写 pending（`choice=unknown/known, review_record_id=null`），不马上算 FSRS。① 当天任务全部完成（使 `answered_count == total_items` 的最后一条 answer）→ 同事务把本计划所有 pending 作为**一批**交一次 `POST /train/fsrs/compute-batch`（≤50）；秒了不进批，若最后一条是秒了但前面有 pending 也要交这批；若全秒了/无 pending 不调空批。② 只完成一部分 → 该 plan 时区**次日 00:00** 的 srs 午夜结算器交已完成子批（启动/周期扫描，`enter` 到期补结兜底）；不依赖用户次日回来 enter。③ 当日完成 0 项不触发。未答项保持 `waiting_answer`，不伪造 done、不强行 close；`next` 永不触发 compute。
+
+### 3.4 复习流程 + FSRS（批结算）
+- 所有词由同一队列 `current_head` 驱动，每次只能答当前 `phase=answer` 的队首；成功 answer 后同词进 detail，`next` 才推进，不能跳词。所有词都是 FSRS 原生四档评分：`again/hard/good/easy`（选择+用时映射见 §3.3），不再给四档按钮显示预计间隔。
+- 结算始终以**原答案时间** `study_attempts.created_at` 作为 `reviewed_at`（不是午夜/最后一条 answer 的结算时间）：`elapsed_days` 从 `last_review_at` 到 `reviewed_at` 算。**首评**（答前无 FSRS 状态，`state_before=null`）四档均 compute：用返回初始 S/D，`next_review_at` 恒为**该计划时区的下一当地日 00:00**（忽略返回间隔、即使次日才结算也不顺延）。**复习**（答前有状态）四档均 compute 并写 `review_records`，**`again` 也进 compute、写记录、`lapse_count++`，不回当天队尾**；`next_review_at = ApplyInterval(reviewed_at, next_interval_days, plan 时区)`（&lt;1 天落到原答当地次日 00:00）。
+- 每次成功批结算才写 `user_words`、新增 `review_records`（首评 `state_before=null`；首评四档与 review again 现在都写）、回填 attempt 的 `review_record_id`；新写 `hint_level=none`、不写 `total_hints`。此前 pending 仍是 accepted attempt；未结算前不更新 FSRS 状态。
+- **fail-closed 原子批**：compute-batch 超时/非 2xx/缺项/乱序·`item_id` 不符/空 S·D → `503/90002`，srs 不本地兜底、不写空 S/D、整批回滚不写 `user_words`/`review_records`。最后 answer 触发失败时连该 answer 回滚（项仍 `waiting_answer`、`answered_count` 回退，之前已提交 pending 保留），客户端用同一 `operation_id` 重试；午夜失败留下 pending 下轮重试，`enter` 补结失败 503 且不建新计划。仅 `instant` 不依赖 compute。
+- 每个用户动作 `operation_id` 唯一：同 op 同 `word_uid/choice/elapsed_ms` 重放返回 200 当前最新 StudyView、不重复入账（即使已 next/跨日）；同 op 异载荷或状态冲突 `409/10002`。失败不占 op。`next` 不需要 `operation_id`，已 done 的同词 next 重放 200 最新 view、不推进。旧 `learn-complete/grade/quick-known` 三 POST 同版退役；详细字段见 [02 §4](02-api-contract.md) 与 [docs/26](26-统一学习流程设计稿.md)。
 
 ### 3.5 冷参数 → 个性化（已决策）
 | 阶段 | 条件 | 展示 |

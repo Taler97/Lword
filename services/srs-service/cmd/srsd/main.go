@@ -67,6 +67,30 @@ func main() {
 		IdleTimeout:       60 * time.Second,
 	}
 
+	// The unified study flow settles a partially completed plan in a child
+	// batch at the local midnight of the plan's timezone. Run one immediate
+	// sweep (covers overdue plans at startup) and then poll; the conditional
+	// query makes each pass cheap, and SweepDueStudy is sequential so passes
+	// never overlap. Enter also has a synchronous fallback for this user.
+	workerCtx, stopWorker := context.WithCancel(context.Background())
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		const interval = 30 * time.Second
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			if err := svc.SweepDueStudy(workerCtx, time.Now().UTC()); err != nil && workerCtx.Err() == nil {
+				log.Warn("srs-service study midnight sweep incomplete", "err", err)
+			}
+			select {
+			case <-workerCtx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+
 	serveErr := make(chan error, 1)
 	go func() {
 		log.Info("srs-service listening", "addr", cfg.ListenAddr)
@@ -75,15 +99,19 @@ func main() {
 
 	select {
 	case <-ctx.Done():
+		stopWorker()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := srv.Shutdown(shutdownCtx); err != nil {
 			log.Warn("srs-service shutdown", "err", err)
 		}
 	case err := <-serveErr:
+		stopWorker()
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			<-workerDone
 			log.Error("srs-service listen failed", "err", err)
 			os.Exit(1)
 		}
 	}
+	<-workerDone
 }

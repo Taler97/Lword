@@ -26,6 +26,10 @@ from app.fsrs import FSRS6_DEFAULT_WEIGHTS, Params
 log = logging.getLogger("train.store")
 
 
+class ParamsUnavailableError(RuntimeError):
+    """compute-batch 的已启用参数缺失/损坏时失败关闭，不能用默认值兜底。"""
+
+
 def _utc_naive(value: datetime) -> datetime:
     """`user_fsrs_models.trained_at` 是 timestamp without time zone：统一存 UTC 墙上时间。"""
     if value.tzinfo is None:
@@ -169,6 +173,10 @@ class MemoryParamStore:
     async def version_of(self, user_id: int) -> str:
         return "v1"
 
+    async def snapshot(self, user_id: int) -> tuple[Params, str, str]:
+        """进程内实现总是有默认参数；仍按同一快照形态供 compute-batch 使用。"""
+        return await self.get(user_id), await self.kind_of(user_id), await self.version_of(user_id)
+
     async def universal(self) -> tuple[Params, str]:
         return STORE.default_params, "v1"
 
@@ -267,6 +275,39 @@ class DbParamStore:
             log.error("fsrs_params_universal 权重非法，回退默认：%s", exc)
             return self._default, "v0"
         return params, f"v{int(row['version'])}"
+
+    async def snapshot(self, user_id: int) -> tuple[Params, str, str]:
+        """compute-batch 的一次性参数快照：缺失或损坏就失败，不落默认值兜底。"""
+        row = await self._active_user_row(user_id)
+        if row is not None:
+            try:
+                raw = row["weights"]
+                if isinstance(raw, str):
+                    raw = json.loads(raw)
+                params = Params(weights=tuple(float(w) for w in raw))
+            except Exception as exc:
+                raise ParamsUnavailableError(f"用户 {user_id} 的个性化 FSRS 参数非法") from exc
+            return params, "personalized", f"u{user_id}"
+
+        row = await db.fetch_one(
+            "SELECT param_set, version FROM fsrs_params_universal"
+            " ORDER BY enabled_at DESC, version DESC LIMIT 1"
+        )
+        if row is None:
+            raise ParamsUnavailableError("FSRS 通用参数不存在")
+        try:
+            data = row["param_set"]
+            if isinstance(data, str):
+                data = json.loads(data)
+            params = Params(
+                weights=tuple(float(w) for w in data["weights"]),
+                desired_retention=float(data["desired_retention"]),
+                maximum_interval=int(data["maximum_interval"]),
+            )
+            version = f"v{int(row['version'])}"
+        except Exception as exc:
+            raise ParamsUnavailableError("FSRS 通用参数非法") from exc
+        return params, "universal", version
 
     async def _active_user_row(self, user_id: int):
         return await db.fetch_one(

@@ -6,79 +6,93 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/Taler97/retain-the-word/services/srs-service/internal/clients"
 	"github.com/Taler97/retain-the-word/services/srs-service/internal/domain"
 	"github.com/Taler97/retain-the-word/services/srs-service/internal/errs"
 	"github.com/Taler97/retain-the-word/services/srs-service/internal/repo"
 )
 
-// StudyHead is the server-derived head of the single plan queue. The client
-// must submit this word and this stage; it cannot choose a word by id.
-type StudyHead struct {
-	WordID    string `json:"word_id"`
-	Stage     string `json:"stage"`
-	State     string `json:"state"`
-	QueueRank int    `json:"queue_rank"`
+// StudyTiming is the single source of the three time thresholds for every
+// answer card. It is present even when the user has no plan for today.
+type StudyTiming struct {
+	AnswerLimitMs     int `json:"answer_limit_ms"`
+	KnownEasyBeforeMs int `json:"known_easy_before_ms"`
+	KnownGoodBeforeMs int `json:"known_good_before_ms"`
 }
 
-// StudyView is the complete read model for GET /srs/today, enter, and both
-// v2 submit responses. Before entering, has_plan is false and plan fields are
-// zero/null; GET never creates a plan.
+func studyTiming() StudyTiming {
+	return StudyTiming{AnswerLimitMs: domain.AnswerLimitMs, KnownEasyBeforeMs: domain.KnownEasyBeforeMs, KnownGoodBeforeMs: domain.KnownGoodBeforeMs}
+}
+
+// StudyHead is the only word the client may submit and its current phase.
+// The server derives it from the fixed queue; it never exposes old stages.
+type StudyHead struct {
+	WordID string `json:"word_id"`
+	Phase  string `json:"phase"`
+}
+
+// StudyView is the complete read model for GET /srs/today, enter, answer and
+// next. Before entering, has_plan is false and plan fields are zero/null.
 type StudyView struct {
-	HasPlan            bool       `json:"has_plan"`
-	PlanUID            *string    `json:"plan_uid"`
-	LocalDate          string     `json:"local_date"`
-	Timezone           string     `json:"timezone"`
-	PlannedN           int        `json:"planned_n"`
-	RememberedCount    int        `json:"remembered_count"`
-	InitialReviewCount int        `json:"initial_review_count"`
-	InitialNewCount    int        `json:"initial_new_count"`
-	Closed             bool       `json:"closed"`
-	CurrentHead        *StudyHead `json:"current_head"`
+	HasPlan       bool        `json:"has_plan"`
+	PlanUID       *string     `json:"plan_uid"`
+	LocalDate     string      `json:"local_date"`
+	Timezone      string      `json:"timezone"`
+	PlannedN      int         `json:"planned_n"`
+	TotalItems    int         `json:"total_items"`
+	AnsweredCount int         `json:"answered_count"`
+	Closed        bool        `json:"closed"`
+	Timing        StudyTiming `json:"timing"`
+	CurrentHead   *StudyHead  `json:"current_head"`
 }
 
 func presentStudyView(p repo.StudyPlan, items []repo.StudyItem) StudyView {
-	remembered, waiting := 0, 0
+	answered, done := 0, 0
 	headIdx := -1
 	for i := range items {
-		switch {
-		case items[i].State == domain.StateDoneRemembered:
-			remembered++
-		case domain.IsWaitingStudyState(items[i].State):
-			waiting++
-			if headIdx == -1 || items[i].QueueRank < items[headIdx].QueueRank {
-				headIdx = i
-			}
+		switch items[i].State {
+		case domain.StateShowingDetail:
+			answered++
+		case domain.StateDone:
+			answered++
+			done++
+		case domain.StateWaitingAnswer:
+		default:
+			continue
+		}
+		if items[i].State != domain.StateDone && (headIdx == -1 || items[i].QueueRank < items[headIdx].QueueRank) {
+			headIdx = i
 		}
 	}
 	uid := p.PlanUID
 	v := StudyView{
-		HasPlan:            true,
-		PlanUID:            &uid,
-		LocalDate:          p.LocalDate,
-		Timezone:           p.Timezone,
-		PlannedN:           p.PlannedN,
-		RememberedCount:    remembered,
-		InitialReviewCount: p.InitialReviewCount,
-		InitialNewCount:    p.InitialNewCount,
-		Closed:             domain.IsPlanClosed(p.PlannedN, remembered, waiting),
+		HasPlan:       true,
+		PlanUID:       &uid,
+		LocalDate:     p.LocalDate,
+		Timezone:      p.Timezone,
+		PlannedN:      p.PlannedN,
+		TotalItems:    len(items),
+		AnsweredCount: answered,
+		Closed:        done == len(items),
+		Timing:        studyTiming(),
 	}
-	if v.Closed {
+	if v.Closed || headIdx < 0 {
 		return v
 	}
-	if headIdx >= 0 {
-		it := items[headIdx]
-		stage, ok := domain.StageForState(it.State)
-		if ok {
-			v.CurrentHead = &StudyHead{WordID: it.WordUID, Stage: stage, State: it.State, QueueRank: it.QueueRank}
-		}
+	head := items[headIdx]
+	phase := domain.PhaseAnswer
+	if head.State == domain.StateShowingDetail {
+		phase = domain.PhaseDetail
 	}
+	v.CurrentHead = &StudyHead{WordID: head.WordUID, Phase: phase}
 	return v
 }
 
 func (s *Service) emptyStudyView(ctx context.Context) StudyView {
 	loc := s.location(ctx)
-	return StudyView{LocalDate: domain.LocalDate(s.nowUTC(), loc), Timezone: loc.String()}
+	return StudyView{LocalDate: domain.LocalDate(s.nowUTC(), loc), Timezone: loc.String(), Timing: studyTiming()}
 }
 
 // StudyToday only reads. It never creates a plan or changes the queue.
@@ -93,7 +107,7 @@ func (s *Service) StudyToday(ctx context.Context, userID int64) (StudyView, erro
 		return StudyView{}, err
 	}
 	if !ok {
-		return StudyView{LocalDate: date, Timezone: loc.String()}, nil
+		return StudyView{LocalDate: date, Timezone: loc.String(), Timing: studyTiming()}, nil
 	}
 	items, err := s.Repo.ListStudyItems(ctx, s.Repo.Pool, p.ID)
 	if err != nil {
@@ -120,8 +134,9 @@ func (s *Service) loadStudyView(ctx context.Context, q repo.DBTX, userID int64, 
 	return presentStudyView(p, items), nil
 }
 
-// StudyEnter creates the fixed plan for (user, local_date) once. A concurrent
-// first entry loses the unique-key race and reads the winner's snapshot.
+// StudyEnter creates the fixed plan for (user, local_date) once. Before a new
+// day's plan is built, any overdue pending answers from older plans are
+// synchronously settled with the same settlement routine as the sweeper.
 func (s *Service) StudyEnter(ctx context.Context, userID int64) (StudyView, error) {
 	if userID <= 0 {
 		return StudyView{}, errs.Unauthorizedf(errs.Unauthorized, "未登录")
@@ -132,6 +147,10 @@ func (s *Service) StudyEnter(ctx context.Context, userID int64) (StudyView, erro
 		return StudyView{}, err
 	} else if ok {
 		return s.loadStudyView(ctx, s.Repo.Pool, userID, p)
+	}
+
+	if err := s.settleDueStudyPlans(ctx, userID, now); err != nil {
+		return StudyView{}, err
 	}
 
 	settings, err := s.settings(ctx, userID)
@@ -180,11 +199,7 @@ func (s *Service) StudyEnter(ctx context.Context, userID int64) (StudyView, erro
 		seed := fmt.Sprintf("%d|%s|%s|study-v2", userID, date, b.BookUID)
 		newIDs = domain.Draw(pools, needNew, seed).WordIDs
 	}
-	// initial_new_count is the number of new-word slots in the fixed plan
-	// (N - initial_review_count), even when the candidate pool has fewer words
-	// than slots. In that case the queue can legitimately run dry before N.
-	plan := repo.StudyPlan{UserID: userID, LocalDate: date, Timezone: loc.String(), BookUID: b.BookUID,
-		PlannedN: n, InitialReviewCount: len(reviewIDs), InitialNewCount: needNew}
+	plan := repo.StudyPlan{UserID: userID, LocalDate: date, Timezone: loc.String(), BookUID: b.BookUID, PlannedN: n}
 	plan.PlanUID, err = newUUID()
 	if err != nil {
 		return StudyView{}, err
@@ -192,7 +207,7 @@ func (s *Service) StudyEnter(ctx context.Context, userID int64) (StudyView, erro
 	built := domain.BuildStudyPlanItems(reviewIDs, newIDs)
 	items := make([]repo.StudyItem, 0, len(built))
 	for _, it := range built {
-		items = append(items, repo.StudyItem{WordUID: it.WordUID, Kind: it.Kind, State: it.State, QueueRank: it.QueueRank})
+		items = append(items, repo.StudyItem{WordUID: it.WordUID, State: it.State, QueueRank: it.QueueRank})
 	}
 
 	tx, err := s.Repo.Begin(ctx)
@@ -225,396 +240,414 @@ func (s *Service) StudyEnter(ctx context.Context, userID int64) (StudyView, erro
 	if err := tx.Commit(ctx); err != nil {
 		return StudyView{}, err
 	}
-	// InsertStudyItems does not scan ids, and the read model never needs them.
 	return presentStudyView(insertedPlan, items), nil
-}
-
-func (s *Service) planForToday(ctx context.Context, userID int64) (repo.StudyPlan, *time.Location, time.Time, error) {
-	now, loc := s.nowUTC(), s.location(ctx)
-	date := domain.LocalDate(now, loc)
-	p, ok, err := s.Repo.GetStudyPlan(ctx, s.Repo.Pool, userID, date)
-	if err != nil {
-		return repo.StudyPlan{}, nil, now, err
-	}
-	if !ok {
-		return repo.StudyPlan{}, nil, now, errs.BadStatef("今天尚未进入学习流程，请先 POST /srs/study/enter")
-	}
-	// The plan was selected by the request timezone's local date. Its stored
-	// timezone is a creation-time snapshot used only for scheduling math, so a
-	// timezone header that still maps to the same local date must not reject it.
-	return p, domain.ResolveLocation(p.Timezone, s.Cfg.DefaultTZ), now, nil
 }
 
 func headIndex(items []repo.StudyItem) int {
 	idx := -1
 	for i := range items {
-		if domain.IsWaitingStudyState(items[i].State) && (idx == -1 || items[i].QueueRank < items[idx].QueueRank) {
+		if items[i].State == domain.StateDone {
+			continue
+		}
+		if idx == -1 || items[i].QueueRank < items[idx].QueueRank {
 			idx = i
 		}
 	}
 	return idx
 }
 
-func maxQueueRank(items []repo.StudyItem) int {
-	max := 0
-	for i := range items {
-		if items[i].QueueRank > max {
-			max = items[i].QueueRank
-		}
-	}
-	return max
-}
-
-func sameAttempt(a repo.StudyAttempt, planID int64, wordUID, stage, rating string) bool {
-	if a.PlanID != planID || a.WordUID != wordUID || a.Stage != stage {
-		return false
-	}
-	if stage == domain.StageLearn || stage == domain.StageQuickKnown {
-		return a.Rating == nil
-	}
-	return a.Rating != nil && *a.Rating == rating
-}
-
-// SubmitStudyLearn is POST /srs/study/learn-complete. It has no rating and
-// never writes FSRS. It moves the waiting_learn item behind the queue.
-func (s *Service) SubmitStudyLearn(ctx context.Context, userID int64, wordUID, operationID string) (StudyView, error) {
-	if !domain.ValidWordUID(wordUID) {
-		return StudyView{}, errs.Paramf("word_uid 非法：%s", wordUID)
-	}
-	if !domain.ValidOperationID(operationID) {
-		return StudyView{}, errs.Paramf("operation_id 必须是 UUID")
-	}
-	pre, _, now, err := s.planForToday(ctx, userID)
-	if err != nil {
-		return StudyView{}, err
-	}
-	tx, err := s.Repo.Begin(ctx)
-	if err != nil {
-		return StudyView{}, err
-	}
-	defer tx.Rollback(ctx)
-	p, ok, err := s.Repo.LockStudyPlan(ctx, tx, userID, pre.LocalDate)
-	if err != nil {
-		return StudyView{}, err
-	}
-	if !ok {
-		return StudyView{}, errs.BadStatef("今日计划已不存在，请刷新")
-	}
-	items, err := s.Repo.ListStudyItems(ctx, tx, p.ID)
-	if err != nil {
-		return StudyView{}, err
-	}
-	if a, exists, err := s.Repo.GetStudyAttemptByOperation(ctx, tx, userID, operationID); err != nil {
-		return StudyView{}, err
-	} else if exists {
-		if !sameAttempt(a, p.ID, wordUID, domain.StageLearn, "") {
-			return StudyView{}, errs.BadStatef("operation_id 已用于其他学习动作")
-		}
-		return presentStudyView(p, items), nil
-	}
-	hi := headIndex(items)
-	if hi < 0 || countRemembered(items) >= p.PlannedN {
-		return StudyView{}, errs.BadStatef("今日学习计划已结束")
-	}
-	head := items[hi]
-	if head.WordUID != wordUID {
-		return StudyView{}, errs.BadStatef("只能提交当前队首词，请刷新后重试")
-	}
-	if head.State != domain.StateWaitingLearn {
-		return StudyView{}, errs.BadStatef("当前队首不是待学新词")
-	}
-	nextState, _, _, ok := domain.NextStudyState(head.State, "")
-	if !ok {
-		return StudyView{}, errs.BadStatef("当前状态不允许学完动作")
-	}
-	rank := maxQueueRank(items) + 1
-	if err := s.Repo.UpdateStudyItem(ctx, tx, head.ID, nextState, rank); err != nil {
-		return StudyView{}, err
-	}
-	if _, err := s.Repo.InsertStudyAttempt(ctx, tx, repo.StudyAttemptInsert{UserID: userID, PlanID: p.ID, WordUID: wordUID, Stage: domain.StageLearn, OperationID: operationID, CreatedAt: now}); err != nil {
-		return StudyView{}, err
-	}
-	items[hi].State = nextState
-	items[hi].QueueRank = rank
-	if err := tx.Commit(ctx); err != nil {
-		return StudyView{}, err
-	}
-	return presentStudyView(p, items), nil
-}
-
-// SubmitStudyQuickKnown is POST /srs/study/quick-known. The current new-word
-// head is retired permanently as a skipped user_words row, without FSRS or a
-// review_records write. It still counts as remembered and consumes one of the
-// frozen plan's planned_n slots; its queue_rank does not change.
-func (s *Service) SubmitStudyQuickKnown(ctx context.Context, userID int64, wordUID, operationID string) (StudyView, error) {
-	if !domain.ValidWordUID(wordUID) {
-		return StudyView{}, errs.Paramf("word_uid 非法：%s", wordUID)
-	}
-	if !domain.ValidOperationID(operationID) {
-		return StudyView{}, errs.Paramf("operation_id 必须是 UUID")
-	}
-	pre, _, now, err := s.planForToday(ctx, userID)
-	if err != nil {
-		return StudyView{}, err
-	}
-	tx, err := s.Repo.Begin(ctx)
-	if err != nil {
-		return StudyView{}, err
-	}
-	defer tx.Rollback(ctx)
-	p, ok, err := s.Repo.LockStudyPlan(ctx, tx, userID, pre.LocalDate)
-	if err != nil {
-		return StudyView{}, err
-	}
-	if !ok {
-		return StudyView{}, errs.BadStatef("今日计划已不存在，请刷新")
-	}
-	items, err := s.Repo.ListStudyItems(ctx, tx, p.ID)
-	if err != nil {
-		return StudyView{}, err
-	}
-	// The accepted ledger is checked before the current-head guards: a retry
-	// returns the latest view even after the head has moved or the plan closed.
-	if a, exists, err := s.Repo.GetStudyAttemptByOperation(ctx, tx, userID, operationID); err != nil {
-		return StudyView{}, err
-	} else if exists {
-		if !sameAttempt(a, p.ID, wordUID, domain.StageQuickKnown, "") {
-			return StudyView{}, errs.BadStatef("operation_id 已用于其他学习动作")
-		}
-		return presentStudyView(p, items), nil
-	}
-	hi := headIndex(items)
-	if hi < 0 || countRemembered(items) >= p.PlannedN {
-		return StudyView{}, errs.BadStatef("今日学习计划已结束")
-	}
-	head := items[hi]
-	if head.WordUID != wordUID {
-		return StudyView{}, errs.BadStatef("只能提交当前队首词，请刷新后重试")
-	}
-	if head.Kind != domain.ItemKindNew || head.State != domain.StateWaitingLearn {
-		return StudyView{}, errs.BadStatef("当前队首不是待学新词")
-	}
-	if _, exists, err := s.Repo.GetUserWord(ctx, tx, userID, wordUID); err != nil {
-		return StudyView{}, err
-	} else if exists {
-		return StudyView{}, errs.BadStatef("该词已有学习记录，请刷新后重试")
-	}
-	if err := s.Repo.UpdateStudyItem(ctx, tx, head.ID, domain.StateDoneRemembered, head.QueueRank); err != nil {
-		return StudyView{}, err
-	}
-	if err := s.Repo.InsertSkippedWord(ctx, tx, userID, wordUID, p.BookUID, now); err != nil {
-		return StudyView{}, err
-	}
-	if _, err := s.Repo.InsertStudyAttempt(ctx, tx, repo.StudyAttemptInsert{UserID: userID, PlanID: p.ID, WordUID: wordUID, Stage: domain.StageQuickKnown, OperationID: operationID, CreatedAt: now}); err != nil {
-		return StudyView{}, err
-	}
-	items[hi].State = domain.StateDoneRemembered
-	if err := tx.Commit(ctx); err != nil {
-		return StudyView{}, err
-	}
-	return presentStudyView(p, items), nil
-}
-
-func countRemembered(items []repo.StudyItem) int {
+func countAnswered(items []repo.StudyItem) int {
 	n := 0
 	for i := range items {
-		if items[i].State == domain.StateDoneRemembered {
+		if domain.IsAnsweredStudyState(items[i].State) {
 			n++
 		}
 	}
 	return n
 }
 
-// SubmitStudyGrade is POST /srs/study/grade. The stage is derived from the
-// locked plan head, never from the request. All writes and the idempotency
-// ledger row commit or roll back together.
-func (s *Service) SubmitStudyGrade(ctx context.Context, userID int64, wordUID, rating, hintLevel, operationID string) (StudyView, error) {
+func planNextReviewUTC(p repo.StudyPlan, loc *time.Location) (time.Time, error) {
+	day, err := time.ParseInLocation("2006-01-02", p.LocalDate, loc)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return domain.TomorrowStartUTC(day, loc), nil
+}
+
+// StudyAnswer is POST /srs/study/answer. An accepted normal answer only
+// records a pending attempt and moves the current head to detail. When it
+// makes every item answered, the same transaction settles one batch for all
+// pending attempts. instant is the permanent-exit side path: no compute and
+// no review_records, but it still counts as an answered item.
+func (s *Service) StudyAnswer(ctx context.Context, userID int64, wordUID, choice string, elapsedMs int, operationID string) (StudyView, error) {
+	if userID <= 0 {
+		return StudyView{}, errs.Unauthorizedf(errs.Unauthorized, "未登录")
+	}
 	if !domain.ValidWordUID(wordUID) {
-		return StudyView{}, errs.Paramf("word_uid 非法：%s", wordUID)
+		return StudyView{}, errs.Paramf("word_uid 必须是 w_ 后接 8 位数字")
 	}
-	if !domain.ValidRating(rating) {
-		return StudyView{}, errs.Paramf("rating 非法：%s", rating)
+	if !domain.ValidChoice(choice) {
+		return StudyView{}, errs.Paramf("choice 非法")
 	}
-	if hintLevel == "" {
-		hintLevel = "none"
-	}
-	if !domain.ValidHint(hintLevel) {
-		return StudyView{}, errs.Paramf("hint_level 非法：%s", hintLevel)
-	}
-	effective, ok := domain.EffectiveRating(rating, hintLevel)
-	if !ok {
-		return StudyView{}, errs.Paramf("评分参数非法")
+	if elapsedMs < 0 || elapsedMs > domain.AnswerLimitMs {
+		return StudyView{}, errs.Paramf("elapsed_ms 必须是 0–10000 的整数")
 	}
 	if !domain.ValidOperationID(operationID) {
 		return StudyView{}, errs.Paramf("operation_id 必须是 UUID")
 	}
-	pre, ploc, now, err := s.planForToday(ctx, userID)
-	if err != nil {
-		return StudyView{}, err
+	rating, ok := domain.ChoiceRating(choice, elapsedMs)
+	if !ok {
+		return StudyView{}, errs.Paramf("choice 与 elapsed_ms 非法")
 	}
+
+	now, loc := s.nowUTC(), s.location(ctx)
+	date := domain.LocalDate(now, loc)
 	tx, err := s.Repo.Begin(ctx)
 	if err != nil {
 		return StudyView{}, err
 	}
 	defer tx.Rollback(ctx)
-	p, ok, err := s.Repo.LockStudyPlan(ctx, tx, userID, pre.LocalDate)
+
+	p, hasPlan, err := s.Repo.LockStudyPlan(ctx, tx, userID, date)
 	if err != nil {
 		return StudyView{}, err
 	}
-	if !ok {
-		return StudyView{}, errs.BadStatef("今日计划已不存在，请刷新")
+	// The accepted operation is the idempotency key. Replay is checked before
+	// current head/state guards and compares only the original payload. It
+	// works after next or across days and never changes state.
+	if a, exists, err := s.Repo.GetStudyAttemptByOperation(ctx, tx, userID, operationID); err != nil {
+		return StudyView{}, err
+	} else if exists {
+		if a.WordUID != wordUID || a.Choice == nil || *a.Choice != choice || a.ElapsedMs == nil || *a.ElapsedMs != elapsedMs {
+			return StudyView{}, errs.BadStatef("operation_id 已用于其他学习动作")
+		}
+		if !hasPlan {
+			return s.emptyStudyView(ctx), nil
+		}
+		items, err := s.Repo.ListStudyItems(ctx, tx, p.ID)
+		if err != nil {
+			return StudyView{}, err
+		}
+		return presentStudyView(p, items), nil
+	}
+	if !hasPlan {
+		return StudyView{}, errs.BadStatef("今天尚未进入学习流程，请先 POST /srs/study/enter")
 	}
 	items, err := s.Repo.ListStudyItems(ctx, tx, p.ID)
 	if err != nil {
 		return StudyView{}, err
 	}
-	// operation_id is the idempotency key. An accepted retry must return the
-	// current view even when the head has already advanced to another waiting
-	// word or stage; compare it with the accepted ledger, not the current head.
-	if a, exists, err := s.Repo.GetStudyAttemptByOperation(ctx, tx, userID, operationID); err != nil {
-		return StudyView{}, err
-	} else if exists {
-		if a.PlanID != p.ID || a.WordUID != wordUID || a.Rating == nil || *a.Rating != effective ||
-			(a.Stage != domain.StageReview && a.Stage != domain.StageFirstRecall) ||
-			!domain.ValidStageRating(a.Stage, *a.Rating) {
-			return StudyView{}, errs.BadStatef("operation_id 已用于其他学习动作")
-		}
-		return presentStudyView(p, items), nil
-	}
 	hi := headIndex(items)
-	headState := ""
-	if hi >= 0 {
-		headState = items[hi].State
-	}
-	stage, _ := domain.StageForState(headState)
-	if stage != domain.StageReview && stage != domain.StageFirstRecall {
-		if hi < 0 || countRemembered(items) >= p.PlannedN {
-			return StudyView{}, errs.BadStatef("今日学习计划已结束")
-		}
-		return StudyView{}, errs.BadStatef("当前队首是学习阶段，请先调用 learn-complete")
-	}
-	if hi < 0 || countRemembered(items) >= p.PlannedN {
-		return StudyView{}, errs.BadStatef("今日学习计划已结束")
+	if hi < 0 {
+		return StudyView{}, errs.BadStatef("今日学习任务已结束")
 	}
 	head := items[hi]
+	if head.State == domain.StateShowingDetail {
+		return StudyView{}, errs.BadStatef("当前词已作答，请先调用 next")
+	}
+	if head.State != domain.StateWaitingAnswer {
+		return StudyView{}, errs.BadStatef("学习计划状态不一致，请刷新后重试")
+	}
 	if head.WordUID != wordUID {
-		return StudyView{}, errs.BadStatef("只能提交当前队首词，请刷新后重试")
-	}
-	if !domain.ValidStageRating(stage, rating) {
-		return StudyView{}, errs.BadStatef("当前阶段不接受该评分")
-	}
-	nextState, _, persisted, ok := domain.NextStudyState(head.State, effective)
-	if !ok {
-		return StudyView{}, errs.BadStatef("当前状态不接受该评分")
+		return StudyView{}, errs.BadStatef("只能回答当前队首词，请刷新后重试")
 	}
 
-	// review + again is a pure requeue: no compute, no user_words change and
-	// no review_records row. It is still recorded in study_attempts.
-	if stage == domain.StageReview && !persisted {
-		rank := maxQueueRank(items) + 1
-		if err := s.Repo.UpdateStudyItem(ctx, tx, head.ID, nextState, rank); err != nil {
+	hadFSRS := false
+	if choice != domain.ChoiceInstant {
+		if uw, exists, err := s.Repo.GetUserWord(ctx, tx, userID, wordUID); err != nil {
 			return StudyView{}, err
+		} else if exists && uw.FSRSState != nil {
+			hadFSRS = true
 		}
-		if _, err := s.Repo.InsertStudyAttempt(ctx, tx, repo.StudyAttemptInsert{UserID: userID, PlanID: p.ID, WordUID: wordUID, Stage: stage, Rating: &effective, OperationID: operationID, CreatedAt: now}); err != nil {
-			return StudyView{}, err
-		}
-		items[hi].State = nextState
-		items[hi].QueueRank = rank
-		if err := tx.Commit(ctx); err != nil {
-			return StudyView{}, err
-		}
-		return presentStudyView(p, items), nil
 	}
+	stage := domain.StageForChoice(choice, hadFSRS)
+	if choice == domain.ChoiceInstant {
+		if err := s.Repo.InstantSkipStudyWord(ctx, tx, userID, wordUID, p.BookUID, now); err != nil {
+			return StudyView{}, err
+		}
+	}
+	if _, err := s.Repo.InsertStudyAttempt(ctx, tx, repo.StudyAttemptInsert{
+		UserID: userID, PlanID: p.ID, WordUID: wordUID, Stage: stage, Rating: rating,
+		Choice: &choice, ElapsedMs: &elapsedMs, OperationID: operationID, CreatedAt: now,
+	}); err != nil {
+		return StudyView{}, err
+	}
+	if err := s.Repo.UpdateStudyItem(ctx, tx, head.ID, domain.StateShowingDetail, head.QueueRank); err != nil {
+		return StudyView{}, err
+	}
+	items[hi].State = domain.StateShowingDetail
 
-	var reviewID *int64
-	if stage == domain.StageReview {
-		uw, exists, err := s.Repo.GetUserWord(ctx, tx, userID, wordUID)
-		if err != nil {
+	if countAnswered(items) == len(items) {
+		if _, err := s.settlePendingAttempts(ctx, tx, userID, p); err != nil {
 			return StudyView{}, err
 		}
-		if !exists || uw.FSRSState == nil || uw.SkippedAt != nil || uw.LastReviewAt == nil || uw.NextReviewAt == nil {
-			return StudyView{}, errs.BadStatef("该词学习状态不完整，请刷新后重试")
-		}
-		elapsed := domain.ElapsedDays(*uw.LastReviewAt, now, ploc)
-		outcome, degraded := s.Clients.Compute(ctx, clients.ComputeRequest{UserID: userID, WordID: wordUID, Rating: effective,
-			HintLevel: hintLevel, ReviewedAt: now.UTC().Format(time.RFC3339Nano), ElapsedDays: &elapsed,
-			Stability: cloneFloat(uw.Stability), Difficulty: cloneFloat(uw.Difficulty)})
-		if degraded || outcome == nil {
-			return StudyView{}, errs.DependencyUnavailablef("评分暂不可用，本次未保存，请稍后用同一 operation_id 重试")
-		}
-		intervalAfter := outcome.NextIntervalDays
-		nextReview := domain.ApplyInterval(now, intervalAfter, ploc)
-		intervalBefore := domain.DaysBetween(*uw.LastReviewAt, *uw.NextReviewAt, ploc)
-		sn, dn := outcome.NewStability, outcome.NewDifficulty
-		consecutive := domain.NextConsecutiveCorrect(uw.ConsecutiveCorrectNoHint, effective, hintLevel)
-		lapses := uw.LapseCount
-		if effective == "again" {
-			lapses++
-		}
-		totalHints := uw.TotalHints
-		if hintLevel != "none" {
-			totalHints++
-		}
-		mastery := domain.DeriveMastery(true, &sn, consecutive)
-		stateAfter := domain.NextState(*uw.FSRSState, effective)
-		upd := repo.WordUpdate{FSRSState: stateAfter, Stability: &sn, Difficulty: &dn, NextReviewAt: nextReview, LastReviewAt: now,
-			ReviewCount: uw.ReviewCount + 1, LapseCount: lapses, LastRating: effective, ConsecutiveCorrectNoHint: consecutive, TotalHints: totalHints, Mastery: mastery}
-		if err := s.Repo.UpdateWord(ctx, tx, userID, wordUID, upd); err != nil {
-			return StudyView{}, err
-		}
-		rid, err := s.Repo.InsertReviewReturningID(ctx, tx, repo.ReviewInsert{UserID: userID, WordUID: wordUID, Rating: effective, HintLevel: hintLevel,
-			StateBefore: cloneString(uw.FSRSState), StabilityBefore: cloneFloat(uw.Stability), DifficultyBefore: cloneFloat(uw.Difficulty),
-			IntervalBefore: &intervalBefore, ElapsedDays: &elapsed, StateAfter: stateAfter, StabilityAfter: &sn, DifficultyAfter: &dn,
-			ScheduledDays: &intervalAfter, ModelKind: outcome.ModelKind, ReviewedAt: now})
-		if err != nil {
-			return StudyView{}, err
-		}
-		reviewID = &rid
-	} else {
-		// First recall establishes the initial FSRS state. All three ratings
-		// target the next local midnight, regardless of compute's first interval.
-		outcome, degraded := s.Clients.Compute(ctx, clients.ComputeRequest{UserID: userID, WordID: wordUID, Rating: effective,
-			HintLevel: hintLevel, ReviewedAt: now.UTC().Format(time.RFC3339Nano)})
-		if degraded || outcome == nil {
-			return StudyView{}, errs.DependencyUnavailablef("评分暂不可用，本次未保存，请稍后用同一 operation_id 重试")
-		}
-		if _, exists, err := s.Repo.GetUserWord(ctx, tx, userID, wordUID); err != nil {
-			return StudyView{}, err
-		} else if exists {
-			return StudyView{}, errs.BadStatef("该词已有学习记录，请刷新后重试")
-		}
-		nextReview := domain.TomorrowStartUTC(now, ploc)
-		scheduledDays := domain.DaysBetween(now, nextReview, ploc)
-		sn, dn := outcome.NewStability, outcome.NewDifficulty
-		consecutive := domain.NextConsecutiveCorrect(0, effective, hintLevel)
-		totalHints := 0
-		if hintLevel != "none" {
-			totalHints = 1
-		}
-		mastery := domain.DeriveMastery(true, &sn, consecutive)
-		stateAfter := domain.NextState("", effective)
-		if err := s.Repo.InsertFirstRecallWord(ctx, tx, userID, wordUID, p.BookUID, stateAfter, sn, dn, nextReview, now, effective, consecutive, totalHints, mastery); err != nil {
-			return StudyView{}, err
-		}
-		rid, err := s.Repo.InsertReviewReturningID(ctx, tx, repo.ReviewInsert{UserID: userID, WordUID: wordUID, Rating: effective, HintLevel: hintLevel,
-			StateAfter: stateAfter, StabilityAfter: &sn, DifficultyAfter: &dn, ScheduledDays: &scheduledDays, ModelKind: outcome.ModelKind, ReviewedAt: now})
-		if err != nil {
-			return StudyView{}, err
-		}
-		reviewID = &rid
 	}
-	if err := s.Repo.UpdateStudyItem(ctx, tx, head.ID, nextState, head.QueueRank); err != nil {
-		return StudyView{}, err
-	}
-	if _, err := s.Repo.InsertStudyAttempt(ctx, tx, repo.StudyAttemptInsert{UserID: userID, PlanID: p.ID, WordUID: wordUID, Stage: stage,
-		Rating: &effective, OperationID: operationID, CreatedAt: now, ReviewRecordID: reviewID}); err != nil {
-		return StudyView{}, err
-	}
-	items[hi].State = nextState
 	if err := tx.Commit(ctx); err != nil {
 		return StudyView{}, err
 	}
 	return presentStudyView(p, items), nil
+}
+
+// StudyNext is POST /srs/study/next. It only acknowledges the current detail
+// page: done + advance. It never computes, never writes an attempt, and a
+// retry for a word already done on today's plan is a no-op read.
+func (s *Service) StudyNext(ctx context.Context, userID int64, wordUID string) (StudyView, error) {
+	if userID <= 0 {
+		return StudyView{}, errs.Unauthorizedf(errs.Unauthorized, "未登录")
+	}
+	if !domain.ValidWordUID(wordUID) {
+		return StudyView{}, errs.Paramf("word_uid 必须是 w_ 后接 8 位数字")
+	}
+	now, loc := s.nowUTC(), s.location(ctx)
+	date := domain.LocalDate(now, loc)
+	tx, err := s.Repo.Begin(ctx)
+	if err != nil {
+		return StudyView{}, err
+	}
+	defer tx.Rollback(ctx)
+	p, ok, err := s.Repo.LockStudyPlan(ctx, tx, userID, date)
+	if err != nil {
+		return StudyView{}, err
+	}
+	if !ok {
+		return StudyView{}, errs.BadStatef("今天尚未进入学习流程，请先 POST /srs/study/enter")
+	}
+	items, err := s.Repo.ListStudyItems(ctx, tx, p.ID)
+	if err != nil {
+		return StudyView{}, err
+	}
+	idx := -1
+	for i := range items {
+		if items[i].WordUID == wordUID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return StudyView{}, errs.BadStatef("该词不在今天的计划中")
+	}
+	if items[idx].State == domain.StateDone {
+		return presentStudyView(p, items), nil
+	}
+	hi := headIndex(items)
+	if hi != idx || items[idx].State != domain.StateShowingDetail {
+		return StudyView{}, errs.BadStatef("只能对当前详情页的词调用 next")
+	}
+	if err := s.Repo.UpdateStudyItem(ctx, tx, items[idx].ID, domain.StateDone, items[idx].QueueRank); err != nil {
+		return StudyView{}, err
+	}
+	items[idx].State = domain.StateDone
+	if err := tx.Commit(ctx); err != nil {
+		return StudyView{}, err
+	}
+	return presentStudyView(p, items), nil
+}
+
+// settlePendingAttempts is the single FSRS settlement entry used by the last
+// answer, the midnight sweeper and enter's synchronous fallback. It takes all
+// pending normal attempts of one plan (never instant), calls compute-batch
+// once, and only after success writes the records, backfills attempt ids and
+// updates user_words. Any dependency failure is 503/90002 so callers roll
+// back their entire transaction. Success leaves item states untouched.
+func (s *Service) settlePendingAttempts(ctx context.Context, tx pgx.Tx, userID int64, p repo.StudyPlan) ([]repo.StudyAttempt, error) {
+	pending, err := s.Repo.ListPendingStudyAttempts(ctx, tx, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	if len(pending) == 0 {
+		return pending, nil
+	}
+	ploc := domain.ResolveLocation(p.Timezone, s.Cfg.DefaultTZ)
+	pre := make([]repo.UserWord, len(pending))
+	preOK := make([]bool, len(pending))
+	batch := make([]clients.ComputeBatchItem, 0, len(pending))
+	for i := range pending {
+		a := pending[i]
+		if a.Rating == nil || !domain.ValidStageRating(a.Stage, *a.Rating) {
+			return nil, errs.BadStatef("待结算记录状态不一致，请刷新后重试")
+		}
+		uw, exists, err := s.Repo.LockUserWord(ctx, tx, userID, a.WordUID)
+		if err != nil {
+			return nil, err
+		}
+		if exists && uw.SkippedAt != nil {
+			return nil, errs.BadStatef("待结算词已退出学习，请刷新后重试")
+		}
+		pre[i], preOK[i] = uw, exists
+		item := clients.ComputeBatchItem{ItemID: a.OperationID, WordID: a.WordUID, Rating: *a.Rating, HintLevel: "none", ReviewedAt: a.CreatedAt.UTC().Format(time.RFC3339Nano)}
+		if a.Stage == domain.StageReview {
+			if !exists || uw.FSRSState == nil || uw.LastReviewAt == nil || uw.NextReviewAt == nil || uw.Stability == nil || uw.Difficulty == nil {
+				return nil, errs.BadStatef("待结算复习记录状态不完整，请刷新后重试")
+			}
+			elapsed := domain.ElapsedDays(*uw.LastReviewAt, a.CreatedAt, ploc)
+			item.ElapsedDays = &elapsed
+			item.Stability = cloneFloat(uw.Stability)
+			item.Difficulty = cloneFloat(uw.Difficulty)
+		} else if a.Stage == domain.StageFirstRecall {
+			if exists && uw.FSRSState != nil {
+				return nil, errs.BadStatef("待结算首评记录状态不一致，请刷新后重试")
+			}
+		} else {
+			return nil, errs.BadStatef("待结算记录阶段非法，请刷新后重试")
+		}
+		batch = append(batch, item)
+	}
+
+	outcome, degraded := s.Clients.ComputeBatch(ctx, userID, batch)
+	if degraded || outcome == nil || len(outcome.Results) != len(pending) {
+		return nil, errs.DependencyUnavailablef("评分服务暂不可用，本批未结算，请稍后重试")
+	}
+	for i := range pending {
+		if outcome.Results[i].ItemID != pending[i].OperationID {
+			return nil, errs.DependencyUnavailablef("评分服务返回的结果不匹配，本批未结算，请稍后重试")
+		}
+	}
+
+	for i := range pending {
+		a := pending[i]
+		res := outcome.Results[i]
+		rating := *a.Rating
+		reviewedAt := a.CreatedAt.UTC()
+		sn, dn := res.NewStability, res.NewDifficulty
+		if a.Stage == domain.StageReview {
+			uw := pre[i]
+			elapsed := domain.ElapsedDays(*uw.LastReviewAt, reviewedAt, ploc)
+			nextReview := domain.ApplyInterval(reviewedAt, res.NextIntervalDays, ploc)
+			intervalBefore := domain.DaysBetween(*uw.LastReviewAt, *uw.NextReviewAt, ploc)
+			consecutive := domain.NextConsecutiveCorrect(uw.ConsecutiveCorrectNoHint, rating, "none")
+			lapses := uw.LapseCount
+			if rating == "again" {
+				lapses++
+			}
+			mastery := domain.DeriveMastery(true, &sn, consecutive)
+			stateAfter := domain.NextState(*uw.FSRSState, rating)
+			if err := s.Repo.UpdateWord(ctx, tx, userID, a.WordUID, repo.WordUpdate{FSRSState: stateAfter, Stability: &sn, Difficulty: &dn,
+				NextReviewAt: nextReview, LastReviewAt: reviewedAt, ReviewCount: uw.ReviewCount + 1, LapseCount: lapses,
+				LastRating: rating, ConsecutiveCorrectNoHint: consecutive, TotalHints: uw.TotalHints, Mastery: mastery}); err != nil {
+				return nil, err
+			}
+			scheduled := res.NextIntervalDays
+			rid, err := s.Repo.InsertReviewReturningID(ctx, tx, repo.ReviewInsert{UserID: userID, WordUID: a.WordUID, Rating: rating, HintLevel: "none",
+				StateBefore: cloneString(uw.FSRSState), StabilityBefore: cloneFloat(uw.Stability), DifficultyBefore: cloneFloat(uw.Difficulty),
+				IntervalBefore: &intervalBefore, ElapsedDays: &elapsed, StateAfter: stateAfter, StabilityAfter: &sn, DifficultyAfter: &dn,
+				ScheduledDays: &scheduled, ModelKind: outcome.ModelKind, ReviewedAt: reviewedAt})
+			if err != nil {
+				return nil, err
+			}
+			if err := s.Repo.SetStudyAttemptReviewRecord(ctx, tx, a.ID, rid); err != nil {
+				return nil, err
+			}
+			continue
+		}
+
+		// first_recall: the next review is the midnight after the plan's own
+		// local_date, regardless of when this settlement happens.
+		nextReview, err := planNextReviewUTC(p, ploc)
+		if err != nil {
+			return nil, err
+		}
+		scheduledDays := domain.DaysBetween(reviewedAt, nextReview, ploc)
+		consecutive := domain.NextConsecutiveCorrect(0, rating, "none")
+		mastery := domain.DeriveMastery(true, &sn, consecutive)
+		stateAfter := domain.NextState("", rating)
+		if err := s.Repo.UpsertFirstRecallWord(ctx, tx, userID, a.WordUID, p.BookUID, stateAfter, sn, dn, nextReview, reviewedAt, rating, consecutive, 0, mastery); err != nil {
+			return nil, err
+		}
+		rid, err := s.Repo.InsertReviewReturningID(ctx, tx, repo.ReviewInsert{UserID: userID, WordUID: a.WordUID, Rating: rating, HintLevel: "none",
+			StateAfter: stateAfter, StabilityAfter: &sn, DifficultyAfter: &dn, ScheduledDays: &scheduledDays, ModelKind: outcome.ModelKind, ReviewedAt: reviewedAt})
+		if err != nil {
+			return nil, err
+		}
+		if err := s.Repo.SetStudyAttemptReviewRecord(ctx, tx, a.ID, rid); err != nil {
+			return nil, err
+		}
+	}
+	return pending, nil
+}
+
+// settleDueStudyPlans is enter's synchronous fallback. It settles every due
+// plan for this user; a dependency error aborts before a new plan is created.
+func (s *Service) settleDueStudyPlans(ctx context.Context, userID int64, now time.Time) error {
+	plans, err := s.Repo.ListDueStudyPlans(ctx, s.Repo.Pool, userID, now)
+	if err != nil {
+		return err
+	}
+	for _, p := range plans {
+		if err := s.settleDueStudyPlan(ctx, p.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// settleDueStudyPlan locks one due plan, rechecks pending under the lock and
+// settles that plan in one batch. After success only the pending-associated
+// showing_detail items become done; waiting_answer items are not fabricated.
+func (s *Service) settleDueStudyPlan(ctx context.Context, planID int64) error {
+	tx, err := s.Repo.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	p, ok, err := s.Repo.LockStudyPlanByID(ctx, tx, planID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return nil
+	}
+	pending, err := s.Repo.ListPendingStudyAttempts(ctx, tx, p.ID)
+	if err != nil {
+		return err
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	items, err := s.Repo.ListStudyItems(ctx, tx, p.ID)
+	if err != nil {
+		return err
+	}
+	settled, err := s.settlePendingAttempts(ctx, tx, p.UserID, p)
+	if err != nil {
+		return err
+	}
+	settledWords := make(map[string]bool, len(settled))
+	for _, a := range settled {
+		settledWords[a.WordUID] = true
+	}
+	for i := range items {
+		if items[i].State == domain.StateShowingDetail && settledWords[items[i].WordUID] {
+			if err := s.Repo.UpdateStudyItem(ctx, tx, items[i].ID, domain.StateDone, items[i].QueueRank); err != nil {
+				return err
+			}
+			items[i].State = domain.StateDone
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+// SweepDueStudy scans and settles all due users' plans. One plan's failure is
+// logged and returned but does not prevent other due plans from being tried.
+func (s *Service) SweepDueStudy(ctx context.Context, now time.Time) error {
+	plans, err := s.Repo.ListDueStudyPlans(ctx, s.Repo.Pool, 0, now)
+	if err != nil {
+		return err
+	}
+	var firstErr error
+	for _, p := range plans {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := s.settleDueStudyPlan(ctx, p.ID); err != nil {
+			if s.Log != nil {
+				s.Log.Error("study midnight settlement failed", "plan_uid", p.PlanUID, "err", err)
+			}
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	return firstErr
 }
 
 type StudyAttemptExport struct {

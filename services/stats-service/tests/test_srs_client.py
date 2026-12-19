@@ -166,7 +166,6 @@ def _missing_rating():
         {"attempts": [attempt(word_id="u_00000001")], "page": 1, "page_size": 1000, "total": 1},
         # rating must match the stage
         {"attempts": [attempt(stage="learn", rating="good")], "page": 1, "page_size": 1000, "total": 1},
-        {"attempts": [attempt(stage="first_recall", rating="easy")], "page": 1, "page_size": 1000, "total": 1},
         {"attempts": [attempt(stage="review", rating=None)], "page": 1, "page_size": 1000, "total": 1},
         {"attempts": [attempt(stage="quick_known", rating="good")], "page": 1, "page_size": 1000, "total": 1},
         {"attempts": [_missing_rating()], "page": 1, "page_size": 1000, "total": 1},
@@ -235,6 +234,20 @@ async def test_quick_known_stage_with_null_rating_is_accepted() -> None:
     assert len(result) == 1
     assert result[0].stage == "quick_known"
     assert result[0].rating is None
+
+
+async def test_first_recall_easy_is_accepted() -> None:
+    value = attempt(stage="first_recall", rating="easy")
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=envelope({"attempts": [value], "page": 1, "page_size": 1000, "total": 1}))
+
+    srs, client, _ = make_client(handler)
+    async with client:
+        result = await srs.export_study_attempts(42, UNTIL)
+    assert len(result) == 1
+    assert result[0].stage == "first_recall"
+    assert result[0].rating == "easy"
 
 
 async def test_export_total_inconsistency_and_short_page_are_502() -> None:
@@ -329,7 +342,7 @@ async def test_states_batch_chunks_at_2000_with_numeric_user_and_preserves_reque
     assert all(item.mastery is None and item.fsrs_state == "learning" for item in result)
 
 
-async def test_states_missing_extra_or_duplicate_word_is_502() -> None:
+async def test_states_omitted_word_is_allowed_but_extra_or_duplicate_word_is_502() -> None:
     def make_handler(states_for_request):
         def handler(request: httpx.Request) -> httpx.Response:
             import json
@@ -339,8 +352,14 @@ async def test_states_missing_extra_or_duplicate_word_is_502() -> None:
 
         return handler
 
+    srs, client, _ = make_client(
+        make_handler(lambda words: [{"word_id": words[0], "mastery": "learning", "fsrs_state": "learning"}])
+    )
+    async with client:
+        result = await srs.get_states(42, ["w_00000001", "w_00000002"])
+    assert [item.word_id for item in result] == ["w_00000001"]
+
     cases = [
-        lambda words: [{"word_id": words[0], "mastery": "learning", "fsrs_state": "learning"}],
         lambda words: [{"word_id": w, "mastery": "learning", "fsrs_state": "learning"} for w in [*words, "w_99999999"]],
         lambda words: [{"word_id": words[0], "mastery": "learning", "fsrs_state": "learning"}] * 2,
         lambda words: [{"word_id": words[0], "mastery": 42, "fsrs_state": "learning"}, {"word_id": words[1], "mastery": None, "fsrs_state": "learning"}],

@@ -10,24 +10,22 @@ import (
 
 // StudyPlan is the fixed daily study snapshot created by POST /srs/study/enter.
 type StudyPlan struct {
-	ID                 int64
-	PlanUID            string
-	UserID             int64
-	LocalDate          string
-	Timezone           string
-	BookUID            string
-	PlannedN           int
-	InitialReviewCount int
-	InitialNewCount    int
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
+	ID        int64
+	PlanUID   string
+	UserID    int64
+	LocalDate string
+	Timezone  string
+	BookUID   string
+	PlannedN  int
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
-const studyPlanCols = `id, plan_uid::text, user_id, local_date::text, timezone, book_uid, planned_n, initial_review_count, initial_new_count, created_at, updated_at`
+const studyPlanCols = `id, plan_uid::text, user_id, local_date::text, timezone, book_uid, planned_n, created_at, updated_at`
 
 func scanStudyPlan(scan func(...any) error) (StudyPlan, error) {
 	var p StudyPlan
-	err := scan(&p.ID, &p.PlanUID, &p.UserID, &p.LocalDate, &p.Timezone, &p.BookUID, &p.PlannedN, &p.InitialReviewCount, &p.InitialNewCount, &p.CreatedAt, &p.UpdatedAt)
+	err := scan(&p.ID, &p.PlanUID, &p.UserID, &p.LocalDate, &p.Timezone, &p.BookUID, &p.PlannedN, &p.CreatedAt, &p.UpdatedAt)
 	return p, err
 }
 
@@ -53,9 +51,39 @@ func (r *Repo) LockStudyPlan(ctx context.Context, tx pgx.Tx, userID int64, local
 	return p, true, nil
 }
 
+func (r *Repo) LockStudyPlanByID(ctx context.Context, tx pgx.Tx, planID int64) (StudyPlan, bool, error) {
+	p, err := scanStudyPlan(tx.QueryRow(ctx, `SELECT `+studyPlanCols+` FROM study_plans WHERE id=$1 FOR UPDATE`, planID).Scan)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return StudyPlan{}, false, nil
+	}
+	if err != nil {
+		return StudyPlan{}, false, err
+	}
+	return p, true, nil
+}
+
+// ListDueStudyPlans returns plans whose local date has ended and that still
+// have normal pending attempts. userID <= 0 selects all users (sweeper).
+func (r *Repo) ListDueStudyPlans(ctx context.Context, q DBTX, userID int64, now time.Time) ([]StudyPlan, error) {
+	rows, err := q.Query(ctx, `SELECT `+studyPlanCols+` FROM study_plans p WHERE ($1::bigint = 0 OR p.user_id=$1) AND ((p.local_date + 1)::timestamp AT TIME ZONE p.timezone) <= $2::timestamptz AND EXISTS (SELECT 1 FROM study_attempts a WHERE a.plan_id=p.id AND a.choice IN ('unknown','known') AND a.review_record_id IS NULL) ORDER BY p.id`, userID, now.UTC())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []StudyPlan{}
+	for rows.Next() {
+		p, err := scanStudyPlan(rows.Scan)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
 func (r *Repo) InsertStudyPlan(ctx context.Context, q DBTX, p StudyPlan) (StudyPlan, bool, error) {
-	got, err := scanStudyPlan(q.QueryRow(ctx, `INSERT INTO study_plans(plan_uid,user_id,local_date,timezone,book_uid,planned_n,initial_review_count,initial_new_count) VALUES($1::uuid,$2,$3::date,$4,$5,$6,$7,$8) ON CONFLICT(user_id,local_date) DO NOTHING RETURNING `+studyPlanCols,
-		p.PlanUID, p.UserID, p.LocalDate, p.Timezone, p.BookUID, p.PlannedN, p.InitialReviewCount, p.InitialNewCount).Scan)
+	got, err := scanStudyPlan(q.QueryRow(ctx, `INSERT INTO study_plans(plan_uid,user_id,local_date,timezone,book_uid,planned_n) VALUES($1::uuid,$2,$3::date,$4,$5,$6) ON CONFLICT(user_id,local_date) DO NOTHING RETURNING `+studyPlanCols,
+		p.PlanUID, p.UserID, p.LocalDate, p.Timezone, p.BookUID, p.PlannedN).Scan)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return StudyPlan{}, false, nil
 	}
@@ -69,24 +97,23 @@ type StudyItem struct {
 	ID        int64
 	PlanID    int64
 	WordUID   string
-	Kind      string
 	State     string
 	QueueRank int
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
 
-const studyItemCols = `id, plan_id, word_uid, kind, state, queue_rank, created_at, updated_at`
+const studyItemCols = `id, plan_id, word_uid, state, queue_rank, created_at, updated_at`
 
 func scanStudyItem(scan func(...any) error) (StudyItem, error) {
 	var it StudyItem
-	err := scan(&it.ID, &it.PlanID, &it.WordUID, &it.Kind, &it.State, &it.QueueRank, &it.CreatedAt, &it.UpdatedAt)
+	err := scan(&it.ID, &it.PlanID, &it.WordUID, &it.State, &it.QueueRank, &it.CreatedAt, &it.UpdatedAt)
 	return it, err
 }
 
 func (r *Repo) InsertStudyItems(ctx context.Context, q DBTX, items []StudyItem) error {
 	for _, it := range items {
-		if _, err := q.Exec(ctx, `INSERT INTO study_plan_items(plan_id,word_uid,kind,state,queue_rank) VALUES($1,$2,$3,$4,$5)`, it.PlanID, it.WordUID, it.Kind, it.State, it.QueueRank); err != nil {
+		if _, err := q.Exec(ctx, `INSERT INTO study_plan_items(plan_id,word_uid,state,queue_rank) VALUES($1,$2,$3,$4)`, it.PlanID, it.WordUID, it.State, it.QueueRank); err != nil {
 			return err
 		}
 	}
@@ -116,9 +143,11 @@ func (r *Repo) UpdateStudyItem(ctx context.Context, q DBTX, itemID int64, state 
 }
 
 // StudyReviewCandidates returns learned, non-skipped words whose next review is
-// before the next local midnight cutoff, in due order.
+// before the next local midnight cutoff, in due order. A word with any
+// unsettled normal answer is excluded even when a timezone switch puts the
+// pending plan in a different local day: it must never be answered twice.
 func (r *Repo) StudyReviewCandidates(ctx context.Context, q DBTX, userID int64, cutoff time.Time, limit int) ([]string, error) {
-	rows, err := q.Query(ctx, `SELECT word_uid FROM user_words WHERE user_id=$1 AND fsrs_state IS NOT NULL AND skipped_at IS NULL AND next_review_at < $2 ORDER BY next_review_at ASC, word_uid ASC LIMIT $3`, userID, cutoff.UTC(), limit)
+	rows, err := q.Query(ctx, `SELECT word_uid FROM user_words WHERE user_id=$1 AND fsrs_state IS NOT NULL AND skipped_at IS NULL AND next_review_at < $2 AND NOT EXISTS (SELECT 1 FROM study_attempts a WHERE a.user_id=user_words.user_id AND a.word_uid=user_words.word_uid AND a.choice IN ('unknown','known') AND a.review_record_id IS NULL) ORDER BY next_review_at ASC, word_uid ASC LIMIT $3`, userID, cutoff.UTC(), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -134,9 +163,12 @@ func (r *Repo) StudyReviewCandidates(ctx context.Context, q DBTX, userID int64, 
 	return out, rows.Err()
 }
 
-// StudyUnavailableWordUIDs returns words that already have a learned or skipped row.
+// StudyUnavailableWordUIDs returns words that already have a learned or skipped
+// row, plus every word with an unsettled normal answer. Pending first_recall
+// has no user_words row, and a timezone switch can start another local day
+// before the old plan is due; the pending word must stay out of that new plan.
 func (r *Repo) StudyUnavailableWordUIDs(ctx context.Context, q DBTX, userID int64) (map[string]bool, error) {
-	rows, err := q.Query(ctx, `SELECT word_uid FROM user_words WHERE user_id=$1 AND (fsrs_state IS NOT NULL OR skipped_at IS NOT NULL)`, userID)
+	rows, err := q.Query(ctx, `SELECT word_uid FROM user_words WHERE user_id=$1 AND (fsrs_state IS NOT NULL OR skipped_at IS NOT NULL) UNION SELECT word_uid FROM study_attempts WHERE user_id=$1 AND choice IN ('unknown','known') AND review_record_id IS NULL`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -159,6 +191,8 @@ type StudyAttempt struct {
 	WordUID        string
 	Stage          string
 	Rating         *string
+	Choice         *string
+	ElapsedMs      *int
 	OperationID    string
 	CreatedAt      time.Time
 	ReviewRecordID *int64
@@ -170,6 +204,8 @@ type StudyAttemptInsert struct {
 	WordUID        string
 	Stage          string
 	Rating         *string
+	Choice         *string
+	ElapsedMs      *int
 	OperationID    string
 	ReviewRecordID *int64
 	CreatedAt      time.Time
@@ -177,18 +213,21 @@ type StudyAttemptInsert struct {
 
 func (r *Repo) InsertStudyAttempt(ctx context.Context, q DBTX, a StudyAttemptInsert) (int64, error) {
 	var id int64
-	err := q.QueryRow(ctx, `INSERT INTO study_attempts(user_id,plan_id,word_uid,stage,rating,operation_id,created_at,review_record_id) VALUES($1,$2,$3,$4,$5,$6::uuid,$7,$8) RETURNING id`,
-		a.UserID, a.PlanID, a.WordUID, a.Stage, a.Rating, a.OperationID, a.CreatedAt.UTC(), a.ReviewRecordID).Scan(&id)
+	err := q.QueryRow(ctx, `INSERT INTO study_attempts(user_id,plan_id,word_uid,stage,rating,choice,elapsed_ms,operation_id,created_at,review_record_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8::uuid,$9,$10) RETURNING id`,
+		a.UserID, a.PlanID, a.WordUID, a.Stage, a.Rating, a.Choice, a.ElapsedMs, a.OperationID, a.CreatedAt.UTC(), a.ReviewRecordID).Scan(&id)
 	return id, err
 }
 
-const studyAttemptCols = `id, user_id, plan_id, word_uid, stage, rating, operation_id::text, created_at, review_record_id`
+const studyAttemptCols = `id, user_id, plan_id, word_uid, stage, rating, choice, elapsed_ms, operation_id::text, created_at, review_record_id`
 
 func scanStudyAttempt(scan func(...any) error) (StudyAttempt, error) {
 	var a StudyAttempt
-	var rating *string
-	err := scan(&a.ID, &a.UserID, &a.PlanID, &a.WordUID, &a.Stage, &rating, &a.OperationID, &a.CreatedAt, &a.ReviewRecordID)
+	var rating, choice *string
+	var elapsed *int
+	err := scan(&a.ID, &a.UserID, &a.PlanID, &a.WordUID, &a.Stage, &rating, &choice, &elapsed, &a.OperationID, &a.CreatedAt, &a.ReviewRecordID)
 	a.Rating = rating
+	a.Choice = choice
+	a.ElapsedMs = elapsed
 	return a, err
 }
 
@@ -201,6 +240,36 @@ func (r *Repo) GetStudyAttemptByOperation(ctx context.Context, q DBTX, userID in
 		return StudyAttempt{}, false, err
 	}
 	return a, true, nil
+}
+
+// ListPendingStudyAttempts returns only normal scored answers still awaiting
+// their one compute-batch settlement. quick_known and legacy rows are excluded.
+func (r *Repo) ListPendingStudyAttempts(ctx context.Context, q DBTX, planID int64) ([]StudyAttempt, error) {
+	rows, err := q.Query(ctx, `SELECT `+studyAttemptCols+` FROM study_attempts WHERE plan_id=$1 AND choice IN ('unknown','known') AND review_record_id IS NULL ORDER BY created_at ASC, id ASC`, planID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []StudyAttempt{}
+	for rows.Next() {
+		a, err := scanStudyAttempt(rows.Scan)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func (r *Repo) SetStudyAttemptReviewRecord(ctx context.Context, q DBTX, attemptID, recordID int64) error {
+	tag, err := q.Exec(ctx, `UPDATE study_attempts SET review_record_id=$2 WHERE id=$1 AND review_record_id IS NULL`, attemptID, recordID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return errors.New("study attempt review_record_id was already set")
+	}
+	return nil
 }
 
 // ExportStudyAttempts reads the accepted-action ledger, ordered by created_at and id.
@@ -229,9 +298,9 @@ func (r *Repo) ExportStudyAttempts(ctx context.Context, userID int64, since time
 	return out, int(total), rows.Err()
 }
 
-// StudyAttemptDates returns the timestamps of every accepted v2 study action.
-// SRS streak and stats-service both use this set: learn-complete and a review
-// scored again count as activity even though they write no review_records row.
+// StudyAttemptDates returns the timestamps of every accepted study answer.
+// SRS streak and stats-service both use this set; an accepted pending or
+// quick_known answer already counts as activity.
 func (r *Repo) StudyAttemptDates(ctx context.Context, userID int64) ([]time.Time, error) {
 	rows, err := r.Pool.Query(ctx, `SELECT created_at FROM study_attempts WHERE user_id=$1 ORDER BY created_at`, userID)
 	if err != nil {
@@ -249,8 +318,8 @@ func (r *Repo) StudyAttemptDates(ctx context.Context, userID int64) ([]time.Time
 	return out, rows.Err()
 }
 
-// InsertReviewReturningID is the v2 entry point: it returns the review_records
-// row id so a study attempt can reference the FSRS transition it caused.
+// InsertReviewReturningID inserts one review record and returns its id so the
+// settled study attempt can reference the FSRS transition it caused.
 func (r *Repo) InsertReviewReturningID(ctx context.Context, q DBTX, v ReviewInsert) (int64, error) {
 	var id int64
 	err := q.QueryRow(ctx, `INSERT INTO review_records(user_id,word_uid,rating,hint_level,state_before,stability_before,difficulty_before,interval_before,elapsed_days,state_after,stability_after,difficulty_after,scheduled_days,model_kind,fsrs_version,reviewed_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
@@ -258,10 +327,22 @@ func (r *Repo) InsertReviewReturningID(ctx context.Context, q DBTX, v ReviewInse
 	return id, err
 }
 
-// InsertFirstRecallWord creates the user_words row for a v2 first recall.
-// initial_self_eval is deliberately not written: the v2 flow has no self-eval.
-func (r *Repo) InsertFirstRecallWord(ctx context.Context, q DBTX, userID int64, wordUID, bookUID, stateAfter string, stability, difficulty float64, nextReview, lastReview time.Time, rating string, consecutive, totalHints int, mastery string) error {
-	_, err := q.Exec(ctx, `INSERT INTO user_words(user_id,word_uid,fsrs_state,stability,difficulty,next_review_at,last_review_at,review_count,lapse_count,last_rating,consecutive_correct_no_hint,total_hints,mastery,book_uid) VALUES($1,$2,$3,$4,$5,$6,$7,1,0,$8,$9,$10,$11,$12)`,
+// UpsertFirstRecallWord writes the first FSRS state after a settled first
+// recall. It also handles a pre-existing row without learning state (the
+// unified flow has no new-word learn step). A previously skipped word cannot
+// be a candidate in the same plan; clearing skipped_at only protects the row
+// invariant if a caller reaches this function with one.
+func (r *Repo) UpsertFirstRecallWord(ctx context.Context, q DBTX, userID int64, wordUID, bookUID, stateAfter string, stability, difficulty float64, nextReview, lastReview time.Time, rating string, consecutive, totalHints int, mastery string) error {
+	_, err := q.Exec(ctx, `INSERT INTO user_words(user_id,word_uid,fsrs_state,stability,difficulty,next_review_at,last_review_at,review_count,lapse_count,last_rating,consecutive_correct_no_hint,total_hints,mastery,book_uid) VALUES($1,$2,$3,$4,$5,$6,$7,1,0,$8,$9,$10,$11,$12) ON CONFLICT(user_id,word_uid) DO UPDATE SET fsrs_state=EXCLUDED.fsrs_state,stability=EXCLUDED.stability,difficulty=EXCLUDED.difficulty,next_review_at=EXCLUDED.next_review_at,last_review_at=EXCLUDED.last_review_at,review_count=1,lapse_count=0,last_rating=EXCLUDED.last_rating,consecutive_correct_no_hint=EXCLUDED.consecutive_correct_no_hint,total_hints=EXCLUDED.total_hints,mastery=EXCLUDED.mastery,skipped_at=NULL`,
 		userID, wordUID, stateAfter, stability, difficulty, nextReview.UTC(), lastReview.UTC(), rating, consecutive, totalHints, mastery, bookUID)
+	return err
+}
+
+// InstantSkipStudyWord implements the 秒了 permanent exit. An existing row
+// keeps its book_uid and created_at; current FSRS values and counters are reset
+// to the skipped empty shape. Historical review_records/study_attempts remain.
+func (r *Repo) InstantSkipStudyWord(ctx context.Context, q DBTX, userID int64, wordUID, bookUID string, skippedAt time.Time) error {
+	_, err := q.Exec(ctx, `INSERT INTO user_words(user_id,word_uid,book_uid,skipped_at,updated_at) VALUES($1,$2,$3,$4,$4) ON CONFLICT(user_id,word_uid) DO UPDATE SET skipped_at=EXCLUDED.skipped_at,fsrs_state=NULL,stability=NULL,difficulty=NULL,next_review_at=NULL,last_review_at=NULL,last_rating=NULL,mastery=NULL,initial_self_eval=NULL,review_count=0,lapse_count=0,consecutive_correct_no_hint=0,total_hints=0,updated_at=EXCLUDED.updated_at`,
+		userID, wordUID, bookUID, skippedAt.UTC())
 	return err
 }

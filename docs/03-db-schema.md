@@ -64,7 +64,7 @@
 |---|---|---|
 | id | bigint PK | |
 | user_id | bigint UNIQUE | 对应 `svc_auth.accounts.id`（跨库引用，不建外键） |
-| daily_remember_limit | int NOT NULL | 今日记住上限 N，默认 20，范围 5–50；只在 `study/enter` 生成新计划时读取，旧计划不受后续改设置影响 |
+| daily_remember_limit | int NOT NULL | 每日任务上限 N（统一流程下是每日计划的 `planned_n`，不是「记住数」），默认 20，范围 5–50；只在 `study/enter` 生成新计划时读取，旧计划不受后续改设置影响 |
 | current_book_uid | varchar(32)，可空 | 当前词书（对应 `svc_srs.books.book_uid`）；`NULL` 表示未选择；旧 `current_book_id` 已于 2026-12-16 删除 |
 | auto_popup_discern | bool | 默认 true |
 | hint_enabled | bool | 默认 true |
@@ -155,8 +155,8 @@ v1 旧流程表：`id`、`user_id`、`draw_date`、`book_uid`、`word_uids text[
 | last_rating | varchar(8) | again/hard/good/easy |
 | consecutive_correct_no_hint / total_hints | int NOT NULL | 连续无提示答对 / 累计提示 |
 | mastery | varchar(16) | 展示用 |
-| initial_self_eval | varchar(8)，可空 | v1 遗留，CHECK 仍限 unknown/vague/known；v2 不再写 |
-| book_uid / skipped_at | varchar(32) / timestamp，可空 | 来源词书 / 跳过；跳过行无 FSRS 状态 |
+| initial_self_eval | varchar(8)，可空 | v1 遗留，CHECK 仍限 unknown/vague/known；v2 起停写，统一流程 instant 会置 NULL |
+| book_uid / skipped_at | varchar(32) / timestamp，可空 | 来源词书 / 永久退出（秒了）时间；非 NULL 的词不进候选、不再学习复习；统一流程 instant 将旧 FSRS/计数清成跳过形态 |
 | created_at / updated_at | timestamp | |
 
 CHECK：跳过时 `fsrs_state` 与 `next_review_at` 必为空；有 `fsrs_state` 时 `next_review_at` 必非空；非跳过行必须有 `fsrs_state`。索引：`idx_uw_due (user_id, next_review_at) WHERE fsrs_state IS NOT NULL`（到期扫描）、`idx_uw_skip`、`idx_uw_state`。
@@ -177,18 +177,18 @@ CHECK：跳过时 `fsrs_state` 与 `next_review_at` 必为空；有 `fsrs_state`
 | fsrs_version | smallint，可空 | |
 | reviewed_at / created_at | timestamp | |
 
-`learn` 与旧词 `review` 的 `again` 不写本表；`first_recall` 的 `again/hard/good` 都写一条首评 FSRS 记录（见 docs/02 §4）。索引：`idx_rr_user_word (user_id, word_uid, reviewed_at)`、`idx_rr_user_time (user_id, reviewed_at)`。
+统一流程成功结算一条正常 pending 时写一条：`first_recall` 四档（含 easy）与 `review` 四档（含 again）都写本表；`learn` 与 `quick_known`（秒了）无评分、永不写本表。pending（含 `again`）在 compute-batch 成功前没有 record，`reviewed_at` 取 attempt 的 `created_at`，新写 `hint_level` 恒 `none`；旧版本写入的 `learn`/旧词 `review again` 留作历史。索引：`idx_rr_user_word (user_id, word_uid, reviewed_at)`、`idx_rr_user_time (user_id, reviewed_at)`。
 
 ### 3.5 study_plans / study_plan_items / study_attempts（v2 学习流程）
-- `study_plans`：`id`、`plan_uid uuid` 唯一、`user_id`、`local_date`、`timezone text`、`book_uid`、`planned_n CHECK 5–50`、`initial_review_count`、`initial_new_count`、`created_at/updated_at`（UTC 语义）；唯一 `(user_id, local_date)`；CHECK 两个 initial 计数 ≥0 且 `initial_review_count + initial_new_count = planned_n`（候选不足仍按名额记 `initial_new_count`，队列可早耗尽）。每日计划在 `study/enter` 首次写入后冻结；`planned_n` 取当时的 `daily_remember_limit`。
-- `study_plan_items`：`id`、`plan_id FK study_plans`、`word_uid`、`kind`（review/new）、`state`（waiting_review/waiting_learn/waiting_recall/done_remembered/done_not_remembered）、`queue_rank >0`、`created_at/updated_at`；唯一 `(plan_id, word_uid)`、`(plan_id, queue_rank)`；review 只能 waiting_review/done_remembered，new 只能 waiting_learn/waiting_recall/done_remembered/done_not_remembered。索引 `idx_spi_plan_queue (plan_id, queue_rank)`、`idx_spi_plan_state (plan_id, state)`。队首是未结束项里 `queue_rank` 最小者；学完/复习 again 回队尾按真实队列重排。
-- `study_attempts`：`id`、`user_id`、`plan_id FK`、`word_uid`、`stage`（review/first_recall/learn/quick_known）、`rating` 可空（learn、quick_known 为 NULL；review 四档；first_recall 仅 again/hard/good）、`operation_id uuid`、`created_at`、`review_record_id bigint FK review_records` 可空；唯一 `(user_id, operation_id)`；索引 `idx_sa_user_time (user_id, created_at, id)`、`idx_sa_plan (plan_id, id)`。每个已接受动作一条；learn/复习 again 与 quick_known 无 review 记录，首评三档与最终通过旧词复习有 `review_record_id`。`study_attempts_stage_check` 包含 quick_known，`study_attempts_stage_rating_check` 允许 `stage = 'quick_known' AND rating IS NULL`（[202612182115 migration](../db/migrations/202612182115__srs__quick_known.sql)，基线同步；设计见 [docs/25](25-秒了-设计稿.md)）。
-
-migration：[202612172230__srs__study_plans.sql](../db/migrations/202612172230__srs__study_plans.sql)；基线 [03-svc_srs.sql](../db/baseline/03-svc_srs.sql) 现为 8 张表。
+- `study_plans`：`id`、`plan_uid uuid` 唯一、`user_id`、`local_date`、`timezone text`、`book_uid`、`planned_n CHECK 5–50`、`created_at/updated_at`（UTC 语义）；唯一 `(user_id, local_date)`；`planned_n` 是 `study/enter` 时冻结的计划名额，候选不足时 `total_items` 可小于 N。**统一流程起已删除 `initial_review_count`/`initial_new_count` 两列及其 CHECK**；计划是否完成由全部 items 的 `state=done` 推导，无 `closed` 列。
+- `study_plan_items`：`id`、`plan_id FK study_plans`、`word_uid`、`state`（仅 `waiting_answer` / `showing_detail` / `done`）、`queue_rank &gt;0`、`created_at/updated_at`；唯一 `(plan_id, word_uid)`、`(plan_id, queue_rank)`；`study_plan_items_state_check` 只许三值，**`kind` 列已删，两个 kind 约束不复存在**。索引 `idx_spi_plan_queue (plan_id, queue_rank)`、`idx_spi_plan_state (plan_id, state)`。队首是未完成项里 `queue_rank` 最小者；`answer` 置 `showing_detail`（仍同队首），`next` 置 `done` 并推进，`queue_rank` 固定不回队尾。旧五态经 migration 映射：waiting_review/waiting_learn/waiting_recall→waiting_answer，done_remembered/done_not_remembered→done；旧行不删，没有旧 `showing_detail`。
+- `study_attempts`：`id`、`user_id`、`plan_id FK`、`word_uid`、`stage`（review/first_recall/learn/quick_known）、`rating` 可空、`choice varchar(8) 可空`（instant/unknown/known）、`elapsed_ms integer 可空`（0..10000）、`operation_id uuid`、`created_at`、`review_record_id bigint FK review_records` 可空；唯一 `(user_id, operation_id)`；索引 `idx_sa_user_time (user_id, created_at, id)`、`idx_sa_plan (plan_id, id)`、`idx_sa_pending (plan_id, created_at, id) WHERE choice IN ('unknown','known') AND review_record_id IS NULL`。每个已接受 answer 一条：instant → stage quick_known/rating NULL/choice instant/review_record_id NULL；普通 → stage review 或 first_recall 的 `choice/elapsed` 派生 rating（unknown=again；known &lt;2000 easy、2000–4999 good、5000–9999 hard、10000 easy），先 pending（review_record_id NULL），批成功后才回填。旧 attempts 的 `choice/elapsed_ms` 都为 NULL（不回溯）。
+- `study_attempts_stage_check` 含四个 stage；`study_attempts_stage_rating_check` 现为 learn/quick_known 只准 NULL、review 四档、**first_recall 四档含 easy**。`study_attempts_choice_check`：NULL 或 instant/unknown/known；`study_attempts_choice_elapsed_check`：choice 与 elapsed_ms 同 NULL 或同非 NULL；`study_attempts_elapsed_ms_check`：NULL 或 0..10000；`study_attempts_choice_rating_check` 强制 instant→quick_known+rating NULL、unknown→again、known 的时间阈值映射（见 [docs/26 D2/D3](26-统一学习流程设计稿.md)）。`idx_sa_pending` 只索引统一流程正常待结 attempt，排除 instant 与旧 review again 空 record 行。旧 `skipped_at`/quick_known 历史保留，不复活为候选。
+migration 链：[202612172230__srs__study_plans.sql](../db/migrations/202612172230__srs__study_plans.sql)（v2 三表）→ [202612182115__srs__quick_known.sql](../db/migrations/202612182115__srs__quick_known.sql)（quick_known stage）→ **[202612190800__srs__unified_study_flow.sql](../db/migrations/202612190800__srs__unified_study_flow.sql)**（统一流程 v3，2026-12-19 实现，待合并部署，owner 已授权）。后者在同一个事务中先建两张回滚快照表再改表：`public.srs_unified_20261219_item_backup(id, state, kind)`（旧 item 五态/kind）与 `public.srs_unified_20261219_plan_backup(id, initial_review_count, initial_new_count)`（旧 plan 计数），都是同库同属主 `svc_srs`，无 FK，**只供 [docs/26 §4](26-统一学习流程设计稿.md) 场景 A 回滚恢复，运行时绝不读写**。基线 [03-svc_srs.sql](../db/baseline/03-svc_srs.sql) 同步为 **10 张表 = 8 张业务表 + 2 张回滚快照表**；旧表/行都不删。实现 PR 验证了“旧 baseline → 本 migration → 新 baseline”与临时库回放，B 机生产尚未部署。
 
 ### 3.7 notebook_entries（v2 生词本扩展表，已建表并部署）
 
-> **当前状态（2026-12-16）**：owner 批准 [srs 生词本设计稿](../services/srs-service/design/srs-notebook-设计稿.md) §2.2 后已实现。migration [202612161540__srs__add_notebook_entries.sql](../db/migrations/202612161540__srs__add_notebook_entries.sql) 与 [svc_srs baseline](../db/baseline/03-svc_srs.sql) 同步（2026-12-17 学习流程三表加入后 baseline 为 8 张表，见 §3.5）；B 机已迁移，4 条生词本路由可用（[docs/05 §1.13](05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)）。原 §3.7 的 v1 `word_id bigint` / `uk_user_word_active` 已作废。
+> **当前状态（2026-12-16）**：owner 批准 [srs 生词本设计稿](../services/srs-service/design/srs-notebook-设计稿.md) §2.2 后已实现。migration [202612161540__srs__add_notebook_entries.sql](../db/migrations/202612161540__srs__add_notebook_entries.sql) 与 [svc_srs baseline](../db/baseline/03-svc_srs.sql) 同步（2026-12-17 学习流程三表加入后为 8 张表；2026-12-19 统一流程加入 2 张回滚快照后为 10 张表，见 §3.5；统一流程尚未部署）。B 机已迁移生词本，4 条生词本路由可用（[docs/05 §1.13](05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)）。原 §3.7 的 v1 `word_id bigint` / `uk_user_word_active` 已作废。
 
 | 列 | 类型 | 说明 |
 |---|---|---|
@@ -340,5 +340,5 @@ P1 `/stats/review/forecast` 从 SRS `states/batch` 当前 `next_review_at` 实�
 
 - `user_words.idx_uw_due`：到期词高频扫描，必须命中；数据量大后按 user_id 分库分表
 - `word_inflections.idx_form`：阅读每篇文章都要词元归一，命中决定生词率计算速度
-- `review_records`：训练导出走时间范围扫描，`idx_rr_user_time` 覆盖；v2 学习动作导出走 `study_attempts.idx_sa_user_time`
+- `review_records`：训练导出走时间范围扫描，`idx_rr_user_time` 覆盖；学习动作导出走 `study_attempts.idx_sa_user_time`；统一流程结算待结 attempt 走 partial index `idx_sa_pending (plan_id, created_at, id)`
 - 所有对外查询走 `string_id`，内部 JOIN 走 bigint 主键
