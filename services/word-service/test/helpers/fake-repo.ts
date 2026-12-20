@@ -5,6 +5,7 @@ import type {
   RelationRow,
   SearchPage,
   SearchRow,
+  WordBandRow,
   WordRepository,
   WordRow,
 } from '../../src/query/repository.js';
@@ -228,6 +229,13 @@ export class FakeWordRepository implements WordRepository {
 
   async findWordsByRefs(refs: string[]): Promise<WordRow[]> {
     return this.words.filter((row) => refs.includes(row.word_uid) || refs.includes(row.id));
+  }
+
+  async findWordBands(refs: string[]): Promise<WordBandRow[]> {
+    const wanted = new Set(refs);
+    return this.words
+      .filter((row) => wanted.has(row.word_uid))
+      .map(({ word_uid, freq_band }) => ({ word_uid, freq_band }));
   }
 
   async findExamples(wordId: string): Promise<ExampleRow[]> {

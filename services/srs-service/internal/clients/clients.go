@@ -178,6 +178,79 @@ type wordBatchData struct {
 	Missing []string `json:"missing"`
 }
 
+type wordBandItem struct {
+	WordID   string `json:"word_id"`
+	FreqBand *int   `json:"freq_band"`
+}
+
+type wordBandsData struct {
+	Items   []wordBandItem `json:"items"`
+	Missing []string       `json:"missing"`
+}
+
+const wordBandsBatchLimit = 4096
+
+func invalidWordBandsPayload(reason string) error {
+	return &DependencyError{Service: "word-service", Status: 200, Message: "invalid freq-bands payload: " + reason}
+}
+
+// BatchWordBands reads only word_uid and freq_band for the study-entry band pools.
+// The returned map distinguishes a present word with freq_band=NULL (key exists,
+// value nil) from a missing word (key absent). Input order is irrelevant to the map,
+// but each request chunk is deduplicated and sent in first-appearance order.
+func (c *Client) BatchWordBands(ctx context.Context, ids []string) (map[string]*int, error) {
+	all := make(map[string]*int, len(ids))
+	seen := make(map[string]bool, len(ids))
+	pending := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if !seen[id] {
+			seen[id] = true
+			pending = append(pending, id)
+		}
+	}
+	for len(pending) > 0 {
+		n := len(pending)
+		if n > wordBandsBatchLimit {
+			n = wordBandsBatchLimit
+		}
+		chunk := pending[:n]
+		pending = pending[n:]
+		var data wordBandsData
+		if err := c.callService(ctx, "word-service", http.MethodPost, c.WordBase+"/words/internal/freq-bands", map[string]any{"word_ids": chunk}, &data); err != nil {
+			return nil, err
+		}
+		requested := make(map[string]bool, len(chunk))
+		for _, id := range chunk {
+			requested[id] = true
+		}
+		answered := make(map[string]bool, len(chunk))
+		for _, item := range data.Items {
+			if !requested[item.WordID] || answered[item.WordID] {
+				return nil, invalidWordBandsPayload("unexpected or duplicate item")
+			}
+			answered[item.WordID] = true
+			band := item.FreqBand
+			if band != nil {
+				v := *band
+				band = &v
+			}
+			all[item.WordID] = band
+		}
+		for _, id := range data.Missing {
+			if !requested[id] || answered[id] {
+				return nil, invalidWordBandsPayload("unexpected or duplicate missing id")
+			}
+			answered[id] = true
+		}
+		for _, id := range chunk {
+			if !answered[id] {
+				return nil, invalidWordBandsPayload("requested id was neither item nor missing")
+			}
+		}
+	}
+	return all, nil
+}
+
 // BatchWords fetches word details in chunks of at most 100 (the word-service contract limit).
 func (c *Client) BatchWords(ctx context.Context, ids []string) (map[string]Word, error) {
 	all := map[string]Word{}
@@ -325,9 +398,9 @@ type rawComputeBatchResult struct {
 }
 
 type rawComputeBatchData struct {
-	ModelKind     string                   `json:"model_kind"`
-	ParamsVersion string                   `json:"params_version"`
-	Results       []rawComputeBatchResult  `json:"results"`
+	ModelKind     string                  `json:"model_kind"`
+	ParamsVersion string                  `json:"params_version"`
+	Results       []rawComputeBatchResult `json:"results"`
 }
 
 // ComputeBatch calls train-service /train/fsrs/compute-batch once for one

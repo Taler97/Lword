@@ -107,6 +107,35 @@ func newStudyHarness(t *testing.T, now time.Time) *studyHarness {
 			}
 			h.mu.Unlock()
 			writeStudyEnvelope(w, map[string]any{"items": items, "missing": []string{}})
+		case req.URL.Path == "/words/internal/freq-bands":
+			var body struct {
+				WordIDs []string `json:"word_ids"`
+			}
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+			h.mu.Lock()
+			if h.wordFail {
+				h.mu.Unlock()
+				http.Error(w, "word unavailable", 503)
+				return
+			}
+			items := make([]map[string]any, 0, len(body.WordIDs))
+			missing := make([]string, 0)
+			for _, id := range body.WordIDs {
+				if h.missingWord[id] {
+					missing = append(missing, id)
+					continue
+				}
+				band := any(1)
+				if item, ok := h.wordDetails[id]; ok {
+					band = item["freq_band"]
+				}
+				items = append(items, map[string]any{"word_id": id, "freq_band": band})
+			}
+			h.mu.Unlock()
+			writeStudyEnvelope(w, map[string]any{"items": items, "missing": missing})
 		case req.URL.Path == "/train/fsrs/compute-batch":
 			var body clients.ComputeBatchRequest
 			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
@@ -874,6 +903,47 @@ func TestStudyEnterSettlesOverduePendingBeforeNewDayPlan(t *testing.T) {
 	rows.Close()
 	if len(oldStates) != 2 || oldStates[0] != domain.StateDone || oldStates[1] != domain.StateWaitingAnswer {
 		t.Fatalf("old day states after enter = %v", oldStates)
+	}
+}
+
+func TestStudyEnterWordBandsFailureLeavesNoPartialPlanAndRetrySucceeds(t *testing.T) {
+	base := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	h := newStudyHarness(t, base)
+	ctx := context.Background()
+	userID := uniqueStudyUser()
+	bookUID := fmt.Sprintf("b_study_band_fail%d", userID%100000000)
+	cleanupStudyUser(t, h.r, userID, bookUID)
+	words := []string{wordID(1), wordID(2), wordID(3)}
+	if _, err := h.r.Pool.Exec(ctx, `INSERT INTO books(book_uid,name,category,difficulty,kind,word_uids,total_count) VALUES($1,$2,$3,$4,'static',$5,$6)`,
+		bookUID, "study enter band failure test", "test", 1, words, len(words)); err != nil {
+		t.Fatal(err)
+	}
+	h.mu.Lock()
+	h.bookUID = bookUID
+	h.mu.Unlock()
+
+	h.setWordFail(true)
+	_, err := h.s.StudyEnter(ctx, userID)
+	if err == nil || !strings.Contains(err.Error(), "word-service unavailable") {
+		t.Fatalf("StudyEnter with word-service failing = %v, want a word-service dependency error", err)
+	}
+	if got := countStudyRows(t, h.r, `SELECT count(*) FROM study_plans WHERE user_id=$1`, userID); got != 0 {
+		t.Fatalf("study_plans after failed bandsFor = %d, want 0", got)
+	}
+	if got := countStudyRows(t, h.r, `SELECT count(*) FROM study_plan_items i JOIN study_plans p ON p.id=i.plan_id WHERE p.user_id=$1`, userID); got != 0 {
+		t.Fatalf("study_plan_items after failed bandsFor = %d, want 0", got)
+	}
+	h.setWordFail(false)
+
+	view, err := h.s.StudyEnter(ctx, userID)
+	if err != nil {
+		t.Fatalf("StudyEnter retry: %v", err)
+	}
+	if !view.HasPlan || view.PlannedN != 5 || view.TotalItems != 3 || view.AnsweredCount != 0 || view.Closed || view.CurrentHead == nil || view.CurrentHead.Phase != domain.PhaseAnswer {
+		t.Fatalf("StudyEnter retry view = %+v", view)
+	}
+	if got := countStudyRows(t, h.r, `SELECT count(*) FROM study_plan_items i JOIN study_plans p ON p.id=i.plan_id WHERE p.user_id=$1`, userID); got != 3 {
+		t.Fatalf("study_plan_items after retry = %d, want 3", got)
 	}
 }
 

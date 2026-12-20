@@ -15,6 +15,12 @@ export type BatchWordItem = WordRef & {
   freq_rank: number | null;
 };
 
+/** 学习入口只拿频段；不构造 WordRef，也不返回其它词条字段。 */
+export type WordBandItem = {
+  word_id: string;
+  freq_band: number | null;
+};
+
 export type InternalRouteOptions = {
   repo: WordRepository;
   auth: AuthHooks;
@@ -25,8 +31,32 @@ const WORD_ID_PATTERN = /^w_\d{8}$/;
 const MAX_CANDIDATES = 10;
 const CANDIDATE_FETCH_LIMIT = 50;
 const MAX_BATCH = 100;
+const MAX_FREQ_BANDS = 4096;
 
-const BatchBodySchema = z.object({ word_ids: z.array(z.string()) });
+const WordIdsBodySchema = z.object({ word_ids: z.array(z.string()) });
+
+/** 两个内部批读接口共用的请求校验：先去重，再查数量与 ID 格式；错误形状与旧 /batch 保持一致。 */
+const uniqueWordIds = (body: unknown, max: number): string[] => {
+  const parsed = WordIdsBodySchema.safeParse(body ?? {});
+  if (!parsed.success) {
+    throw invalidParam('invalid batch body', parsed.error.issues);
+  }
+  const unique = [...new Set(parsed.data.word_ids)];
+  if (unique.length === 0 || unique.length > max) {
+    throw batchTooLarge(`word_ids must contain 1..${max} items`, {
+      field: 'word_ids',
+      count: unique.length,
+    });
+  }
+  const invalid = unique.filter((id) => !WORD_ID_PATTERN.test(id));
+  if (invalid.length > 0) {
+    throw invalidParam('word_id must look like w_00000042', {
+      field: 'word_ids',
+      invalid: invalid.slice(0, 10),
+    });
+  }
+  return unique;
+};
 
 const internalRoutes: FastifyPluginAsync<InternalRouteOptions> = async (app, opts) => {
   const preHandler = opts.auth.service(INTERNAL_SCOPE);
@@ -97,24 +127,7 @@ const internalRoutes: FastifyPluginAsync<InternalRouteOptions> = async (app, opt
   });
 
   app.post('/batch', { preHandler }, async (request) => {
-    const parsed = BatchBodySchema.safeParse(request.body ?? {});
-    if (!parsed.success) {
-      throw invalidParam('invalid batch body', parsed.error.issues);
-    }
-    const unique = [...new Set(parsed.data.word_ids)];
-    if (unique.length === 0 || unique.length > MAX_BATCH) {
-      throw batchTooLarge(`word_ids must contain 1..${MAX_BATCH} items`, {
-        field: 'word_ids',
-        count: unique.length,
-      });
-    }
-    const invalid = unique.filter((id) => !WORD_ID_PATTERN.test(id));
-    if (invalid.length > 0) {
-      throw invalidParam('word_id must look like w_00000042', {
-        field: 'word_ids',
-        invalid: invalid.slice(0, 10),
-      });
-    }
+    const unique = uniqueWordIds(request.body, MAX_BATCH);
 
     const rows = await opts.repo.findWordsByRefs(unique);
     const byUid = new Map(rows.map((row) => [row.word_uid, row]));
@@ -137,6 +150,22 @@ const internalRoutes: FastifyPluginAsync<InternalRouteOptions> = async (app, opt
         freq_band: row.freq_band,
         freq_rank: row.freq_rank,
       });
+    }
+    return ok({ items, missing });
+  });
+
+  app.post('/freq-bands', { preHandler }, async (request) => {
+    const unique = uniqueWordIds(request.body, MAX_FREQ_BANDS);
+    const rows = await opts.repo.findWordBands(unique);
+    const byUid = new Map(rows.map((row) => [row.word_uid, row.freq_band]));
+    const items: WordBandItem[] = [];
+    const missing: string[] = [];
+    for (const id of unique) {
+      if (!byUid.has(id)) {
+        missing.push(id);
+        continue;
+      }
+      items.push({ word_id: id, freq_band: byUid.get(id) ?? null });
     }
     return ok({ items, missing });
   });

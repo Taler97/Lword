@@ -81,6 +81,12 @@ export type SearchPage = {
   total: number;
 };
 
+/** 学习入口 band 池只需要两列；不等于 WordRow，避免多取 senses/forms 等重字段。 */
+export type WordBandRow = {
+  word_uid: string;
+  freq_band: number | null;
+};
+
 export interface WordRepository {
   /** readyz 用：SELECT 1 */
   ping(): Promise<void>;
@@ -88,6 +94,8 @@ export interface WordRepository {
   findWord(ref: string): Promise<WordRow | null>;
   findWordByLemma(lemma: string): Promise<WordRow | null>;
   findWordsByRefs(refs: string[]): Promise<WordRow[]>;
+  /** 只读活动词的 word_uid+freq_band；只接受 word_uid，不存在/已删除的词不返回 */
+  findWordBands(refs: string[]): Promise<WordBandRow[]>;
   findExamples(wordId: string): Promise<ExampleRow[]>;
   findRelations(wordId: string): Promise<RelationRow[]>;
   findMorpheme(morphemeId: string): Promise<MorphemeRow | null>;
