@@ -154,7 +154,10 @@
 | GET | `/internal/relations/{word_id}` | 内部：取某词所有关系 | 服务间 |
 | GET | `/internal/examples/{word_id}` | 内部：取例句 | 服务间 |
 | POST | `/internal/batch` | 内部：按一组 ID 批量取简版（WordRef + `freq_band`/`freq_rank`，供 srs 抽词） | 服务间 |
+| POST | `/internal/freq-bands` | 内部：按一组 ID 只取 `word_id` + `freq_band`（1–4,096 个，供 srs 学习入口分档） | 服务间 |
 | GET | `/internal/normalize` | 内部：词形→词元（`?form=running`） | 服务间 |
+
+`POST /words/internal/freq-bands`（2026-12-20 增补）供 srs 学习入口分档：请求体 `{word_ids:[...]}`，先按首次出现去重，再校验 1–4,096 个且都匹配 `^w_[0-9]{8}$`；请求体/schema 非法或 ID 格式非法 → HTTP 400/code 10001，去重后为空或超过 4,096 个 → HTTP 400/code 10002，缺 token / scope 不足按现有 401/403。成功 `data` 为 `{items:[{word_id,freq_band}],missing:[...]}`：`items` 只含未删除的活动词，每项只有 `word_id` 与 `freq_band`（数据库原值整数或 `null`，`null` 仍在 `items`）；`missing` 只列查询不到的活动词；两个数组都保持去重后的首次出现顺序，合起来覆盖全部请求 ID 且各出现一次。该接口只用于取分档，不是 WordRef 的替代：需要词简版的 quick-known 等调用仍用 `/internal/batch`，旧接口的行为与字段不变。
 
 ## 4. srs-service（前缀 `/srs`）
 

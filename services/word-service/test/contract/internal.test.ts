@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../../src/app.js';
 import { NARROW_SERVICE_TOKEN, SERVICE_TOKEN, USER_TOKEN, bearer, fakeVerifier } from '../helpers/auth.js';
 import { testConfig } from '../helpers/config.js';
-import { FakeWordRepository } from '../helpers/fake-repo.js';
+import { FIXTURE_WORDS, FakeWordRepository } from '../helpers/fake-repo.js';
 
 let app: FastifyInstance;
 
@@ -222,6 +222,156 @@ describe('POST /words/internal/batch', () => {
     });
     expect(response.statusCode).toBe(400);
     expect(response.json().code).toBe(10001);
+  });
+});
+
+describe('POST /words/internal/freq-bands', () => {
+  const url = '/words/internal/freq-bands';
+
+  it('无 token → 401；user token 或 scope 不足 → 403', async () => {
+    const anonymous = await app.inject({ method: 'POST', url, payload: { word_ids: ['w_00000042'] } });
+    expect(anonymous.statusCode).toBe(401);
+    expect(anonymous.json().code).toBe(20001);
+
+    for (const token of [USER_TOKEN, NARROW_SERVICE_TOKEN]) {
+      const denied = await app.inject({
+        method: 'POST',
+        url,
+        headers: bearer(token),
+        payload: { word_ids: ['w_00000042'] },
+      });
+      expect(denied.statusCode).toBe(403);
+      expect(denied.json().code).toBe(30001);
+    }
+  });
+
+  it('按首次出现顺序返回，去重、missing，item 只有 word_id 与 freq_band', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url,
+      headers: bearer(SERVICE_TOKEN),
+      payload: { word_ids: ['w_00001234', 'w_00000042', 'w_00000091', 'w_00001234', 'w_99999999', 'w_00000042'] },
+    });
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+    expect(body).toEqual({
+      code: 0,
+      message: 'ok',
+      data: {
+        items: [
+          { word_id: 'w_00001234', freq_band: 1 },
+          { word_id: 'w_00000042', freq_band: 1 },
+          { word_id: 'w_00000091', freq_band: 2 },
+        ],
+        missing: ['w_99999999'],
+      },
+    });
+    expect(response.body).not.toContain('lemma');
+    expect(response.body).not.toContain('freq_rank');
+    expect(response.body).not.toContain('senses');
+  });
+
+  it('freq_band=NULL 的现存词进 items（值为 null），不是 missing', async () => {
+    const nullBand = { ...FIXTURE_WORDS[0], id: '4096', word_uid: 'w_00004096', lemma: 'nullband', freq_band: null };
+    const built = await buildApp({
+      config: testConfig(),
+      repo: new FakeWordRepository([...FIXTURE_WORDS, nullBand]),
+      verifier: fakeVerifier(),
+    });
+    try {
+      const response = await built.app.inject({
+        method: 'POST',
+        url,
+        headers: bearer(SERVICE_TOKEN),
+        payload: { word_ids: ['w_00004096', 'w_99999999'] },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json().data).toEqual({
+        items: [{ word_id: 'w_00004096', freq_band: null }],
+        missing: ['w_99999999'],
+      });
+    } finally {
+      await built.app.close();
+    }
+  });
+
+  it('边界：1 与 4096 个唯一 ID 接受，空或 4097 个 → 400 / 10002，重复不计数', async () => {
+    const one = await app.inject({
+      method: 'POST',
+      url,
+      headers: bearer(SERVICE_TOKEN),
+      payload: { word_ids: ['w_00000042'] },
+    });
+    expect(one.statusCode).toBe(200);
+
+    const ids = Array.from({ length: 4096 }, (_, index) => `w_${String(index).padStart(8, '0')}`);
+    const maxPayload = JSON.stringify({ word_ids: ids });
+    expect(Buffer.byteLength(maxPayload)).toBeLessThan(64 * 1024);
+    const max = await app.inject({
+      method: 'POST',
+      url,
+      headers: { ...bearer(SERVICE_TOKEN), 'content-type': 'application/json' },
+      payload: maxPayload,
+    });
+    expect(max.statusCode).toBe(200);
+    expect(max.json().data.items.length + max.json().data.missing.length).toBe(4096);
+
+    const tooMany = await app.inject({
+      method: 'POST',
+      url,
+      headers: bearer(SERVICE_TOKEN),
+      payload: { word_ids: [...ids, 'w_00004096'] },
+    });
+    expect(tooMany.statusCode).toBe(400);
+    expect(tooMany.json()).toMatchObject({ code: 10002, data: null });
+
+    const empty = await app.inject({
+      method: 'POST',
+      url,
+      headers: bearer(SERVICE_TOKEN),
+      payload: { word_ids: [] },
+    });
+    expect(empty.statusCode).toBe(400);
+    expect(empty.json().code).toBe(10002);
+
+    const repeated = await app.inject({
+      method: 'POST',
+      url,
+      headers: bearer(SERVICE_TOKEN),
+      payload: { word_ids: Array.from({ length: 4097 }, () => 'w_00000042') },
+    });
+    expect(repeated.statusCode).toBe(200);
+    expect(repeated.json().data.items).toEqual([{ word_id: 'w_00000042', freq_band: 1 }]);
+  });
+
+  it('schema 非法、word_ids 元素格式非法或缺少 body → 400 / 10001', async () => {
+    for (const payload of [{}, { word_ids: 'w_00000042' }, { word_ids: [1] }, { word_ids: null }]) {
+      const response = await app.inject({ method: 'POST', url, headers: bearer(SERVICE_TOKEN), payload });
+      expect(response.statusCode).toBe(400);
+      expect(response.json().code).toBe(10001);
+    }
+    const badId = await app.inject({
+      method: 'POST',
+      url,
+      headers: bearer(SERVICE_TOKEN),
+      payload: { word_ids: ['w_00000042', 'not-a-word-id'] },
+    });
+    expect(badId.statusCode).toBe(400);
+    expect(badId.json().code).toBe(10001);
+    const noBody = await app.inject({ method: 'POST', url, headers: bearer(SERVICE_TOKEN) });
+    expect(noBody.statusCode).toBe(400);
+    expect(noBody.json().code).toBe(10001);
+  });
+
+  it('非法 JSON → 与其它内部接口相同的统一信封', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url,
+      headers: { ...bearer(SERVICE_TOKEN), 'content-type': 'application/json' },
+      payload: '{"word_ids":[',
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({ code: 10001, message: '请求体不是合法的 JSON', data: null });
   });
 });
 

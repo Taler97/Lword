@@ -14,6 +14,7 @@ import type {
   RelationRow,
   SearchPage,
   SearchRow,
+  WordBandRow,
   WordRepository,
   WordRow,
 } from './repository.js';
@@ -125,6 +126,19 @@ export class KyselyWordRepository implements WordRepository {
           .execute()) as WordRow[]),
       );
     }
+    return rows;
+  }
+
+  async findWordBands(refs: string[]): Promise<WordBandRow[]> {
+    if (refs.length === 0) {
+      return [];
+    }
+    const rows = await this.db
+      .selectFrom('words')
+      .select(['word_uid', 'freq_band'])
+      .where('deleted_at', 'is', null)
+      .where('word_uid', 'in', refs)
+      .execute();
     return rows;
   }
 

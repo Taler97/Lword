@@ -53,6 +53,9 @@ const SEED = [
      (9001, 42, 1, 'He keeps a record of every sale.', '他把每笔销售都记录下来。', 'wordnet', false),
      (9100, 42, NULL, 'Records show the trend clearly.', '记录清楚地显示了趋势。', 'tatoeba', false),
      (9002, 42, 1, 'The record was broken again.', NULL, 'wordnet', false)`,
+  `INSERT INTO ${SCHEMA}.words (id, word_uid, lemma, freq_band, source, deleted_at)
+   VALUES (4096, 'w_00004096', 'nullband', NULL, 'ecdict', NULL),
+          (4097, 'w_00004097', 'deletedband', 3, 'ecdict', '2026-01-01T00:00:00Z')`,
   `INSERT INTO ${SCHEMA}.word_relations
      (id, word_id, related_word_id, relation_type, diff_tag, diff_note, weight, source, confidence, audit_status)
    VALUES
@@ -194,6 +197,23 @@ describe.skipIf(!databaseUrl)('KyselyWordRepository（真库）', () => {
   it('findWordsByRefs：批量按 word_uid，未知 id 不返回', async () => {
     const rows = await repo.findWordsByRefs(['w_00001234', 'w_00000042', 'w_99999999']);
     expect(rows.map((row) => row.word_uid).sort()).toEqual(['w_00000042', 'w_00001234']);
+  });
+
+  it('findWordBands：只返回活动词的 word_uid+freq_band；NULL 保留，未知或已删除不返回', async () => {
+    const rows = await repo.findWordBands([
+      'w_00000042',
+      'w_00004096',
+      'w_00004097',
+      'w_99999999',
+    ]);
+    expect(rows).toHaveLength(2);
+    const byUid = new Map(rows.map((row) => [row.word_uid, row]));
+    expect(byUid.get('w_00000042')).toEqual({ word_uid: 'w_00000042', freq_band: 1 });
+    expect(byUid.get('w_00004096')).toEqual({ word_uid: 'w_00004096', freq_band: null });
+    for (const row of rows) {
+      expect(Object.keys(row).sort()).toEqual(['freq_band', 'word_uid']);
+    }
+    expect(await repo.findWordBands([])).toEqual([]);
   });
 
   it('findMorpheme：按 root_id 取词根', async () => {

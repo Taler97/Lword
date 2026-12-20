@@ -1,4 +1,4 @@
-> 最后更新：2026-12-20 22:31 CST（§1.25 学习入口频段轻量读取设计待评审、仅文档未实现；§1.24 统一学习流程 v3 已上线并完成真实 E2E；PR #92 合 47b0233、前端 PR #1 合 fe8c18f；上线瞬态缺 #89 的 stage CHECK 已 13:21 热修，仓库前向 migration 待补 PR；§1.23 为上线前实现验证；§1.22 设计 PR #91 合 f37bc6b；§1.21 #90 已随 v3 上线；§1.20 #89 的旧新词秒了已由 v3 取代；§1.19 srs v2 历史）｜维护：两人共同
+> 最后更新：2026-12-20 15:20 CST（§1.25 学习入口频段轻量读取方案 A 已实现并通过隔离性能验收与真实 E2E，未部署、实现 PR 待评审合入；§1.24 统一学习流程 v3 已上线并完成真实 E2E；PR #92 合 47b0233、前端 PR #1 合 fe8c18f；上线瞬态缺 #89 的 stage CHECK 已 13:21 热修，仓库前向 migration 待补 PR；§1.23 为上线前实现验证；§1.22 设计 PR #91 合 f37bc6b；§1.21 #90 已随 v3 上线；§1.20 #89 的旧新词秒了已由 v3 取代；§1.19 srs v2 历史）｜维护：两人共同
 
 > **唯一事实来源。** 每次 PR 顺手改自己那一行，review 时进度自动同步，不用开会问"你做到哪了"。
 
@@ -278,9 +278,14 @@
 - **真实网关 E2E · Plan B（部分完成 + 午夜 sweeper）**：把测试 plan 的 local_date 回拨到昨日，建立 2 个到期 review + 3 个新词的 5 词计划，完成 3 条答案（review easy、first_recall easy、quick_known instant）且不就最后一词触发整批。到计划时区次日 00:00（测试时钟）后不调用 enter，常驻 sweeper 自动提交已完成 pending 子批：records=2（review/easy、first_recall/easy），3 项 done、未答的 2 项保持 waiting_answer，未伪造 done；reviewed_at 均取 attempt.created_at。随后 stats today 返回 new_learned20、reviewed_count1、correct_rate1.0、streak_days1、mastered0，curve mastery total19（learning14、familiar5），缺当前 FSRS 状态的历史词不再 502。
 - **清理与结论**：一次性测试账号 uid28 及 SRS/SVC_USER/SVC_STATS/SVC_AUTH 测试行按归属清理，清理后全局计数恢复 plans8/items130/attempts160/review_records52/user_words52、orphan_plan_items0；8 单元 active，stats `/readyz` 200。真实生产 Plan C（0 完成不提交）未单独跑，由单元/集成测试覆盖。统一 v3 上线完成，后续回补 migration 走独立修复 PR（不自行合并）。
 
-### 1.25 学习入口频段轻量读取设计（2026-12-20，仅文档，待评审）
+### 1.25 学习入口频段轻量读取（2026-12-20，方案 A 已通过隔离验收、未部署）
 
-- **设计稿**：新增 [27 · 学习入口频段轻量读取设计稿](27-学习入口频段轻量读取设计稿.md)（待评审）。推荐先做方案 A：word-service 新增只返回词频段的内部只读接口、SRS `bandsFor` 切换；带版本的进程内缓存待 A 复测后再议，Redis 仅在多实例/重启预热有实测需要时评审。**仅文档**：无代码、DDL、契约或部署改动；设计合并前不实现，验收和回滚见设计稿 §4–§5。
+- **设计稿**：新增 [27 · 学习入口频段轻量读取设计稿](27-学习入口频段轻量读取设计稿.md)（PR #94）。推荐先做方案 A：word-service 新增只返回词频段的内部只读接口、SRS `bandsFor` 切换；带版本的进程内缓存待 A 复测后再议，Redis 仅在多实例/重启预热有实测需要时评审。
+- **实现（实施分支，未部署）**：word-service 新增 `POST /words/internal/freq-bands` 与 `findWordBands`（只查活动词的 `word_uid`+`freq_band`，1–4,096 上限），SRS `clients.BatchWordBands` 与 `bandsFor` 切换；`/internal/batch` 与 `BatchWords` 保留给 quick-known 等 WordRef 调用。无进程内缓存、Redis、并行扇出，无 DDL/migration、新依赖或生产部署。
+- **验证（本地 + rtw_lt_* 隔离测试库）**：SRS 真库 `go test ./... -count=1` 全绿（含 4,097 去重分块、NULL/missing、失败回滚集成用例）；word `npm test` 11 文件/85 用例全绿（含新增 contract/integration），`npm run typecheck`、`npm run build`、`go build ./...` 通过。
+- **隔离验收（唯一部署切到 rtw_lt_*，测试后已恢复生产）**：按设计稿 §5.2 用同一 entry-only JMX 跑 1/5/10/20/40 线程、每点先恢复 7 库快照。1 线程 study_enter 平均 102.85 ms（基线 296.4，−65.3%，门槛 ≤207.5）通过；5 线程平均 QPS 14.870（基线 4.63，+221.2%，门槛 ≥5.10）通过。1,419/1,419 全部 HTTP 200、0 失败；真实入口 20 项→closed E2E 通过，同账号同日期旧版计划与新计划的 20 词顺序逐项相同。5 线程起吞吐平台约 15–16.5 QPS，40 线程 CPU 94.8% 且 SRS 成为主要 CPU（word 0.87→0.25 核），说明方案 A 只抬升入口、整体饱和尚未解决；后续首先剖析 SRS/PG，不默认 Redis。每点 n=1、基线非交错，仅为方向性门槛证据。
+
+**未做**：实现 PR 评审合并、部署到生产。验收报告和原始 JTL/采样在 `.local/loadtest/entry_only/`（不提交）；测试窗口已关闭并恢复生产配置与二进制。
 
 ## 4. 基础设施
 

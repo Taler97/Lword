@@ -293,15 +293,15 @@ func (s *Service) bandsFor(ctx context.Context, ids []string) (map[string]int, e
 	if len(ids) == 0 {
 		return out, nil
 	}
-	words, err := s.Clients.BatchWords(ctx, ids)
+	bands, err := s.Clients.BatchWordBands(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
 	missing := 0
 	for _, id := range ids {
 		band := 2
-		if w, ok := words[id]; ok && w.FreqBand != nil {
-			band = domain.PickBand(*w.FreqBand)
+		if fb, ok := bands[id]; ok && fb != nil {
+			band = domain.PickBand(*fb)
 		} else {
 			missing++
 		}
