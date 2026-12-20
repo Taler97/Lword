@@ -1,4 +1,4 @@
-> 最后更新：2026-12-19 13:35 CST（§1.24 统一学习流程 v3 已上线并完成真实 E2E；PR #92 合 47b0233、前端 PR #1 合 fe8c18f；上线瞬态缺 #89 的 stage CHECK 已 13:21 热修，仓库前向 migration 待补 PR；§1.23 为上线前实现验证；§1.22 设计 PR #91 合 f37bc6b；§1.21 #90 已随 v3 上线；§1.20 #89 的旧新词秒了已由 v3 取代；§1.19 srs v2 历史）｜维护：两人共同
+> 最后更新：2026-12-20 22:31 CST（§1.25 学习入口频段轻量读取设计待评审、仅文档未实现；§1.24 统一学习流程 v3 已上线并完成真实 E2E；PR #92 合 47b0233、前端 PR #1 合 fe8c18f；上线瞬态缺 #89 的 stage CHECK 已 13:21 热修，仓库前向 migration 待补 PR；§1.23 为上线前实现验证；§1.22 设计 PR #91 合 f37bc6b；§1.21 #90 已随 v3 上线；§1.20 #89 的旧新词秒了已由 v3 取代；§1.19 srs v2 历史）｜维护：两人共同
 
 > **唯一事实来源。** 每次 PR 顺手改自己那一行，review 时进度自动同步，不用开会问"你做到哪了"。
 
@@ -277,6 +277,10 @@
 - **真实网关 E2E · Plan A（20 词）**：新 plan（Asia/Shanghai，local_date 2026-12-19，planned_n=total=20）按 20 条答案覆盖三选一/边界：unknown/again 5、known/easy 5、known/good 4、known/hard 5、instant 1。最后一条 answer 触发一次 compute-batch（19 条，一次结算），得 attempts20、review_records19、user_words20、skipped1；record 19 条均 hint none、reviewed_at=attempt.created_at、state_before NULL；首评 next_review_at 全为计划次日当地 00:00（DB 2026-12-19 16:00:00 UTC）。instant 词 w_00002033（kingdom）清空 FSRS 且 skipped，GET /srs/quick-known 第 1 页 total1、越界空、page=0 400/10001；同 op 同载荷重放、异 choice 409/10002、末次 next closed/head null、之后重放返回最新 closed 视图均通过。
 - **真实网关 E2E · Plan B（部分完成 + 午夜 sweeper）**：把测试 plan 的 local_date 回拨到昨日，建立 2 个到期 review + 3 个新词的 5 词计划，完成 3 条答案（review easy、first_recall easy、quick_known instant）且不就最后一词触发整批。到计划时区次日 00:00（测试时钟）后不调用 enter，常驻 sweeper 自动提交已完成 pending 子批：records=2（review/easy、first_recall/easy），3 项 done、未答的 2 项保持 waiting_answer，未伪造 done；reviewed_at 均取 attempt.created_at。随后 stats today 返回 new_learned20、reviewed_count1、correct_rate1.0、streak_days1、mastered0，curve mastery total19（learning14、familiar5），缺当前 FSRS 状态的历史词不再 502。
 - **清理与结论**：一次性测试账号 uid28 及 SRS/SVC_USER/SVC_STATS/SVC_AUTH 测试行按归属清理，清理后全局计数恢复 plans8/items130/attempts160/review_records52/user_words52、orphan_plan_items0；8 单元 active，stats `/readyz` 200。真实生产 Plan C（0 完成不提交）未单独跑，由单元/集成测试覆盖。统一 v3 上线完成，后续回补 migration 走独立修复 PR（不自行合并）。
+
+### 1.25 学习入口频段轻量读取设计（2026-12-20，仅文档，待评审）
+
+- **设计稿**：新增 [27 · 学习入口频段轻量读取设计稿](27-学习入口频段轻量读取设计稿.md)（待评审）。推荐先做方案 A：word-service 新增只返回词频段的内部只读接口、SRS `bandsFor` 切换；带版本的进程内缓存待 A 复测后再议，Redis 仅在多实例/重启预热有实测需要时评审。**仅文档**：无代码、DDL、契约或部署改动；设计合并前不实现，验收和回滚见设计稿 §4–§5。
 
 ## 4. 基础设施
 
