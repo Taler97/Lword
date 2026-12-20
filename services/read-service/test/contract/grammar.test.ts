@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../../src/app.js';
 import {
@@ -123,10 +123,14 @@ class FakeGrammarGenerator implements GrammarGenerator {
   output: unknown = VALID_OUTPUT;
   behavior: 'ok' | 'throw' | 'hang' = 'ok';
   onGenerate: ((text: string) => void) | null = null;
+  delayMs = 0;
 
   async generate(text: string, options: { signal: AbortSignal }): Promise<unknown> {
     this.calls.push({ text, signal: options.signal });
     this.onGenerate?.(text);
+    if (this.delayMs > 0) {
+      await new Promise<void>((resolve) => setTimeout(resolve, this.delayMs));
+    }
     if (this.behavior === 'throw') {
       throw new Error('upstream down (must not leak to client)');
     }
@@ -488,5 +492,59 @@ describe('grammar stale / DELETE', () => {
     });
     expect(again.statusCode).toBe(200);
     expect(again.json().data.items).toEqual([]);
+  });
+});
+
+describe('grammar API 真实 HTTP 生命周期', () => {
+  it('请求体读完后等待模型超过 100ms 仍 200，不把正常 close 当作 abort', async () => {
+    await setup({ logLevel: 'fatal' });
+    generator.delayMs = 250;
+    const baseUrl = await app.listen({ port: 0, host: '127.0.0.1' });
+    try {
+      const response = await fetch(`${baseUrl}${BASE}/parse`, {
+        method: 'POST',
+        headers: { ...AUTH, 'content-type': 'application/json' },
+        body: JSON.stringify(parsePayload()),
+      });
+      expect(response.status).toBe(200);
+      const envelope = (await response.json()) as { code: number; data: { items: unknown[] } };
+      expect(envelope.code).toBe(0);
+      expect(envelope.data.items).toHaveLength(1);
+      expect(generator.calls).toHaveLength(1);
+      expect(grammar.putCacheCalls).toBe(1);
+      expect(grammar.replaceCalls).toBe(1);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('真实客户端断开后，等待中的生成 signal 被 abort，且不写 cache / L2', async () => {
+    await setup({ logLevel: 'fatal' });
+    generator.behavior = 'hang';
+    const baseUrl = await app.listen({ port: 0, host: '127.0.0.1' });
+    const controller = new AbortController();
+    const pending = fetch(`${baseUrl}${BASE}/parse`, {
+      method: 'POST',
+      headers: { ...AUTH, 'content-type': 'application/json' },
+      body: JSON.stringify(parsePayload()),
+      signal: controller.signal,
+    }).catch(() => undefined);
+    try {
+      await vi.waitFor(() => expect(generator.calls).toHaveLength(1));
+      expect(generator.calls[0].signal.aborted).toBe(false);
+
+      controller.abort();
+      await pending;
+      await vi.waitFor(() => expect(generator.calls[0].signal.aborted).toBe(true));
+      await new Promise<void>((resolve) => setTimeout(resolve, 50));
+
+      expect(grammar.putCacheCalls).toBe(0);
+      expect(grammar.replaceCalls).toBe(0);
+      expect(grammar.items.size).toBe(0);
+    } finally {
+      controller.abort();
+      await pending;
+      await app.close();
+    }
   });
 });

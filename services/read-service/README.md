@@ -101,14 +101,14 @@
 | `RATE_LIMIT_RPS` / `CONCURRENCY_MAX` | `60` / `200` | 单实例令牌桶与并发上限；`0` = 关闭 |
 | `GRAMMAR_LLM_BASE_URL` | `https://api.deepseek.com` | OpenAI 兼容 Chat Completions 基址；生产可指向受控上游 |
 | `GRAMMAR_LLM_API_KEY` | 可空 | LLM API key；未配时语法解析失败为 502 / `90004`（其余阅读接口可用） |
-| `GRAMMAR_LLM_TIMEOUT_MS` | `20000` | LLM 单次调用超时（100–23000ms）；parse 路由处理器上限 25s，网关 `/read/` 超时保持 30s |
+| `GRAMMAR_LLM_TIMEOUT_MS` | `20000` | LLM 单次调用超时（100–23000ms）；parse 解析上限 25s（路由内局部 AbortController），网关 `/read/` 超时保持 30s |
 | `LOG_LEVEL` | `info` | |
 
 `src/config.ts` 对非法数字/超时 fail-fast；缺 `AUTH_JWKS_URL` 表现为受保护路由 401；缺 client 凭据时无法换 service token，相关下游调用报错（不伪造数据）。
 
 ## 验证状态（2026-12-20）
 
-- **2026-12-20 语法 parse 的 LLM 调用链（mock）**：新增 [grammar-llm-mock.test.ts](test/integration/grammar-llm-mock.test.ts)，以本地 `node:http` mock Chat Completions，把真实 Fastify / GrammarService / HttpGrammarGenerator / Kysely 以及（设 `READ_TEST_DATABASE_URL` 时）临时 PostgreSQL 的缓存与 L2 串起来。覆盖成功 parse / 缓存命中 / GET 回读 / DELETE 后再 parse，以及非 JSON、非法输出、上游 500、超时、缺 key 的 502/90004 且不写库。设真库变量时全套 **141 passed（14 files）**，不设时 **130 passed / 11 skipped**；`npm run typecheck` 通过。**不调用真实 DeepSeek**（B 机仍无 key），真实解析待配置后再验。
+- **2026-12-20 语法 parse 的 LLM 调用链（mock）**：新增 [grammar-llm-mock.test.ts](test/integration/grammar-llm-mock.test.ts)，以本地 `node:http` mock Chat Completions，把真实 Fastify / GrammarService / HttpGrammarGenerator / Kysely 以及（设 `READ_TEST_DATABASE_URL` 时）临时 PostgreSQL 的缓存与 L2 串起来。覆盖成功 parse / 缓存命中 / GET 回读 / DELETE 后再 parse，以及非 JSON、非法输出、上游 500、超时、缺 key 的 502/90004 且不写库。设真库变量时全套 **143 passed（14 files）**，不设时 **132 passed / 11 skipped**；`npm run typecheck` 通过。另用 `a_000051`《The Happy Prince》第 1 段第 1 句（248 字符）做一次性真浏览器端到端补验（mock Chat Completions → 真 Fastify / 临时 PostgreSQL → Vite → Chromium）：翻译卡与 24 个标签、L2 overlay 渲染，点「宾语从句」仅该标签高亮，刷新后回读保留且 LLM 仍只 1 次。该补验发现 Fastify 5.12.x 的 `request.signal` 会在正常请求体读完后误 abort；parse 路由已改用自己的 response close signal 与 25s 超时定时器，并补 2 条真实 HTTP 生命周期回归测试（正常延迟响应仍 200；客户端断开 signal abort 且不写库）。**不调用真实 DeepSeek**（B 机仍无 key），真实解析待配置后再验。
 - **2026-12-17 语法拆分**：`vitest` **113 passed / 6 skipped（共 119）**，unit + contract 全过、无真库环境变量时
   integration 仍跳过；`typecheck` 与 `build` 通过。新增领域测试 11、LLM 客户端 2、HTTP 契约 14；强制 JSON
   请求体、共享缓存、输出校验与超时均以假客户端验证，**当时尚未调用真实 LLM 或上线**。
