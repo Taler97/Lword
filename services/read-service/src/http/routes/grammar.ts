@@ -1,8 +1,10 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { AuthHooks } from '../auth.js';
-import { invalidParam, ok } from '../errors.js';
+import { grammarParseFailed, invalidParam, ok } from '../errors.js';
 import type { GrammarService } from '../../service/grammar.js';
+
+const GRAMMAR_PARSE_HANDLER_TIMEOUT_MS = 25_000;
 
 const PositionSchema = z
   .object({
@@ -40,14 +42,38 @@ export function registerGrammarRoutes(
 
   app.post(
     '/read/articles/:article_uid/grammar/parse',
-    { onRequest: preHandler, handlerTimeout: 25_000 },
-    async (request) => {
+    { onRequest: preHandler },
+    async (request, reply) => {
       const { article_uid } = request.params as { article_uid: string };
       const parsed = ParseSchema.safeParse(request.body);
       if (!parsed.success) {
         throw invalidParam('invalid grammar parse payload', parsed.error.issues);
       }
-      return ok(await service.parse(userId(request), article_uid, parsed.data, request.signal));
+
+      // Fastify 5.12.x 的 request.signal 会在正常请求体读完后随 IncomingMessage close 一起 abort，
+      // 不能用它判断客户端是否离开。response close 时 response 还没写完（writableFinished=false）才是真的提前断开。
+      const disconnect = new AbortController();
+      const onClose = (): void => {
+        if (!reply.raw.writableFinished) disconnect.abort();
+      };
+      reply.raw.once('close', onClose);
+
+      // 保持原设计稿的 25 秒解析兜底（不是全局 requestTimeout 的 5/10 秒收包时限）。
+      const timeout = new AbortController();
+      const timer = setTimeout(() => timeout.abort(), GRAMMAR_PARSE_HANDLER_TIMEOUT_MS);
+      timer.unref();
+      const signal = AbortSignal.any([disconnect.signal, timeout.signal]);
+      try {
+        return ok(await service.parse(userId(request), article_uid, parsed.data, signal));
+      } catch (error) {
+        if (timeout.signal.aborted && !disconnect.signal.aborted) {
+          throw grammarParseFailed('grammar parse timed out');
+        }
+        throw error;
+      } finally {
+        clearTimeout(timer);
+        reply.raw.off('close', onClose);
+      }
     },
   );
 
