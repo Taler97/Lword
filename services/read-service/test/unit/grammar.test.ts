@@ -6,13 +6,21 @@ import {
   assertTextLength,
   buildGrammarLayer,
   comparePosition,
+  grammarBoundaryOffsets,
   overlaps,
   parseGrammarAnchor,
   resolveAnchor,
+  scanGrammarWordTokens,
   sha256Hex,
   validateGeneratedResult,
   type GrammarStoredItem,
 } from '../../src/domain/grammar.js';
+import {
+  GRAMMAR_PARSER,
+  GRAMMAR_SYSTEM_PROMPT,
+  buildGrammarCorrectionMessages,
+  buildGrammarMessages,
+} from '../../src/domain/grammar-version.js';
 
 const body = {
   version: 1,
@@ -36,6 +44,49 @@ const pos = (para: number, sentence: number, offset: number) => ({
 });
 
 describe('grammar version primitives', () => {
+  it('版本常量和模型固定为 qwen3.8-flash', () => {
+    expect(GRAMMAR_PARSER).toEqual({
+      parserVersion: 'grammar-v2',
+      promptVersion: 'prompt-v2',
+      schemaVersion: 'schema-v1',
+      modelId: 'qwen3.8-flash',
+    });
+    expect(GRAMMAR_SYSTEM_PROMPT).toContain('14 个标签');
+    expect(GRAMMAR_SYSTEM_PROMPT).toContain(GRAMMAR_TAGS.join('、'));
+    expect(GRAMMAR_SYSTEM_PROMPT).toContain('不得使用「直接宾语」「间接宾语」等表外名称');
+  });
+
+  it('词元扫描与边界候选使用 UTF-16 下标，覆盖弯引号、缩写和标点', () => {
+    const text = "Don't stop; it’s fine.";
+    const tokens = scanGrammarWordTokens(text);
+    expect(tokens.map((token) => [token.start, token.end, token.text])).toEqual([
+      [0, 5, "Don't"],
+      [6, 10, 'stop'],
+      [12, 16, 'it’s'],
+      [17, 21, 'fine'],
+    ]);
+    expect(grammarBoundaryOffsets(tokens)).toEqual([0, 5, 6, 10, 12, 16, 17, 21]);
+  });
+
+  it('首次消息带原文、词元下标和可用边界，纠错消息带上次原文与校验错误', () => {
+    const text = "Don't stop; it’s fine.";
+    const first = buildGrammarMessages(text);
+    expect(first).toHaveLength(2);
+    expect(first[0]).toEqual({ role: 'system', content: GRAMMAR_SYSTEM_PROMPT });
+    expect(first[1].content).toContain(`原文（长度 ${text.length}）：\n${text}\n`);
+    expect(first[1].content).toContain("0-5 Don't\n6-10 stop\n12-16 it’s\n17-21 fine");
+    expect(first[1].content).toContain('可用边界整数：0, 5, 6, 10, 12, 16, 17, 21');
+    expect(first[1].content.endsWith('只返回规定的 JSON 对象。')).toBe(true);
+
+    const retry = buildGrammarCorrectionMessages(text, '{"bad":true}', 'label tag is not in the closed grammar vocabulary');
+    expect(retry).toHaveLength(4);
+    expect(retry.slice(0, 2)).toEqual(first);
+    expect(retry[2]).toEqual({ role: 'assistant', content: '{"bad":true}' });
+    expect(retry[3].content).toContain('上一个回答未通过校验：label tag is not in the closed grammar vocabulary。');
+    expect(retry[3].content).toContain(GRAMMAR_TAGS.join('、'));
+    expect(retry[3].content).toContain('start/end 只能使用边界整数。不要输出解释。');
+  });
+
   it('sha256 是 UTF-8 小写 hex，anchorHash 是规范化六元组', () => {
     expect(sha256Hex('abc')).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
     const anchor = { start: pos(0, 0, 0), end: pos(0, 1, 12) };
@@ -171,7 +222,7 @@ describe('buildGrammarLayer', () => {
     item_id: 'g_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
     anchor,
     text_hash: sha256Hex(text),
-    parser_version: 'grammar-v1',
+    parser_version: GRAMMAR_PARSER.parserVersion,
     result_json: { translation_zh: '狗跑得快。', labels: [{ tag: '主语', start: 0, end: 7 }] },
   };
   const bodyOne = { paragraphs: [{ sentences: [{ text, tokens: [] }] }] };
@@ -184,11 +235,11 @@ describe('buildGrammarLayer', () => {
       { ...base, item_id: 'g_d0000000000000000000000000000000', text_hash: '0'.repeat(64) },
       { ...base, item_id: 'g_e0000000000000000000000000000000', result_json: { translation_zh: '', labels: [] } },
     ];
-    const layer = buildGrammarLayer(bodyOne, rows, 'grammar-v1');
+    const layer = buildGrammarLayer(bodyOne, rows, GRAMMAR_PARSER.parserVersion);
     expect(layer.items.map((item) => item.item_id)).toEqual([base.item_id]);
     expect(layer.stale_item_count).toBe(4);
     expect(layer.version).toBe(1);
-    expect(layer.parser_version).toBe('grammar-v1');
+    expect(layer.parser_version).toBe(GRAMMAR_PARSER.parserVersion);
   });
 
   it('有效项按 anchor 起点阅读顺序排序', () => {
@@ -202,7 +253,7 @@ describe('buildGrammarLayer', () => {
       text_hash: sha256Hex('It is happy.'),
       result_json: { translation_zh: '它很快乐。', labels: [{ tag: '主语', start: 0, end: 2 }] },
     };
-    const layer = buildGrammarLayer(bodyTwo, [second, base], 'grammar-v1');
+    const layer = buildGrammarLayer(bodyTwo, [second, base], GRAMMAR_PARSER.parserVersion);
     expect(layer.items.map((item) => item.anchor.start.sentence_idx)).toEqual([0, 1]);
     expect(layer.stale_item_count).toBe(0);
   });

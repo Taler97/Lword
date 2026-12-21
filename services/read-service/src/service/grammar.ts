@@ -15,7 +15,11 @@ import {
   type GrammarLayer,
   type GrammarResult,
 } from '../domain/grammar.js';
-import { GRAMMAR_PARSER } from '../domain/grammar-version.js';
+import {
+  GRAMMAR_PARSER,
+  buildGrammarCorrectionMessages,
+  buildGrammarMessages,
+} from '../domain/grammar-version.js';
 import { grammarParseFailed, invalidParam, notFound, tooLarge } from '../http/errors.js';
 import { ARTICLE_UID_PATTERN } from './readings.js';
 import type { Config } from '../config.js';
@@ -37,11 +41,11 @@ class RequestAbortedDuringTransaction extends Error {
   }
 }
 
-function waitForGeneration(promise: Promise<unknown>, signal: AbortSignal): Promise<unknown> {
+function waitForGeneration<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) {
     return Promise.reject(new Error('aborted'));
   }
-  return new Promise((resolve, reject) => {
+  return new Promise<T>((resolve, reject) => {
     const onAbort = (): void => {
       reject(new Error('aborted'));
     };
@@ -130,6 +134,7 @@ export class GrammarService {
     let cacheHit = false;
     let result: GrammarResult | null = null;
     let timeoutSignal: AbortSignal | null = null;
+    let attemptCount = 0;
 
     // 2. 缓存命中也要重跑严格的输出校验；坏缓存按 miss 处理并由新结果覆盖。
     const cached = await this.deps.grammar.getCache(cacheKey);
@@ -154,13 +159,39 @@ export class GrammarService {
       }
       timeoutSignal = AbortSignal.timeout(this.deps.config.grammarLlmTimeoutMs);
       const callSignal = AbortSignal.any([requestSignal, timeoutSignal]);
-      let rawOutput: unknown;
+      let messages = buildGrammarMessages(resolved.text);
       try {
-        rawOutput = await waitForGeneration(
-          this.deps.generator.generate(resolved.text, { signal: callSignal }),
-          callSignal,
-        );
-        result = validateGeneratedResult(rawOutput, resolved.text);
+        for (let attempt = 1; attempt <= 2; attempt += 1) {
+          attemptCount = attempt;
+          const content = await waitForGeneration(
+            this.deps.generator.generate(messages, { signal: callSignal }),
+            callSignal,
+          );
+          if (callSignal.aborted) {
+            break;
+          }
+          if (content.trim().length === 0) {
+            throw new Error('grammar LLM returned no message content');
+          }
+          try {
+            const candidate: unknown = JSON.parse(content);
+            result = validateGeneratedResult(candidate, resolved.text);
+            break;
+          } catch (error) {
+            const isJsonError = error instanceof SyntaxError;
+            if (!isJsonError && !(error instanceof GrammarValidationError)) {
+              throw error;
+            }
+            if (attempt === 2) {
+              throw error;
+            }
+            messages = buildGrammarCorrectionMessages(
+              resolved.text,
+              content,
+              isJsonError ? '不是合法 JSON' : (error as GrammarValidationError).message,
+            );
+          }
+        }
       } catch (error) {
         this.logger.warn(
           {
@@ -168,6 +199,7 @@ export class GrammarService {
             text_hash_prefix: textHash.slice(0, 12),
             cache_hit: false,
             duration_ms: Date.now() - startedAt,
+            attempt_count: attemptCount,
             error_name: error instanceof Error ? error.name : 'unknown',
           },
           'grammar generation failed',
@@ -177,6 +209,9 @@ export class GrammarService {
 
       if (requestSignal.aborted || callSignal.aborted) {
         throw grammarParseFailed('grammar parse aborted');
+      }
+      if (result === null) {
+        throw grammarParseFailed();
       }
 
       // 共享文本缓存不在用户事务内；先写合法缓存，再写用户 L2。
@@ -231,6 +266,7 @@ export class GrammarService {
         parser_version: parserVersion,
         text_hash_prefix: textHash.slice(0, 12),
         cache_hit: cacheHit,
+        attempt_count: attemptCount,
         duration_ms: Date.now() - startedAt,
         item_id: itemId,
       },

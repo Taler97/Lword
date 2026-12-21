@@ -15,8 +15,10 @@ const EnvSchema = z.object({
   SERVICE_CLIENT_SECRET: z.string().min(1).optional(),
   WORD_TIMEOUT_MS: z.coerce.number().int().min(100).default(2000),
   SRS_TIMEOUT_MS: z.coerce.number().int().min(100).default(3000),
-  /** 语法拆分固定绑定 deepseek-chat（见 domain/grammar-version.ts），模型 ID 不走环境变量。 */
-  GRAMMAR_LLM_BASE_URL: z.string().url().default('https://api.deepseek.com'),
+  /** 语法拆分固定绑定 qwen3.8-flash（见 domain/grammar-version.ts），模型 ID 不走环境变量。 */
+  GRAMMAR_LLM_BASE_URL: z.string().url().default(
+    'https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1',
+  ),
   GRAMMAR_LLM_API_KEY: z.string().min(1).optional(),
   GRAMMAR_LLM_TIMEOUT_MS: z.coerce.number().int().min(100).max(23_000).default(20_000),
   READING_WPM: z.coerce.number().int().min(50).max(400).default(130),

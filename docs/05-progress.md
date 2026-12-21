@@ -1,4 +1,4 @@
-> 最后更新：2026-12-20 16:50 CST（§1.26 read-service 语法 parse 的 LLM 调用链已用 mock 返回 + 临时真库 + 真浏览器渲染验证通过，顺带修复 Fastify `request.signal` 误中止正常请求并补 2 条 HTTP 生命周期回归测试；未调用真实 DeepSeek，实现 PR 待评审；§1.25 学习入口频段轻量读取方案 A 已实现并通过隔离性能验收与真实 E2E，未部署、实现 PR 待评审合入；§1.24 统一学习流程 v3 已上线并完成真实 E2E；PR #92 合 47b0233、前端 PR #1 合 fe8c18f；上线瞬态缺 #89 的 stage CHECK 已 13:21 热修，仓库前向 migration 待补 PR；§1.23 为上线前实现验证；§1.22 设计 PR #91 合 f37bc6b；§1.21 #90 已随 v3 上线；§1.20 #89 的旧新词秒了已由 v3 取代；§1.19 srs v2 历史）｜维护：两人共同
+> 最后更新：2026-12-21 20:45 CST（§1.28 read-service 语法解析 Qwen3.8-Flash（grammar-v2）实现已本地验证，PR 待评审、未部署；§1.27 语法解析切 Qwen3.8-Flash 设计；§1.26 read-service 语法 parse 的 LLM 调用链已用 mock 返回 + 临时真库 + 真浏览器渲染验证通过，顺带修复 Fastify `request.signal` 误中止正常请求并补 2 条 HTTP 生命周期回归测试；未调用真实 DeepSeek，实现 PR 待评审；§1.25 学习入口频段轻量读取方案 A 已实现并通过隔离性能验收与真实 E2E，未部署、实现 PR 待评审合入；§1.24 统一学习流程 v3 已上线并完成真实 E2E；PR #92 合 47b0233、前端 PR #1 合 fe8c18f；上线瞬态缺 #89 的 stage CHECK 已 13:21 热修，仓库前向 migration 待补 PR；§1.23 为上线前实现验证；§1.22 设计 PR #91 合 f37bc6b；§1.21 #90 已随 v3 上线；§1.20 #89 的旧新词秒了已由 v3 取代；§1.19 srs v2 历史）｜维护：两人共同
 
 > **唯一事实来源。** 每次 PR 顺手改自己那一行，review 时进度自动同步，不用开会问"你做到哪了"。
 
@@ -24,7 +24,7 @@
 | word-service | B | ✅ | ✅ 4 表（v2 重建） | ✅ 17,178 词 / 8 词书 / 71,434 例句 / 21,723 关系 / 3,713 词素 | ✅ TS/Fastify/Kysely：详情/搜索/内部接口 + EdDSA/JWKS + service scope + 统一信封；59 passed / 8 skipped（67 用例） | ✅ 已部署并与 srs 真实抽词/查词联通；网关 `/words/*` | ✅ B 机 systemd（`word-service.service`，127.0.0.1:3002，网关 `/words/*`；见 §1.9） | B |
 | srs-service | A | ✅ | ✅ baseline 10 表（v3：8 业务 + 2 回滚快照；2026-12-19 已应用 202612190800，B 机 10 表；stage CHECK 已热修，回补 migration 待 PR） | ✅ 8 本书（v2 装载） | ✅ 统一学习流程 v3 已上线（2026-12-19）：三选一/计时、answer→detail→next、永久退出 + GET 秒杀名单、compute-batch 同批结算与午夜 sweeper；生产 E2E 见 §1.24 | ✅ v3 线上可用（§1.24）；旧 learn-complete/grade/quick-known POST 已退役 | ✅ B 机 systemd（srs-service.service，127.0.0.1:8003，网关 /srs/*；见 §1.8/§1.9/§1.13、§1.19）；2026-12-18 v2、2026-12-19 13:12 CST v3 已上线（§1.24） | A |
 | train-service | A | ✅ | ✅ 3 表 | ✅ `fsrs_params_universal` v1（FSRS-6 / 21 权重） | ✅ FSRS-6 + compute/params + compute-batch、switch/import + EdDSA 服务鉴权；156 passed / 7 skipped（无库），compute-batch 严格参数快照 fail-closed；2026-12-19 已随 v3 上线（§1.24） | ✅ compute-batch 已随 v3 上线（§1.24）；真实复习提交触发 compute 并推进间隔；写入接口生产已关闭（403/40005） | ✅ B 机 systemd（`train-service.service`，127.0.0.1:8005；仅回环，不经网关；见 §1.9） | A |
-| read-service | B | ✅ | ✅ 5 表（`articles` 加 `author`/`source_url`/`license`；新增 `grammar_parse_cache`、`user_article_grammar_items`，baseline/migration 已回放） | ✅ 55 篇公版文章（4 级） | ✅ TS/Fastify/Kysely：8 P0 接口 + 3 条 L2 语法接口 + EdDSA/JWKS + service token + 统一信封/降级；132 passed / 11 skipped（无真库 143 用例；设 READ_TEST_DATABASE_URL 后 143 passed），typecheck/build 通过；语法 parse 的 LLM 调用链已有 mock 真库验证（§1.26）；阅读画布与语法前端在 `apps/reader` | ✅ 8/8 接口真实可用；生词本改走 srs internal add 并经网关验收（69/69，§1.13；D2/D6 不进入复习队列，原始 P0 第2条仍不称全通过）。语法拆分与阅读画布 2026-12-18 已上线并做浏览器验收；语法 parse 因未配置 LLM key 尚待真实验收（§1.19）；mock LLM 调用链已验（§1.26） | ✅ B 机 systemd（`read-service.service`，127.0.0.1:3003，网关 `/read/*`；旧 8010 实例已替换；见 §1.9/§1.13；§1.16 新版本 2026-12-18 已上线（§1.19）） | B |
+| read-service | B | ✅ | ✅ 5 表（`articles` 加 `author`/`source_url`/`license`；新增 `grammar_parse_cache`、`user_article_grammar_items`，baseline/migration 已回放） | ✅ 55 篇公版文章（4 级） | ✅ TS/Fastify/Kysely：8 P0 接口 + 3 条 L2 语法接口 + EdDSA/JWKS + service token + 统一信封/降级；139 passed / 12 skipped（无真库 151 用例；设 READ_TEST_DATABASE_URL 后 151 passed），typecheck/build 通过；语法 parse 已适配 Qwen3.8-Flash（grammar-v2，§1.28），mock 调用链已验（§1.26）；阅读画布与语法前端在 `apps/reader` | ✅ 8/8 接口真实可用；生词本改走 srs internal add 并经网关验收（69/69，§1.13；D2/D6 不进入复习队列，原始 P0 第2条仍不称全通过）。语法拆分与阅读画布 2026-12-18 已上线并做浏览器验收；语法 parse 于 2026-12-21 已适配千问 Qwen3.8-Flash（grammar-v2，§1.28），待部署与真实解析验收；此前 mock LLM 调用链已验（§1.26） | ✅ B 机 systemd（`read-service.service`，127.0.0.1:3003，网关 `/read/*`；旧 8010 实例已替换；见 §1.9/§1.13；§1.16 新版本 2026-12-18 已上线（§1.19）） | B |
 | stats-service | A | ✅ P0 设计已合并（[设计稿](../services/stats-service/design/stats-service-设计稿.md)；docs/02 §7 字段级定义） | ✅ 1 表（P0 不读不写，见 docs/03 §6） | — | ✅ Python 3.12 / FastAPI + asyncpg：日指标/streak 改读 SRS v2 `study_attempts` 导出，121 passed（含 v3 first_recall easy、缺当前状态口径），已随统一 v3 上线（§1.24） | ✅ v3 统计口径已生效（§1.24）；stats client 已改为 `srs:attempts:export`（1 行 UPDATE，2026-12-18） | ✅ B 机 systemd（`stats-service.service`，127.0.0.1:8004，网关 `/stats/*`；见 §1.10）；2026-12-18 v2、2026-12-19 v3 已上线（§1.24） | A |
 
 > 负责人按 [04-dev-handbook.md](04-dev-handbook.md) 第 1 节填的 A/B 代号，**请两位确认后替换成名字**。
@@ -294,6 +294,17 @@
 - **端到端发现并修复**：Fastify 5.12.x 的 `request.signal` 会在正常请求体读完后随 IncomingMessage close 一起 abort，原先延迟的 parse 被误当客户端断开而 502/90004。`grammar/parse` 改用 `reply.raw` close + `writableFinished === false` 构造 disconnect signal，并保留路由内 25 秒 AbortController 超时；新增 2 条真实 HTTP 生命周期回归（正常延迟响应仍 200；真正客户端断开后 signal abort 且不写 cache / L2）。
 - **证据**：`npm run typecheck` 通过；`READ_TEST_DATABASE_URL` 指向本地 SSH tunnel 的临时库时，`npx vitest run` **14 files / 143 passed**；不设该变量 **132 passed / 11 skipped**。测试自建并删除 `read_grammar_it_test`；结束时只读核对 `svc_read` 生产表的 cache/items 仍为 0/0、articles 55，与基线一致；未写入生产表。
 - **边界**：验证的是 mock 返回下的调用链、真实持久化与前端渲染，不等于真实 DeepSeek 的质量/可用性验收；待实现 PR 评审合入，真实 LLM 验收仍需配置 key。
+
+### 1.27 语法解析切换 Qwen3.8-Flash 设计（2026-12-21，仅文档，待评审）
+
+- **设计稿**：新增 [read-service 语法解析 Qwen 适配设计稿](../services/read-service/design/语法解析-Qwen适配设计稿.md)（待评审）。推荐 `qwen3.8-flash` + 正文词边界提示 + 关闭 thinking + 最多一次输出纠错，`parserVersion` 升为 `grammar-v2`；模型调用最多 2 次，共享 20s 预算。**仅文档**：不改代码、契约、DDL 或部署；回滚与验收见设计稿 §4–§5。同日用户指示先实现，见 §1.28。
+
+### 1.28 阅读语法 parse 适配千问 Qwen3.8-Flash（2026-12-21，实现 PR 待评审，未部署）
+
+- **依据**：[Qwen 适配设计稿](../services/read-service/design/语法解析-Qwen适配设计稿.md)（设计 PR #99 待评审；按用户 2026-12-21“先做吧”先实现）。栈式实现 PR 的 base 为 `docs/read-grammar-qwen-adapter`，合并顺序 **#99 → 本 PR**。只改 read-service 的代码、测试、示例和文档，不新增依赖，不改 API 形状、前端或数据库。
+- **实现**：`GRAMMAR_PARSER` 为 `grammar-v2 / prompt-v2 / schema-v1 / qwen3.8-flash`；`GRAMMAR_LLM_BASE_URL` 默认改为千问 AI 平台北京兼容地址，模型仍不走环境变量。首次 user 消息附原文、词元 UTF-16 下标表和可用边界整数；请求带 `enable_thinking:false`、`temperature:0`、强制 `response_format:json_object`。`GrammarGenerator` 接收 `GrammarMessage[]` 并返回 content 原文；service 只在 2xx 非空输出不是合法 JSON 或未通过校验时追加 assistant 首答 + user 校验错误再调一次，合计最多 2 次、共享 20s deadline；传输错误/超时/abort/无 content 不重试。日志加 `attempt_count`，不记正文和 key。
+- **测试**：`typecheck` 通过、`build` 通过（dist 52 文件）；无真库 **139 passed / 12 skipped**；用本地一次性 PostgreSQL 19 临时库（回放 baseline，结束即删）全量 **14 files / 151 passed**。覆盖版本常量、词元/边界（弯引号、缩写、标点）、首次/纠错消息、JSON 与校验失败各一次纠错、共享 deadline、四类非法输出两次后 502 不写库、首次非法第二次合法只缓存最终结果。
+- **边界**：未部署 B 机、未调用真实千问；不改数据库与契约形状。真实解析验收与回滚见设计稿 §4–§5。
 
 ## 4. 基础设施
 

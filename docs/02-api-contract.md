@@ -503,7 +503,7 @@ srs 在每个**当日计划**的正常答案待结时以一批调用一次；不
 | GET | `/readyz` | 就绪，含一次 DB ping | 运维 | ✅ |
 | POST | `/articles/import` | 粘贴文本导入 | P1 | ⬜ |
 | GET | `/articles/{article_uid}/grammar` | 取语法拆分整层（L2） | P2 | ✅ 2026-12-18 已部署 |
-| POST | `/articles/{article_uid}/grammar/parse` | 对当前整句 / 整段选区调 LLM 拆分并替换相交旧项 | P2 | ⚠️ 2026-12-18 已部署；未配置 LLM key，当前 502/90004；2026-12-20 已用 mock LLM + 临时真库验证调用链，待真实解析验收 |
+| POST | `/articles/{article_uid}/grammar/parse` | 对当前整句 / 整段选区调 LLM 拆分并替换相交旧项 | P2 | ⚠️ 2026-12-18 已部署 grammar-v1；2026-12-21 已实现 grammar-v2 千问适配，待部署与真实解析验收 |
 | DELETE | `/articles/{article_uid}/grammar/items/{item_id}` | 删除一条 L2 拆分（幂等） | P2 | ✅ 2026-12-18 已部署 |
 
 **鉴权**：除 `/healthz`、`/readyz` 外全部要求 `Authorization: Bearer <user access token>`
@@ -796,7 +796,7 @@ word-service 不可用或超时 → `502` + `90003`（**本端点不降级**：�
 ```json
 {
   "version": 1,
-  "parser_version": "grammar-v1",
+  "parser_version": "grammar-v2",
   "items": [
     {
       "item_id": "g_0123456789abcdef0123456789abcdef",
@@ -805,7 +805,7 @@ word-service 不可用或超时 → `502` + `90003`（**本端点不降级**：�
         "end": { "para_idx": 0, "sentence_idx": 0, "offset": 18 }
       },
       "text_hash": "64-lowercase-hex-sha256",
-      "parser_version": "grammar-v1",
+      "parser_version": "grammar-v2",
       "translation_zh": "狗跑得很快。",
       "labels": [{ "tag": "主语", "start": 0, "end": 3 }]
     }
@@ -817,7 +817,7 @@ word-service 不可用或超时 → `502` + `90003`（**本端点不降级**：�
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `version` | int | 层结构版本，固定 `1` |
-| `parser_version` | string | 当前解析器版本（当前 `grammar-v1`）；与词表、输出结构、prompt、模型绑定 |
+| `parser_version` | string | 当前解析器版本（当前 `grammar-v2`）；与词表、输出结构、prompt、模型绑定（模型为 `qwen3.8-flash`） |
 | `items` | array | 当前有效的 L2 项，按 `(anchor.start, anchor.end, item_id)` 升序 |
 | `items[].item_id` | string | 服务端生成，`g_` + 32 位小写 hex；对外不暴露数据库自增 `id` |
 | `items[].anchor` | 坐标 | 规范化后的选区（字段同上） |
@@ -837,15 +837,19 @@ word-service 不可用或超时 → `502` + `90003`（**本端点不降级**：�
   一致且结果仍通过校验的行进入 `items`；其他行只计入 `stale_item_count`。GET 不调模型、不写库。
   前端只看 `stale_item_count > 0` 提示重新拆分，不自行校验 hash。
 - POST 的共享缓存按 `(text_hash, parser_version)` 跨用户复用且无过期时间；命中合法缓存不调模型，坏缓存按未命中
-  处理并由合法新结果覆盖。未命中时使用 OpenAI 兼容 Chat Completions、固定 `deepseek-chat`，强制
-  `response_format: {"type":"json_object"}`，只发送静态 system prompt 和本次 `text`；一次请求最多调用一次，
-  不自动重试，不流式。LLM 超时 / 非 2xx / 无合法 JSON / 输出校验失败 → `502` + `90004`，不写 L2。
+  处理并由合法新结果覆盖。未命中时使用 OpenAI 兼容 Chat Completions、固定 `qwen3.8-flash`（`grammar-v2`），
+  请求带 `enable_thinking: false`、`temperature: 0`、强制 `response_format: {"type":"json_object"}`；只发送静态
+  system prompt 和本次 `text` 派生的 user 消息（原文、词元下标与可用边界整数；不带全文、用户信息或历史）。
+  首次 2xx 且 content 非空时最多调用一次模型；仅当 content 不是合法 JSON 或未通过输出校验时，追加首次原文
+  （assistant）与校验错误（user）再调用一次，合计最多 2 次，两次共享同一 20 秒 deadline 且不重置。非 2xx、缺
+  key、网络错误、超时、请求中止、无 content 均不重试，也不流式；两次仍失败 → `502` + `90004`，不写 L2。
 - 写 L2 时，服务端在同一用户 × 文章的事务内重新读取正文并校验 anchor；重新验证失败、请求已中止均不写
   L2。成功时删除该用户 × 文章下所有与新区间相交的旧项（含旧解析器版本），保留不相交项，再插入新项。
   共享合法缓存可能已在 L2 事务失败前写入，这是文本级可复用结果，不属于用户数据。不同用户的项互不可见。
 - DELETE 只匹配 `user_id + article_id + item_id`；item 不存在或不属于当前用户时同样返回 `200` 与当前整层，
   不泄露是否存在。删除不碰共享缓存、L1 画布与正文，也不改变 `canvas_version`。
-- 超时：LLM 默认 20 秒（`GRAMMAR_LLM_TIMEOUT_MS`，允许 100–23000ms）；parse 路由处理器上限 25 秒。
+- 超时：一次 parse 的 LLM 调用总预算默认 20 秒（`GRAMMAR_LLM_TIMEOUT_MS`，允许 100–23000ms；最多两次调用共享
+  同一 deadline 与 `AbortSignal`，纠错不重置预算）；parse 路由处理器上限 25 秒。
   任一超时或请求中止按 `502` + `90004` 返回（若连接仍可写）。网关 `/read/` 超时保持 30 秒。
 
 ### 6.9 未实现端点（P1）

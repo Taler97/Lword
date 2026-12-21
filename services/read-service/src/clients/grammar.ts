@@ -1,9 +1,9 @@
 import type { Config } from '../config.js';
-import { GRAMMAR_PARSER, GRAMMAR_SYSTEM_PROMPT } from '../domain/grammar-version.js';
+import { GRAMMAR_PARSER, type GrammarMessage } from '../domain/grammar-version.js';
 
 export interface GrammarGenerator {
-  /** 只发本次 text + 静态 system prompt；最多一次调用，不自动重试。 */
-  generate(text: string, options: { signal: AbortSignal }): Promise<unknown>;
+  /** 发送完整消息数组并返回原始 message.content；是否/如何重试由 service 决定。 */
+  generate(messages: GrammarMessage[], options: { signal: AbortSignal }): Promise<string>;
 }
 
 type GrammarConfig = Pick<Config, 'grammarLlmBaseUrl' | 'grammarLlmApiKey' | 'grammarLlmTimeoutMs'>;
@@ -13,13 +13,13 @@ type ChatCompletionResponse = {
 };
 
 /**
- * DeepSeek OpenAI-compatible Chat Completions 适配器（Node 22 内置 fetch，不引 SDK）。
- * 强制 JSON 模式：每次请求都带 response_format: {type: "json_object"}。
+ * 千问 OpenAI-compatible Chat Completions 适配器（Node 22 内置 fetch，不引 SDK）。
+ * 强制 JSON 模式并关闭 thinking；只返回 content 原文，校验由 service 负责。
  */
 export class HttpGrammarGenerator implements GrammarGenerator {
   constructor(private readonly config: GrammarConfig) {}
 
-  async generate(text: string, options: { signal: AbortSignal }): Promise<unknown> {
+  async generate(messages: GrammarMessage[], options: { signal: AbortSignal }): Promise<string> {
     if (!this.config.grammarLlmApiKey) {
       throw new Error('GRAMMAR_LLM_API_KEY is not configured');
     }
@@ -35,10 +35,8 @@ export class HttpGrammarGenerator implements GrammarGenerator {
       },
       body: JSON.stringify({
         model: GRAMMAR_PARSER.modelId,
-        messages: [
-          { role: 'system', content: GRAMMAR_SYSTEM_PROMPT },
-          { role: 'user', content: text },
-        ],
+        messages,
+        enable_thinking: false,
         temperature: 0,
         response_format: { type: 'json_object' },
       }),
@@ -55,6 +53,6 @@ export class HttpGrammarGenerator implements GrammarGenerator {
     if (typeof content !== 'string' || content.trim().length === 0) {
       throw new Error('grammar LLM returned no message content');
     }
-    return JSON.parse(content) as unknown;
+    return content;
   }
 }

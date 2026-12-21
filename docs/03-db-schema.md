@@ -279,7 +279,7 @@ article_id, user_id, started_at, finished_at, lookup_count, new_word_rate_snapsh
 | 列 | 类型 | 说明 |
 |---|---|---|
 | text_hash | varchar(64) | `text` 的 SHA-256 小写 hex；与 `parser_version` 组成复合 PK |
-| parser_version | varchar(64) | 解析器 / 词表 / prompt / 结构 / 模型版本，当前 `grammar-v1` |
+| parser_version | varchar(64) | 解析器 / 词表 / prompt / 结构 / 模型版本，当前 `grammar-v2` |
 | result_json | jsonb | object；规范化后的 `{translation_zh, labels}` |
 | created_at | timestamp without time zone | 默认 `now()`；无过期时间 |
 
