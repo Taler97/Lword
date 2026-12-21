@@ -53,10 +53,27 @@ const wholeParagraphText = 'The dog runs fast. It is happy. Really.';
 const wholeParagraphAnchor: GrammarAnchor = { start: pos(0, 0, 0), end: pos(0, 2, 8) };
 const VALID_OUTPUT: GrammarResult = {
   translation_zh: '  狗跑得快。 ',
-  labels: [
-    { tag: '谓语', start: 8, end: 18 },
-    { tag: '主语', start: 0, end: 7 },
-  ],
+  structure: {
+    trunk: [
+      { start: 0, end: 17 },
+      { start: 19, end: 30 },
+      { start: 32, end: 38 },
+    ],
+    predicates: [
+      { start: 8, end: 12 },
+      { start: 22, end: 24 },
+    ],
+    modifiers: [],
+  },
+};
+const NORMALIZED_OUTPUT: GrammarResult = {
+  translation_zh: '狗跑得快。',
+  structure: VALID_OUTPUT.structure,
+};
+const INVALID_TRUNK_OUTPUT = {
+  ...VALID_OUTPUT,
+  translation_zh: '狗跑得快。',
+  structure: { ...VALID_OUTPUT.structure, trunk: [] },
 };
 
 class MemoryGrammarRepository implements GrammarRepository {
@@ -258,11 +275,8 @@ describe('grammar POST parse', () => {
       anchor: wholeParagraphAnchor,
       text_hash: sha256Hex(wholeParagraphText),
       parser_version: GRAMMAR_PARSER.parserVersion,
-      translation_zh: '狗跑得快。',
-      labels: [
-        { tag: '主语', start: 0, end: 7 },
-        { tag: '谓语', start: 8, end: 18 },
-      ],
+      translation_zh: NORMALIZED_OUTPUT.translation_zh,
+      structure: NORMALIZED_OUTPUT.structure,
     });
     expect(data.items[0].item_id).toMatch(/^g_[0-9a-f]{32}$/);
     expect(generator.calls).toHaveLength(1);
@@ -345,10 +359,10 @@ describe('grammar POST parse', () => {
   it('两次模型输出都不合法 → 502 / 90004；每次恰好两次调用，不写 cache 不写 L2', async () => {
     await setup();
     const invalidOutputs: unknown[] = [
-      { translation_zh: 'x', labels: [{ tag: '从句', start: 0, end: 7 }] },
-      { translation_zh: 'x', labels: [{ tag: '主语', start: 1, end: 3 }] },
-      { translation_zh: '', labels: [] },
-      { translation_zh: 'x', labels: [], extra: true },
+      { translation_zh: 'x', labels: [] },
+      { ...VALID_OUTPUT, translation_zh: '' },
+      { ...VALID_OUTPUT, extra: true },
+      INVALID_TRUNK_OUTPUT,
     ];
     for (const output of invalidOutputs) {
       generator.output = output;
@@ -373,10 +387,7 @@ describe('grammar POST parse', () => {
 
   it('首次校验失败后恰好纠错一次：带 assistant 原文与校验错误，最终 200 且只缓存最终结果', async () => {
     await setup();
-    const invalid = {
-      translation_zh: '狗跑得快。',
-      labels: [{ tag: '从句', start: 0, end: 7 }],
-    };
+    const invalid = INVALID_TRUNK_OUTPUT;
     generator.outputs = [invalid, VALID_OUTPUT];
     const response = await app.inject({
       method: 'POST',
@@ -392,7 +403,7 @@ describe('grammar POST parse', () => {
       buildGrammarCorrectionMessages(
         wholeParagraphText,
         JSON.stringify(invalid),
-        'label tag is not in the closed grammar vocabulary',
+        'structure.trunk must contain at least one span',
       ),
     );
     expect(retryMessages[2]).toEqual({ role: 'assistant', content: JSON.stringify(invalid) });
@@ -477,10 +488,7 @@ describe('grammar POST parse', () => {
 
   it('纠错重试共享同一个 deadline：首次慢输出失败后，第二次不重置超时', async () => {
     await setup({ grammarLlmTimeoutMs: 800 });
-    generator.outputs = [
-      { translation_zh: 'x', labels: [{ tag: '从句', start: 0, end: 7 }] },
-      VALID_OUTPUT,
-    ];
+    generator.outputs = [INVALID_TRUNK_OUTPUT, VALID_OUTPUT];
     generator.delayMs = 650;
     const startedAt = Date.now();
     const response = await app.inject({
@@ -502,7 +510,7 @@ describe('grammar POST parse', () => {
   it('坏缓存按未命中处理：重新调用模型并用合法结果覆盖，不留下坏项', async () => {
     await setup();
     const key = `${GRAMMAR_PARSER.parserVersion}:${sha256Hex(wholeParagraphText)}`;
-    grammar.cache.set(key, { translation_zh: '', labels: [] });
+    grammar.cache.set(key, { translation_zh: '', structure: VALID_OUTPUT.structure });
     const response = await app.inject({
       method: 'POST',
       url: `${BASE}/parse`,

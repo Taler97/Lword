@@ -18,7 +18,7 @@
 - 生词率计算（词元去重口径）：调 word 归一 + 调 srs 查学习状态
 - 画布阅读器：标注工具集（高亮/下划线/圈选/便签/连线/画笔）、缩放平移、自动保存、隐藏标注
 - 划词查询
-- P2：LLM 语法拆分（整句 / 整段选区，强制 JSON 输出）
+- P2：LLM 语法拆分（同段整句 / 整段选区，grammar-v3 显式主干 / 谓语 / 修饰挂载结构，强制 JSON 输出）
 - P1：句子/短语翻译
 
 ## 不做
@@ -45,7 +45,7 @@
 | `src/service/readings.ts` | 编排层：正文解析缓存、states 视图缓存、生词率计算、降级标记、画布快照 |
 | `src/service/grammar.ts` | 语法编排：选区校验、共享缓存、模型调用与最多一次输出纠错、L2 事务写入、幂等删除 |
 | `src/domain/body.ts` | 纯函数：`parseBody`、`distinctLemmas`、`countOccurrences`、`wordCount` |
-| `src/domain/grammar.ts` | 纯函数：选区解析、hash、输出校验、封闭标签词表与整层投影 |
+| `src/domain/grammar.ts` | 纯函数：选区解析、hash、grammar-v3 `structure` 严格校验（主干 / 谓语 / 修饰与一层挂载）、封闭标签词表与整层投影 |
 | `src/domain/grammar-version.ts` | 解析器版本 / prompt / schema / 模型绑定与静态 prompt |
 | `src/domain/rate.ts` | 纯函数：生词率口径、可读性分级、舒适带、两种排序（推荐 / 最新） |
 | `src/domain/canvas.ts` | 纯函数：标注 JSON v1 校验（range 越界、画笔最少两点、便签必须有字、条数与体积上限） |
@@ -106,8 +106,9 @@
 
 `src/config.ts` 对非法数字/超时 fail-fast；缺 `AUTH_JWKS_URL` 表现为受保护路由 401；缺 client 凭据时无法换 service token，相关下游调用报错（不伪造数据）。
 
-## 验证状态（2026-12-21）
+## 验证状态（2026-12-22）
 
+- **2026-12-22 语法结构 grammar-v3 后端**：`GRAMMAR_PARSER` 为 `grammar-v3 / prompt-v3 / schema-v2 / qwen3.8-flash`。模型根对象改为 `{translation_zh, structure}`；`structure` 含按阅读顺序的 `trunk`、`predicates` 和 `modifiers`。每个 modifier 有 `tag`、一层 `attach_to`（必须完全落在一个 trunk span 内；不支持嵌套挂载），状语从句可带 9 值 `logic` 或省略。校验覆盖数组/修饰互不重叠、谓语被包含、词元边界、全部英文词元被主干或 modifier 覆盖、严格字段集与 200 项上限，并按阅读顺序规范化。旧 labels 形状拒收，非法结果继续走「最多一次纠错 → 502 / 90004、不落库」；旧 v2 行靠 parser_version 淘汰、只计 stale，无需 DDL 或数据迁移。`typecheck`、`build` 通过；`test/unit/grammar.test.ts` 20 passed、`test/contract/grammar.test.ts` 20 passed；全量 `npm test` 无真库 **145 passed / 12 skipped**，临时 PostgreSQL 真库（baseline 回放，结束即删）**14 files / 157 passed**。未部署，未调用真实模型。
 - **2026-12-21 语法解析 Qwen3.8-Flash（grammar-v2）**：`GrammarGenerator` 改 messages 入参并返回 content 原文；首次请求带词元下标与可用边界、`enable_thinking:false`；仅 JSON 解析 / 输出校验失败时最多追加一次纠错，两次共享 20s deadline。`typecheck` 通过；无真库 **139 passed / 12 skipped**；设置 `READ_TEST_DATABASE_URL` 指向一次性 PostgreSQL 19 临时库（baseline 回放，结束即删）时 **14 files / 151 passed**。真实千问调用待部署后验收。
 - **2026-12-20 语法 parse 的 LLM 调用链（mock）**：新增 [grammar-llm-mock.test.ts](test/integration/grammar-llm-mock.test.ts)，以本地 `node:http` mock Chat Completions，把真实 Fastify / GrammarService / HttpGrammarGenerator / Kysely 以及（设 `READ_TEST_DATABASE_URL` 时）临时 PostgreSQL 的缓存与 L2 串起来。覆盖成功 parse / 缓存命中 / GET 回读 / DELETE 后再 parse，以及非 JSON、非法输出、上游 500、超时、缺 key 的 502/90004 且不写库。设真库变量时全套 **143 passed（14 files）**，不设时 **132 passed / 11 skipped**；`npm run typecheck` 通过。另用 `a_000051`《The Happy Prince》第 1 段第 1 句（248 字符）做一次性真浏览器端到端补验（mock Chat Completions → 真 Fastify / 临时 PostgreSQL → Vite → Chromium）：翻译卡与 24 个标签、L2 overlay 渲染，点「宾语从句」仅该标签高亮，刷新后回读保留且 LLM 仍只 1 次。该补验发现 Fastify 5.12.x 的 `request.signal` 会在正常请求体读完后误 abort；parse 路由已改用自己的 response close signal 与 25s 超时定时器，并补 2 条真实 HTTP 生命周期回归测试（正常延迟响应仍 200；客户端断开 signal abort 且不写库）。**不调用真实 DeepSeek**（B 机仍无 key），真实解析待配置后再验。
 - **2026-12-17 语法拆分**：`vitest` **113 passed / 6 skipped（共 119）**，unit + contract 全过、无真库环境变量时
@@ -120,7 +121,7 @@
 
 ## 已知限制
 
-- `articles/import`（P1）与整层句子/短语翻译未实现；语法拆分（grammar-v2）只接受同段整句或整段，不支持任意连续两句或跨段。
+- `articles/import`（P1）与整层句子/短语翻译未实现；语法拆分（grammar-v3）仍只接受同段整句或整段，不支持任意连续两句或跨段。
 - 语法缓存按 `(text_hash, parser_version)` 全局复用、无过期；L2 按用户 × 文章隔离，只存 L2，不自动收集/划线，也不影响 FSRS。
 - `lookup` 以 word-service `/words/internal/normalize` 判 `found`；`matched` 是数组、`ambiguous` 是布尔；未收录返回 200 + `found=false`。
 - `srs` states 返回 `word_id` 与 `last_result`（v2 字符串）；word/srs 失败按设计映射/降级，不本地兜底。
@@ -134,6 +135,7 @@
 **关键设计**：`articles.body_json` 预切好段落→句子→词 token，画布标注的 `range` 引用 `para_idx + char_start/end`，不存像素坐标，跨设备缩放仍能定位原文。`user_article_canvases` 整列 JSON 覆盖写，用 `canvas_version` 乐观锁。
 
 语法拆分（L2）的 anchor 引用正文坐标，`grammar_parse_cache` 是跨用户文本级缓存，`user_article_grammar_items` 存每用户结果。POST 用用户×文章 advisory transaction lock 串行化，并删除所有与新区间相交的旧项后插入；DELETE 不改变 `canvas_version`。
+grammar-v3 的 `structure` 显式给出主干块、谓语动词和带 `attach_to` 的修饰（以及可选 `logic`）；挂载目前只支持一层，`attach_to` 必须落在一个主干 span 内。
 
 **约束**：加生词本只能调 srs-service 内部接口 `/srs/internal/notebook/add`（service token + `srs:notebook:write`，见 [srs 生词本设计稿](../srs-service/design/srs-notebook-设计稿.md)），绝不能直写 srs 的表。
 

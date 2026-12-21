@@ -50,7 +50,7 @@ async function listen(
 
 describe('HttpGrammarGenerator (Qwen JSON mode)', () => {
   it('请求带 enable_thinking:false、response_format:json_object、固定模型和原样消息，并返回 content 原文', async () => {
-    const content = JSON.stringify({ translation_zh: '狗跑得快。', labels: [] });
+    const content = JSON.stringify({ translation_zh: '狗跑得快。', structure: { trunk: [{ start: 0, end: 17 }], predicates: [{ start: 8, end: 12 }], modifiers: [] } });
     const baseUrl = await listen(() => ({
       status: 200,
       body: {

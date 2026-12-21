@@ -71,17 +71,33 @@ const WHOLE_TEXT = 'The dog runs fast. It is happy. Really.';
 const WHOLE_ANCHOR: GrammarAnchor = { start: pos(0, 0, 0), end: pos(0, 2, 8) };
 const MOCK_OUTPUT: GrammarResult = {
   translation_zh: '  狗跑得快。 ',
-  labels: [
-    { tag: '谓语', start: 8, end: 18 },
-    { tag: '主语', start: 0, end: 7 },
-  ],
+  structure: {
+    trunk: [
+      { start: 32, end: 38 },
+      { start: 0, end: 17 },
+      { start: 19, end: 30 },
+    ],
+    predicates: [
+      { start: 22, end: 24 },
+      { start: 8, end: 12 },
+    ],
+    modifiers: [],
+  },
 };
-const NORMALIZED_OUTPUT = {
+const NORMALIZED_OUTPUT: GrammarResult = {
   translation_zh: '狗跑得快。',
-  labels: [
-    { tag: '主语', start: 0, end: 7 },
-    { tag: '谓语', start: 8, end: 18 },
-  ],
+  structure: {
+    trunk: [
+      { start: 0, end: 17 },
+      { start: 19, end: 30 },
+      { start: 32, end: 38 },
+    ],
+    predicates: [
+      { start: 8, end: 12 },
+      { start: 22, end: 24 },
+    ],
+    modifiers: [],
+  },
 };
 
 type CapturedRequest = {
@@ -263,7 +279,7 @@ describe.skipIf(!databaseUrl)('grammar LLM chain（真库 + mock Chat Completion
       text_hash: sha256Hex(WHOLE_TEXT),
       parser_version: GRAMMAR_PARSER.parserVersion,
       translation_zh: NORMALIZED_OUTPUT.translation_zh,
-      labels: NORMALIZED_OUTPUT.labels,
+      structure: NORMALIZED_OUTPUT.structure,
     });
 
     // 实际发出的 OpenAI-compatible 请求：地址、鉴权、模型、固定参数、prompt 与选区文本。
@@ -281,7 +297,7 @@ describe.skipIf(!databaseUrl)('grammar LLM chain（真库 + mock Chat Completion
       response_format: { type: 'json_object' },
     });
 
-    // mock 的乱序 labels + 带首尾空白的翻译已规范化，并真正落进真实 Postgres 的两张表。
+    // mock 的乱序 trunk/predicates + 带首尾空白的翻译已规范化，并真正落进真实 Postgres 的两张表。
     const cacheRows = await pool.query(
       'SELECT text_hash, parser_version, result_json FROM grammar_parse_cache',
     );
@@ -321,7 +337,7 @@ describe.skipIf(!databaseUrl)('grammar LLM chain（真库 + mock Chat Completion
     expect(cachedLayer.items).toHaveLength(1);
     expect(cachedLayer.items[0].item_id).not.toBe(item.item_id);
     expect(cachedLayer.items[0].translation_zh).toBe(NORMALIZED_OUTPUT.translation_zh);
-    expect(cachedLayer.items[0].labels).toEqual(NORMALIZED_OUTPUT.labels);
+    expect(cachedLayer.items[0].structure).toEqual(NORMALIZED_OUTPUT.structure);
     expect(llm.requests).toHaveLength(1);
     const itemsAfterHit = await pool.query('SELECT item_id FROM user_article_grammar_items');
     expect(itemsAfterHit.rows).toEqual([{ item_id: cachedLayer.items[0].item_id }]);
@@ -354,13 +370,9 @@ describe.skipIf(!databaseUrl)('grammar LLM chain（真库 + mock Chat Completion
   it('mock 两次都返回非 JSON / 不合法结构 → 502 / 90004，每次调两次模型且不落缓存或 L2', async () => {
     const contents = [
       '这不是 JSON',
-      JSON.stringify({ translation_zh: '狗跑得快。', labels: [{ tag: '从句', start: 0, end: 7 }] }),
-      JSON.stringify({ translation_zh: '', labels: [] }),
-      JSON.stringify({
-        translation_zh: '狗跑得快。',
-        labels: [{ tag: '主语', start: 0, end: 7 }],
-        extra: true,
-      }),
+      JSON.stringify({ translation_zh: '狗跑得快。', structure: { ...MOCK_OUTPUT.structure, trunk: [] } }),
+      JSON.stringify({ ...MOCK_OUTPUT, translation_zh: '' }),
+      JSON.stringify({ ...MOCK_OUTPUT, extra: true }),
     ];
     for (const content of contents) {
       llm.responder = () => ({ body: chatCompletion(content) });
@@ -377,7 +389,7 @@ describe.skipIf(!databaseUrl)('grammar LLM chain（真库 + mock Chat Completion
   it('mock 首次不合法、第二次合法 → 恰好两次调用，纠错请求带首答与校验错误，只写最终结果', async () => {
     const invalid = JSON.stringify({
       translation_zh: '狗跑得快。',
-      labels: [{ tag: '从句', start: 0, end: 7 }],
+      structure: { ...MOCK_OUTPUT.structure, trunk: [] },
     });
     llm.responder = (_request, index) => ({
       body: chatCompletion(index === 0 ? invalid : JSON.stringify(MOCK_OUTPUT)),
@@ -391,7 +403,7 @@ describe.skipIf(!databaseUrl)('grammar LLM chain（真库 + mock Chat Completion
       buildGrammarCorrectionMessages(
         WHOLE_TEXT,
         invalid,
-        'label tag is not in the closed grammar vocabulary',
+        'structure.trunk must contain at least one span',
       ),
     );
     expect(llm.requests[1].body).toMatchObject({ enable_thinking: false });
