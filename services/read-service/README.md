@@ -43,7 +43,7 @@
 | `src/http/routes/reading.ts` | 阅读前报告、实时生词率、画布 GET/PUT、划词 lookup、生词本 notebook |
 | `src/http/routes/grammar.ts` | 语法拆分整层 GET、按选区 POST 解析、单条 DELETE |
 | `src/service/readings.ts` | 编排层：正文解析缓存、states 视图缓存、生词率计算、降级标记、画布快照 |
-| `src/service/grammar.ts` | 语法编排：选区校验、共享缓存、强制 JSON 模型调用、L2 事务写入、幂等删除 |
+| `src/service/grammar.ts` | 语法编排：选区校验、共享缓存、模型调用与最多一次输出纠错、L2 事务写入、幂等删除 |
 | `src/domain/body.ts` | 纯函数：`parseBody`、`distinctLemmas`、`countOccurrences`、`wordCount` |
 | `src/domain/grammar.ts` | 纯函数：选区解析、hash、输出校验、封闭标签词表与整层投影 |
 | `src/domain/grammar-version.ts` | 解析器版本 / prompt / schema / 模型绑定与静态 prompt |
@@ -56,7 +56,7 @@
 | `src/query/grammar-repository.ts` | Kysely 语法仓储：共享结果缓存、按用户×文章事务替换相交项、幂等删除 |
 | `src/clients/word.ts` | `WordPort` + HTTP 实现：GET `/words/internal/normalize`（划词）、POST `/words/internal/batch`（预览取词，按 100 分块；service token，5xx/网络重试一次） |
 | `src/clients/srs.ts` | `SrsPort` + HTTP 实现：`/srs/internal/states/batch`（service token，numeric user_id，按 2000 分块）、`/srs/internal/notebook/add`（service token，numeric `user_id`，`source: reading`，不再透传用户 Bearer） |
-| `src/clients/grammar.ts` | OpenAI 兼容 Chat Completions 客户端，固定模型 + `response_format: {type:"json_object"}`，超时中止，不自动重试 |
+| `src/clients/grammar.ts` | 千问 OpenAI 兼容 Chat Completions 客户端，固定 `qwen3.8-flash`、`enable_thinking:false` 与 `response_format: {type:"json_object"}`，返回 content 原文，超时中止 |
 | `test/unit/` | 生词率黄金用例 1–9、正文解析、标注校验，以及鉴权与下游 HTTP 客户端单测（`auth.test.ts`、`clients.test.ts`） |
 | `test/contract/` | 应用级测试：鉴权、信封、8 条阅读接口及 3 条语法接口的成功/降级/错误路径（假 repo + 假下游，不连库）；`test/integration/` 可选真库测试 |
 | `design/阅读服务-后端设计稿.md` | 设计依据：契约、口径、缓存与降级策略、交付切片 |
@@ -77,7 +77,7 @@
 | POST | `/articles/{uid}/lookup` | 词库未收录 → 200 + `found=false`（不 404）；word 不可用 → 502 |
 | POST | `/articles/{uid}/notebook` | 部分失败：`added[]` + `failed[{word_id,code}]`，整体仍 200 |
 | GET | `/articles/{uid}/grammar` | 返回当前有效 L2 整层；旧版本 / 正文失配 / 损坏项只计入 `stale_item_count` |
-| POST | `/articles/{uid}/grammar/parse` | 只接受整句 / 整段选区；共享缓存命中不调模型；LLM / JSON / 校验失败 → 502 / `90004`，不写 L2 |
+| POST | `/articles/{uid}/grammar/parse` | 只接受整句 / 整段选区；共享缓存命中不调模型；JSON / 校验失败最多一次纠错；仍失败 → 502 / `90004`，不写 L2 |
 | DELETE | `/articles/{uid}/grammar/items/{item_id}` | 只删当前用户该文章的项；不存在或属于他人也 200（幂等），不动 L1 与缓存 |
 
 信封、错误码、`request_id` 见设计稿 §2.12–§2.13；超时与限额见下面环境变量（下游 word 2s / srs 3s，各重试 1 次）。
@@ -99,15 +99,16 @@
 | `DATABASE_POOL_MAX` / `DB_STATEMENT_TIMEOUT_MS` | `10` / `2000` | 单条 SQL 超时，避免慢查询拖住连接池 |
 | `REQUEST_TIMEOUT_MS` | `5000` | Fastify 请求超时 |
 | `RATE_LIMIT_RPS` / `CONCURRENCY_MAX` | `60` / `200` | 单实例令牌桶与并发上限；`0` = 关闭 |
-| `GRAMMAR_LLM_BASE_URL` | `https://api.deepseek.com` | OpenAI 兼容 Chat Completions 基址；生产可指向受控上游 |
+| `GRAMMAR_LLM_BASE_URL` | `https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1` | 千问 AI 平台北京 OpenAI 兼容 Chat Completions 基址；生产可指向受控上游 |
 | `GRAMMAR_LLM_API_KEY` | 可空 | LLM API key；未配时语法解析失败为 502 / `90004`（其余阅读接口可用） |
-| `GRAMMAR_LLM_TIMEOUT_MS` | `20000` | LLM 单次调用超时（100–23000ms）；parse 解析上限 25s（路由内局部 AbortController），网关 `/read/` 超时保持 30s |
+| `GRAMMAR_LLM_TIMEOUT_MS` | `20000` | 一次 parse 的 LLM 调用总预算（100–23000ms，最多两次调用共享同一 deadline）；parse 解析上限 25s（路由内局部 AbortController），网关 `/read/` 超时保持 30s |
 | `LOG_LEVEL` | `info` | |
 
 `src/config.ts` 对非法数字/超时 fail-fast；缺 `AUTH_JWKS_URL` 表现为受保护路由 401；缺 client 凭据时无法换 service token，相关下游调用报错（不伪造数据）。
 
-## 验证状态（2026-12-20）
+## 验证状态（2026-12-21）
 
+- **2026-12-21 语法解析 Qwen3.8-Flash（grammar-v2）**：`GrammarGenerator` 改 messages 入参并返回 content 原文；首次请求带词元下标与可用边界、`enable_thinking:false`；仅 JSON 解析 / 输出校验失败时最多追加一次纠错，两次共享 20s deadline。`typecheck` 通过；无真库 **139 passed / 12 skipped**；设置 `READ_TEST_DATABASE_URL` 指向一次性 PostgreSQL 19 临时库（baseline 回放，结束即删）时 **14 files / 151 passed**。真实千问调用待部署后验收。
 - **2026-12-20 语法 parse 的 LLM 调用链（mock）**：新增 [grammar-llm-mock.test.ts](test/integration/grammar-llm-mock.test.ts)，以本地 `node:http` mock Chat Completions，把真实 Fastify / GrammarService / HttpGrammarGenerator / Kysely 以及（设 `READ_TEST_DATABASE_URL` 时）临时 PostgreSQL 的缓存与 L2 串起来。覆盖成功 parse / 缓存命中 / GET 回读 / DELETE 后再 parse，以及非 JSON、非法输出、上游 500、超时、缺 key 的 502/90004 且不写库。设真库变量时全套 **143 passed（14 files）**，不设时 **132 passed / 11 skipped**；`npm run typecheck` 通过。另用 `a_000051`《The Happy Prince》第 1 段第 1 句（248 字符）做一次性真浏览器端到端补验（mock Chat Completions → 真 Fastify / 临时 PostgreSQL → Vite → Chromium）：翻译卡与 24 个标签、L2 overlay 渲染，点「宾语从句」仅该标签高亮，刷新后回读保留且 LLM 仍只 1 次。该补验发现 Fastify 5.12.x 的 `request.signal` 会在正常请求体读完后误 abort；parse 路由已改用自己的 response close signal 与 25s 超时定时器，并补 2 条真实 HTTP 生命周期回归测试（正常延迟响应仍 200；客户端断开 signal abort 且不写库）。**不调用真实 DeepSeek**（B 机仍无 key），真实解析待配置后再验。
 - **2026-12-17 语法拆分**：`vitest` **113 passed / 6 skipped（共 119）**，unit + contract 全过、无真库环境变量时
   integration 仍跳过；`typecheck` 与 `build` 通过。新增领域测试 11、LLM 客户端 2、HTTP 契约 14；强制 JSON
@@ -119,7 +120,7 @@
 
 ## 已知限制
 
-- `articles/import`（P1）与整层句子/短语翻译未实现；语法拆分 v1 只接受同段整句或整段，不支持任意连续两句或跨段。
+- `articles/import`（P1）与整层句子/短语翻译未实现；语法拆分（grammar-v2）只接受同段整句或整段，不支持任意连续两句或跨段。
 - 语法缓存按 `(text_hash, parser_version)` 全局复用、无过期；L2 按用户 × 文章隔离，只存 L2，不自动收集/划线，也不影响 FSRS。
 - `lookup` 以 word-service `/words/internal/normalize` 判 `found`；`matched` 是数组、`ambiguous` 是布尔；未收录返回 200 + `found=false`。
 - `srs` states 返回 `word_id` 与 `last_result`（v2 字符串）；word/srs 失败按设计映射/降级，不本地兜底。
