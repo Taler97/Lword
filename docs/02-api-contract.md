@@ -503,7 +503,7 @@ srs 在每个**当日计划**的正常答案待结时以一批调用一次；不
 | GET | `/readyz` | 就绪，含一次 DB ping | 运维 | ✅ |
 | POST | `/articles/import` | 粘贴文本导入 | P1 | ⬜ |
 | GET | `/articles/{article_uid}/grammar` | 取语法拆分整层（L2） | P2 | ✅ 2026-12-18 已部署 |
-| POST | `/articles/{article_uid}/grammar/parse` | 对当前整句 / 整段选区调 LLM 拆分并替换相交旧项 | P2 | ⚠️ 2026-12-18 已部署 grammar-v1；2026-12-21 已实现 grammar-v2 千问适配，待部署与真实解析验收；2026-12-22 已实现 grammar-v3 后端，待评审、未部署 |
+| POST | `/articles/{article_uid}/grammar/parse` | 对当前整句 / 整段选区调 LLM 拆分并替换相交旧项 | P2 | ✅ 2026-12-18 已部署 grammar-v1；2026-12-21 已部署 grammar-v2 千问适配并通过真实解析验收；2026-12-22 已实现 grammar-v3 后端，待评审、未部署 |
 | DELETE | `/articles/{article_uid}/grammar/items/{item_id}` | 删除一条 L2 拆分（幂等） | P2 | ✅ 2026-12-18 已部署 |
 
 **鉴权**：除 `/healthz`、`/readyz` 外全部要求 `Authorization: Bearer <user access token>`
@@ -784,7 +784,7 @@ word-service 不可用或超时 → `502` + `90003`（**本端点不降级**：�
 
 **位置与选区**：位置为 `{para_idx, sentence_idx, offset}`，三个字段都是非负 JSON 整数；`offset` 相对所属
 `sentence.text`，按 JavaScript 字符串 UTF-16 code unit 计数（与 `body_json` 的 token 下标一致）。`anchor` 是
-`{start, end}`，要求 `start < end`。当前只接受**同一段内的一整个句子**，或**一整个段落**（该段第一句
+`{start, end}`，要求 `start < end`。v1 只接受**同一段内的一整个句子**，或**一整个段落**（该段第一句
 `offset=0` 到末句 `offset=sentence.text.length`）；半句、任意连续两句、跨段均 `400` + `10001`。
 
 服务端对选区按阅读顺序直接拼接 `sentence.text`（**不插入额外空格、不 trim**），并与提交的 `text` 做
@@ -796,64 +796,48 @@ word-service 不可用或超时 → `502` + `90003`（**本端点不降级**：�
 ```json
 {
   "version": 1,
-  "parser_version": "grammar-v3",
+  "parser_version": "grammar-v2",
   "items": [
     {
       "item_id": "g_0123456789abcdef0123456789abcdef",
       "anchor": {
         "start": { "para_idx": 0, "sentence_idx": 0, "offset": 0 },
-        "end": { "para_idx": 0, "sentence_idx": 0, "offset": 122 }
+        "end": { "para_idx": 0, "sentence_idx": 0, "offset": 18 }
       },
       "text_hash": "64-lowercase-hex-sha256",
-      "parser_version": "grammar-v3",
-      "translation_zh": "我昨天买的、又被老师推荐的那本书非常有用，因为它把语法讲得很清楚。",
-      "structure": {
-        "trunk": [
-          { "start": 0, "end": 8 },
-          { "start": 71, "end": 85 }
-        ],
-        "predicates": [
-          { "start": 16, "end": 22 },
-          { "start": 40, "end": 55 },
-          { "start": 71, "end": 73 },
-          { "start": 97, "end": 105 }
-        ],
-        "modifiers": [
-          { "start": 9, "end": 32, "tag": "定语从句", "attach_to": { "start": 0, "end": 8 } },
-          { "start": 34, "end": 69, "tag": "定语从句", "attach_to": { "start": 0, "end": 8 } },
-          { "start": 86, "end": 121, "tag": "状语从句", "logic": "原因", "attach_to": { "start": 71, "end": 85 } }
-        ]
-      }
+      "parser_version": "grammar-v2",
+      "translation_zh": "狗跑得很快。",
+      "labels": [{ "tag": "主语", "start": 0, "end": 3 }]
     }
   ],
   "stale_item_count": 0
 }
 ```
 
-上例的 `structure` 对应长度 122 的 `The book that I bought yesterday, which was recommended by my teacher, is very useful because it explains grammar clearly.`。
-
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `version` | int | 层结构版本，固定 `1` |
-| `parser_version` | string | 当前解析器版本（当前 `grammar-v3`）；与词表、输出结构、prompt、模型绑定（模型为 `qwen3.8-flash`） |
+| `parser_version` | string | 当前解析器版本（当前 `grammar-v2`）；与词表、输出结构、prompt、模型绑定（模型为 `qwen3.8-flash`） |
 | `items` | array | 当前有效的 L2 项，按 `(anchor.start, anchor.end, item_id)` 升序 |
 | `items[].item_id` | string | 服务端生成，`g_` + 32 位小写 hex；对外不暴露数据库自增 `id` |
 | `items[].anchor` | 坐标 | 规范化后的选区（字段同上） |
 | `items[].text_hash` | string | 对选区 `text` 的 UTF-8 字节做 SHA-256 的 64 位小写 hex |
 | `items[].parser_version` | string | 该结果生成时的解析器版本 |
 | `items[].translation_zh` | string | 选区的中文翻译，trim 后非空 |
-| `items[].structure` | object | `grammar-v3` 的显式结构：`{trunk, predicates, modifiers}`，区间相对该 item 的 `text`，左闭右开 |
+| `items[].labels` | array | 语法标签：`{tag, start, end}`；`start` / `end` 相对该 item 的 `text`，左闭右开 |
 | `stale_item_count` | int | 库中被正文变化 / 旧解析器版本 / 损坏结果淘汰的当前用户行数；不返回其旧内容 |
 
-- `structure` 恰好包含 `trunk`、`predicates`、`modifiers` 三个数组，三组合计最多 200 项。`trunk`、`predicates` 各至少 1 项且各自互不重叠；`modifiers` 可空，彼此不重叠，也不与 `trunk` 重叠。每个 `predicate` 必须被某个 `trunk` 或 `modifier` span 完整包含；所有英文词元必须被 `trunk` 或 `modifier` 至少一项完整覆盖（空白和标点可在所有 span 之外）。
-- 所有 span 都是 `{start,end}`，相对该 item 的 `text` 按 UTF-16 左闭右开；`start` / `end` 为整数、`0 <= start < end <= text.length`，切片含非空白且不能有首尾空白，`start` / `end` 必须分别是英文词元的起点 / 终点，不切半个英文词或 UTF-16 代理对。不接受未知字段或旧 `labels`。通过后服务端按 `trunk` / `predicates` 的 `(start,end)`、`modifiers` 的 `(start,end,tag,attach_to.start,attach_to.end)` 升序规范化，并 trim `translation_zh`。
-- modifier 恰好是 `{start,end,tag,attach_to}`，`tag` 为 `状语从句` 时可选 `logic`；`tag` 取 14 个封闭词：`主语`、`谓语`、`宾语`、`定语`、`状语`、`补语`、`表语`、`系动词`、`主语从句`、`宾语从句`、`表语从句`、`同位语从句`、`定语从句`、`状语从句`。`logic` 只允许在 `状语从句` 上出现，可为 `原因`、`时间`、`条件`、`让步`、`目的`、`结果`、`方式`、`比较`、`地点` 或省略 / `null`。`attach_to` 必须完整落在某个 `trunk` span 内（可等于该 span 或其中连续片段），不能等于修饰自身；`grammar-v3` 只启用一层挂载，指向另一个 modifier 会校验失败。
-- 模型根对象必须严格为 `{translation_zh, structure}`，`translation_zh` trim 后非空；旧 `labels` 形状不再接受。校验不通过时不写库，按首次输出非法后的同一纠错 / `502` + `90004` 路径处理。
+- `tag` 为封闭词表：`主语`、`谓语`、`宾语`、`定语`、`状语`、`补语`、`表语`、`系动词`、`主语从句`、`宾语从句`、
+  `表语从句`、`同位语从句`、`定语从句`、`状语从句`。不接受泛化的 `从句` / `短语` 或额外层级字段。
+- 模型结果必须严格为 `{translation_zh, labels}`，`labels` 最多 200 条；每题 `start` / `end` 为整数且
+  `0 <= start < end <= text.length`，切片须含非空白文本、边界不能切开英文单词（可在连字符 / 标点处断开）。
+  同一 `(start,end)` 只能有一条标签；任意两条须不相交或一个完整包含另一个，不能交叉。通过后服务端按
+  `(start 升序, end 降序, tag)` 规范化排序。
 - GET 按当前正文重建每个 anchor 文本，只有 `parser_version` 为当前版本、重建文本的 hash 与 `text_hash`
   一致且结果仍通过校验的行进入 `items`；其他行只计入 `stale_item_count`。GET 不调模型、不写库。
   前端只看 `stale_item_count > 0` 提示重新拆分，不自行校验 hash。
 - POST 的共享缓存按 `(text_hash, parser_version)` 跨用户复用且无过期时间；命中合法缓存不调模型，坏缓存按未命中
-  处理并由合法新结果覆盖。未命中时使用 OpenAI 兼容 Chat Completions、固定 `qwen3.8-flash`（`grammar-v3`），
+  处理并由合法新结果覆盖。未命中时使用 OpenAI 兼容 Chat Completions、固定 `qwen3.8-flash`（`grammar-v2`），
   请求带 `enable_thinking: false`、`temperature: 0`、强制 `response_format: {"type":"json_object"}`；只发送静态
   system prompt 和本次 `text` 派生的 user 消息（原文、词元下标与可用边界整数；不带全文、用户信息或历史）。
   首次 2xx 且 content 非空时最多调用一次模型；仅当 content 不是合法 JSON 或未通过输出校验时，追加首次原文
