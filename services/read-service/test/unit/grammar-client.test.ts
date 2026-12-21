@@ -1,10 +1,15 @@
 import { createServer, type Server } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import { HttpGrammarGenerator } from '../../src/clients/grammar.js';
-import { GRAMMAR_PARSER } from '../../src/domain/grammar-version.js';
+import { GRAMMAR_PARSER, type GrammarMessage } from '../../src/domain/grammar-version.js';
 import { testConfig } from '../contract/fakes.js';
 
 let server: Server | null = null;
+
+const MESSAGES: GrammarMessage[] = [
+  { role: 'system', content: '只输出 JSON。' },
+  { role: 'user', content: 'The dog runs.' },
+];
 
 afterEach(async () => {
   if (server) {
@@ -43,15 +48,16 @@ async function listen(
   return `http://127.0.0.1:${address.port}`;
 }
 
-describe('HttpGrammarGenerator (DeepSeek JSON mode)', () => {
-  it('请求带 response_format: json_object、固定模型、消息只含静态 prompt 与本次 text，并解析 JSON content', async () => {
+describe('HttpGrammarGenerator (Qwen JSON mode)', () => {
+  it('请求带 enable_thinking:false、response_format:json_object、固定模型和原样消息，并返回 content 原文', async () => {
+    const content = JSON.stringify({ translation_zh: '狗跑得快。', labels: [] });
     const baseUrl = await listen(() => ({
       status: 200,
       body: {
         choices: [
           {
             message: {
-              content: JSON.stringify({ translation_zh: '狗跑得快。', labels: [] }),
+              content,
             },
           },
         ],
@@ -63,8 +69,8 @@ describe('HttpGrammarGenerator (DeepSeek JSON mode)', () => {
       grammarLlmApiKey: 'test-key',
     });
     const controller = new AbortController();
-    const result = await generator.generate('The dog runs.', { signal: controller.signal });
-    expect(result).toEqual({ translation_zh: '狗跑得快。', labels: [] });
+    const result = await generator.generate(MESSAGES, { signal: controller.signal });
+    expect(result).toBe(content);
 
     const captured = (server as Server & {
       lastRequest?: () => { body: Record<string, unknown>; headers: Record<string, string | string[] | undefined> } | null;
@@ -74,18 +80,15 @@ describe('HttpGrammarGenerator (DeepSeek JSON mode)', () => {
       model: GRAMMAR_PARSER.modelId,
       response_format: { type: 'json_object' },
       temperature: 0,
-      messages: [
-        { role: 'system' },
-        { role: 'user', content: 'The dog runs.' },
-      ],
+      enable_thinking: false,
+      messages: MESSAGES,
     });
-    expect((captured!.body.messages as Array<{ content: string }>)[0].content).toContain('JSON');
     expect(captured!.headers.authorization).toBe('Bearer test-key');
   });
 
   it('缺 API key 不发起请求；上游非 2xx 抛错且错误不含密钥', async () => {
     const missing = new HttpGrammarGenerator({ ...testConfig, grammarLlmBaseUrl: 'http://127.0.0.1:1', grammarLlmApiKey: null });
-    await expect(missing.generate('text', { signal: new AbortController().signal })).rejects.toThrow('GRAMMAR_LLM_API_KEY');
+    await expect(missing.generate(MESSAGES, { signal: new AbortController().signal })).rejects.toThrow('GRAMMAR_LLM_API_KEY');
 
     const baseUrl = await listen(() => ({ status: 500, body: { error: 'secret upstream body' } }));
     const generator = new HttpGrammarGenerator({
@@ -93,9 +96,9 @@ describe('HttpGrammarGenerator (DeepSeek JSON mode)', () => {
       grammarLlmBaseUrl: baseUrl,
       grammarLlmApiKey: 'test-key',
     });
-    await expect(generator.generate('text', { signal: new AbortController().signal })).rejects.toThrow('HTTP 500');
+    await expect(generator.generate(MESSAGES, { signal: new AbortController().signal })).rejects.toThrow('HTTP 500');
     await expect(
-      generator.generate('other text', { signal: new AbortController().signal }),
+      generator.generate(MESSAGES, { signal: new AbortController().signal }),
     ).rejects.not.toThrow('test-key');
   });
 });

@@ -9,7 +9,12 @@ import {
   type GrammarResult,
   type GrammarStoredItem,
 } from '../../src/domain/grammar.js';
-import { GRAMMAR_PARSER } from '../../src/domain/grammar-version.js';
+import {
+  GRAMMAR_PARSER,
+  buildGrammarCorrectionMessages,
+  buildGrammarMessages,
+  type GrammarMessage,
+} from '../../src/domain/grammar-version.js';
 import {
   GrammarArticleMissingError,
   type DeleteGrammarInput,
@@ -119,15 +124,19 @@ class MemoryGrammarRepository implements GrammarRepository {
 }
 
 class FakeGrammarGenerator implements GrammarGenerator {
-  calls: Array<{ text: string; signal: AbortSignal }> = [];
+  calls: Array<{ messages: GrammarMessage[]; signal: AbortSignal }> = [];
   output: unknown = VALID_OUTPUT;
+  outputs: unknown[] = [];
   behavior: 'ok' | 'throw' | 'hang' = 'ok';
-  onGenerate: ((text: string) => void) | null = null;
+  onGenerate: ((messages: GrammarMessage[]) => void) | null = null;
   delayMs = 0;
 
-  async generate(text: string, options: { signal: AbortSignal }): Promise<unknown> {
-    this.calls.push({ text, signal: options.signal });
-    this.onGenerate?.(text);
+  async generate(messages: GrammarMessage[], options: { signal: AbortSignal }): Promise<string> {
+    this.calls.push({
+      messages: messages.map((message) => ({ ...message })),
+      signal: options.signal,
+    });
+    this.onGenerate?.(messages);
     if (this.delayMs > 0) {
       await new Promise<void>((resolve) => setTimeout(resolve, this.delayMs));
     }
@@ -135,9 +144,10 @@ class FakeGrammarGenerator implements GrammarGenerator {
       throw new Error('upstream down (must not leak to client)');
     }
     if (this.behavior === 'hang') {
-      return new Promise<unknown>(() => undefined);
+      return new Promise<string>(() => undefined);
     }
-    return JSON.parse(JSON.stringify(this.output)) as unknown;
+    const output = this.outputs.length > 0 ? this.outputs.shift() : this.output;
+    return typeof output === 'string' ? output : JSON.stringify(output);
   }
 }
 
@@ -240,14 +250,14 @@ describe('grammar POST parse', () => {
     const data = response.json().data;
     expect(data).toMatchObject({
       version: 1,
-      parser_version: 'grammar-v1',
+      parser_version: GRAMMAR_PARSER.parserVersion,
       stale_item_count: 0,
     });
     expect(data.items).toHaveLength(1);
     expect(data.items[0]).toMatchObject({
       anchor: wholeParagraphAnchor,
       text_hash: sha256Hex(wholeParagraphText),
-      parser_version: 'grammar-v1',
+      parser_version: GRAMMAR_PARSER.parserVersion,
       translation_zh: '狗跑得快。',
       labels: [
         { tag: '主语', start: 0, end: 7 },
@@ -256,7 +266,7 @@ describe('grammar POST parse', () => {
     });
     expect(data.items[0].item_id).toMatch(/^g_[0-9a-f]{32}$/);
     expect(generator.calls).toHaveLength(1);
-    expect(generator.calls[0].text).toBe(wholeParagraphText);
+    expect(generator.calls[0].messages).toEqual(buildGrammarMessages(wholeParagraphText));
     expect(generator.calls[0].signal).toBeInstanceOf(AbortSignal);
     expect(grammar.putCacheCalls).toBe(1);
     expect(grammar.replaceCalls).toBe(1);
@@ -332,7 +342,7 @@ describe('grammar POST parse', () => {
     expect(grammar.replaceCalls).toBe(0);
   });
 
-  it('模型输出不合法 → 502 / 90004，不写 cache 不写 L2', async () => {
+  it('两次模型输出都不合法 → 502 / 90004；每次恰好两次调用，不写 cache 不写 L2', async () => {
     await setup();
     const invalidOutputs: unknown[] = [
       { translation_zh: 'x', labels: [{ tag: '从句', start: 0, end: 7 }] },
@@ -342,6 +352,7 @@ describe('grammar POST parse', () => {
     ];
     for (const output of invalidOutputs) {
       generator.output = output;
+      const before = generator.calls.length;
       const response = await app.inject({
         method: 'POST',
         url: `${BASE}/parse`,
@@ -350,11 +361,83 @@ describe('grammar POST parse', () => {
       });
       expect(response.statusCode).toBe(502);
       expect(response.json()).toMatchObject({ code: 90004, data: null });
+      expect(generator.calls).toHaveLength(before + 2);
+      expect(generator.calls[before].messages).toEqual(buildGrammarMessages(wholeParagraphText));
+      expect(generator.calls[before + 1].messages).toHaveLength(4);
     }
     expect(grammar.putCacheCalls).toBe(0);
     expect(grammar.replaceCalls).toBe(0);
     expect(grammar.items.size).toBe(0);
     expect(grammar.cache.size).toBe(0);
+  });
+
+  it('首次校验失败后恰好纠错一次：带 assistant 原文与校验错误，最终 200 且只缓存最终结果', async () => {
+    await setup();
+    const invalid = {
+      translation_zh: '狗跑得快。',
+      labels: [{ tag: '从句', start: 0, end: 7 }],
+    };
+    generator.outputs = [invalid, VALID_OUTPUT];
+    const response = await app.inject({
+      method: 'POST',
+      url: `${BASE}/parse`,
+      headers: AUTH,
+      payload: parsePayload(),
+    });
+    expect(response.statusCode).toBe(200);
+    expect(generator.calls).toHaveLength(2);
+    expect(generator.calls[0].messages).toEqual(buildGrammarMessages(wholeParagraphText));
+    const retryMessages = generator.calls[1].messages;
+    expect(retryMessages).toEqual(
+      buildGrammarCorrectionMessages(
+        wholeParagraphText,
+        JSON.stringify(invalid),
+        'label tag is not in the closed grammar vocabulary',
+      ),
+    );
+    expect(retryMessages[2]).toEqual({ role: 'assistant', content: JSON.stringify(invalid) });
+    expect(retryMessages[3].content).toContain('上一个回答未通过校验');
+    expect(retryMessages[3].content).toContain('主语');
+    expect(retryMessages[3].content).toContain('start/end 只能使用边界整数');
+    expect(generator.calls[1].signal).toBe(generator.calls[0].signal);
+    expect(grammar.putCacheCalls).toBe(1);
+    expect(grammar.replaceCalls).toBe(1);
+    expect(response.json().data.items).toHaveLength(1);
+    expect(response.json().data.items[0].translation_zh).toBe('狗跑得快。');
+  });
+
+  it('首次输出不是合法 JSON：带回“不是合法 JSON”纠错一次，最终成功', async () => {
+    await setup();
+    const invalidContent = '这不是 JSON';
+    generator.outputs = [invalidContent, VALID_OUTPUT];
+    const response = await app.inject({
+      method: 'POST',
+      url: `${BASE}/parse`,
+      headers: AUTH,
+      payload: parsePayload(),
+    });
+    expect(response.statusCode).toBe(200);
+    expect(generator.calls).toHaveLength(2);
+    expect(generator.calls[1].messages).toEqual(
+      buildGrammarCorrectionMessages(wholeParagraphText, invalidContent, '不是合法 JSON'),
+    );
+    expect(grammar.putCacheCalls).toBe(1);
+  });
+
+  it('上游返回空 content 不触发纠错，直接 502 / 90004 且不写库', async () => {
+    await setup();
+    generator.outputs = ['   '];
+    const response = await app.inject({
+      method: 'POST',
+      url: `${BASE}/parse`,
+      headers: AUTH,
+      payload: parsePayload(),
+    });
+    expect(response.statusCode).toBe(502);
+    expect(response.json()).toMatchObject({ code: 90004, data: null });
+    expect(generator.calls).toHaveLength(1);
+    expect(grammar.putCacheCalls).toBe(0);
+    expect(grammar.replaceCalls).toBe(0);
   });
 
   it('上游失败 → 502 / 90004，不泄漏错误正文，不写库', async () => {
@@ -369,6 +452,7 @@ describe('grammar POST parse', () => {
     expect(response.statusCode).toBe(502);
     expect(response.json()).toMatchObject({ code: 90004, data: null });
     expect(response.body).not.toContain('upstream down');
+    expect(generator.calls).toHaveLength(1);
     expect(grammar.replaceCalls).toBe(0);
   });
 
@@ -385,6 +469,31 @@ describe('grammar POST parse', () => {
     expect(Date.now() - startedAt).toBeLessThan(2000);
     expect(response.statusCode).toBe(502);
     expect(response.json()).toMatchObject({ code: 90004, data: null });
+    expect(generator.calls).toHaveLength(1);
+    expect(generator.calls[0].signal.aborted).toBe(true);
+    expect(grammar.putCacheCalls).toBe(0);
+    expect(grammar.replaceCalls).toBe(0);
+  });
+
+  it('纠错重试共享同一个 deadline：首次慢输出失败后，第二次不重置超时', async () => {
+    await setup({ grammarLlmTimeoutMs: 800 });
+    generator.outputs = [
+      { translation_zh: 'x', labels: [{ tag: '从句', start: 0, end: 7 }] },
+      VALID_OUTPUT,
+    ];
+    generator.delayMs = 650;
+    const startedAt = Date.now();
+    const response = await app.inject({
+      method: 'POST',
+      url: `${BASE}/parse`,
+      headers: AUTH,
+      payload: parsePayload(),
+    });
+    expect(response.statusCode).toBe(502);
+    expect(response.json()).toMatchObject({ code: 90004, data: null });
+    expect(Date.now() - startedAt).toBeLessThan(1200);
+    expect(generator.calls).toHaveLength(2);
+    expect(generator.calls[0].signal).toBe(generator.calls[1].signal);
     expect(generator.calls[0].signal.aborted).toBe(true);
     expect(grammar.putCacheCalls).toBe(0);
     expect(grammar.replaceCalls).toBe(0);
@@ -392,7 +501,7 @@ describe('grammar POST parse', () => {
 
   it('坏缓存按未命中处理：重新调用模型并用合法结果覆盖，不留下坏项', async () => {
     await setup();
-    const key = `grammar-v1:${sha256Hex(wholeParagraphText)}`;
+    const key = `${GRAMMAR_PARSER.parserVersion}:${sha256Hex(wholeParagraphText)}`;
     grammar.cache.set(key, { translation_zh: '', labels: [] });
     const response = await app.inject({
       method: 'POST',

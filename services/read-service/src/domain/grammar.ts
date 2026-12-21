@@ -55,6 +55,26 @@ export type GrammarLayer = {
   stale_item_count: number;
 };
 
+export type GrammarWordToken = { start: number; end: number; text: string };
+
+/** 英文词元扫描；校验器的边界检查与 Qwen 提示使用同一套 UTF-16 下标。 */
+export function scanGrammarWordTokens(text: string): GrammarWordToken[] {
+  return Array.from(text.matchAll(/[A-Za-z]+(?:['’][A-Za-z]+)*/g), (match) => {
+    const start = match.index ?? 0;
+    return { start, end: start + match[0].length, text: match[0] };
+  });
+}
+
+/** 可用的区间端点：词元起止位置的去重升序列表。 */
+export function grammarBoundaryOffsets(tokens: readonly GrammarWordToken[]): number[] {
+  const offsets = new Set<number>();
+  for (const token of tokens) {
+    offsets.add(token.start);
+    offsets.add(token.end);
+  }
+  return [...offsets].sort((a, b) => a - b);
+}
+
 export type GrammarValidationReason = 'anchor' | 'input_limit' | 'output';
 
 export class GrammarValidationError extends Error {
@@ -236,11 +256,7 @@ export function validateGeneratedResult(value: unknown, text: string): GrammarRe
   }
 
   // 英文词元区间只用于边界检查；连字符 / 标点本身不是词的一部分，允许在其处断开。
-  const wordTokens: Array<{ start: number; end: number }> = [];
-  for (const match of text.matchAll(/[A-Za-z]+(?:['’][A-Za-z]+)*/g)) {
-    const start = match.index ?? 0;
-    wordTokens.push({ start, end: start + match[0].length });
-  }
+  const wordTokens = scanGrammarWordTokens(text);
   const crossesWordBoundary = (boundary: number): boolean =>
     wordTokens.some((token) => token.start < boundary && boundary < token.end);
 

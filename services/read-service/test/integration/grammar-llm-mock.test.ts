@@ -7,7 +7,11 @@ import { buildApp } from '../../src/app.js';
 import { HttpGrammarGenerator } from '../../src/clients/grammar.js';
 import type { Config } from '../../src/config.js';
 import { anchorHash, sha256Hex, type GrammarAnchor, type GrammarResult } from '../../src/domain/grammar.js';
-import { GRAMMAR_PARSER, GRAMMAR_SYSTEM_PROMPT } from '../../src/domain/grammar-version.js';
+import {
+  GRAMMAR_PARSER,
+  buildGrammarCorrectionMessages,
+  buildGrammarMessages,
+} from '../../src/domain/grammar-version.js';
 import { createDb } from '../../src/query/db.js';
 import { KyselyGrammarRepository } from '../../src/query/grammar-repository.js';
 import { KyselyReadRepository } from '../../src/query/kysely-repository.js';
@@ -271,10 +275,8 @@ describe.skipIf(!databaseUrl)('grammar LLM chain（真库 + mock Chat Completion
     expect(String(request.headers['content-type'])).toContain('application/json');
     expect(request.body).toEqual({
       model: GRAMMAR_PARSER.modelId,
-      messages: [
-        { role: 'system', content: GRAMMAR_SYSTEM_PROMPT },
-        { role: 'user', content: WHOLE_TEXT },
-      ],
+      messages: buildGrammarMessages(WHOLE_TEXT),
+      enable_thinking: false,
       temperature: 0,
       response_format: { type: 'json_object' },
     });
@@ -349,7 +351,7 @@ describe.skipIf(!databaseUrl)('grammar LLM chain（真库 + mock Chat Completion
     expect(llm.requests).toHaveLength(1);
   });
 
-  it('mock 返回非 JSON / 不合法结构 → 502 / 90004，每次只调一次模型且不落缓存或 L2', async () => {
+  it('mock 两次都返回非 JSON / 不合法结构 → 502 / 90004，每次调两次模型且不落缓存或 L2', async () => {
     const contents = [
       '这不是 JSON',
       JSON.stringify({ translation_zh: '狗跑得快。', labels: [{ tag: '从句', start: 0, end: 7 }] }),
@@ -367,9 +369,45 @@ describe.skipIf(!databaseUrl)('grammar LLM chain（真库 + mock Chat Completion
       expect(response.statusCode).toBe(502);
       expect(response.json()).toMatchObject({ code: 90004, data: null });
       expect(response.body).not.toContain('这不是 JSON');
-      expect(llm.requests).toHaveLength(before + 1);
+      expect(llm.requests).toHaveLength(before + 2);
       expect(await grammarCounts()).toEqual({ cache: 0, items: 0 });
     }
+  });
+
+  it('mock 首次不合法、第二次合法 → 恰好两次调用，纠错请求带首答与校验错误，只写最终结果', async () => {
+    const invalid = JSON.stringify({
+      translation_zh: '狗跑得快。',
+      labels: [{ tag: '从句', start: 0, end: 7 }],
+    });
+    llm.responder = (_request, index) => ({
+      body: chatCompletion(index === 0 ? invalid : JSON.stringify(MOCK_OUTPUT)),
+    });
+
+    const response = await postParse();
+    expect(response.statusCode).toBe(200);
+    expect(llm.requests).toHaveLength(2);
+    expect(llm.requests[0].body.messages).toEqual(buildGrammarMessages(WHOLE_TEXT));
+    expect(llm.requests[1].body.messages).toEqual(
+      buildGrammarCorrectionMessages(
+        WHOLE_TEXT,
+        invalid,
+        'label tag is not in the closed grammar vocabulary',
+      ),
+    );
+    expect(llm.requests[1].body).toMatchObject({ enable_thinking: false });
+    expect(await grammarCounts()).toEqual({ cache: 1, items: 1 });
+
+    const cacheRows = await pool.query(
+      'SELECT parser_version, result_json FROM grammar_parse_cache',
+    );
+    expect(cacheRows.rows).toEqual([
+      { parser_version: GRAMMAR_PARSER.parserVersion, result_json: NORMALIZED_OUTPUT },
+    ]);
+
+    const cached = await postParse();
+    expect(cached.statusCode).toBe(200);
+    expect(llm.requests).toHaveLength(2);
+    expect(cached.json().data.items[0].parser_version).toBe(GRAMMAR_PARSER.parserVersion);
   });
 
   it('mock 返回 HTTP 500 → 502 / 90004，不泄漏上游响应，不写库', async () => {
