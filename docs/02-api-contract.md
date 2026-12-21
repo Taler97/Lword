@@ -503,7 +503,7 @@ srs 在每个**当日计划**的正常答案待结时以一批调用一次；不
 | GET | `/readyz` | 就绪，含一次 DB ping | 运维 | ✅ |
 | POST | `/articles/import` | 粘贴文本导入 | P1 | ⬜ |
 | GET | `/articles/{article_uid}/grammar` | 取语法拆分整层（L2） | P2 | ✅ 2026-12-18 已部署 |
-| POST | `/articles/{article_uid}/grammar/parse` | 对当前整句 / 整段选区调 LLM 拆分并替换相交旧项 | P2 | ⚠️ 2026-12-18 已部署 grammar-v1；2026-12-21 已实现 grammar-v2 千问适配，待部署与真实解析验收 |
+| POST | `/articles/{article_uid}/grammar/parse` | 对当前整句 / 整段选区调 LLM 拆分并替换相交旧项 | P2 | ✅ 2026-12-18 已部署 grammar-v1；2026-12-21 已部署 grammar-v2 千问适配并通过真实解析验收 |
 | DELETE | `/articles/{article_uid}/grammar/items/{item_id}` | 删除一条 L2 拆分（幂等） | P2 | ✅ 2026-12-18 已部署 |
 
 **鉴权**：除 `/healthz`、`/readyz` 外全部要求 `Authorization: Bearer <user access token>`
