@@ -90,25 +90,39 @@ export function Link({ to, onClick, target, ...rest }: LinkProps) {
   return <a href={to} target={target} onClick={handleClick} {...rest} />;
 }
 
+export const ARTICLE_ONLY_VIEW = 'article';
+
 export type ParsedRoute =
   | { name: 'list' }
   | { name: 'article'; articleUid: string }
+  | { name: 'articleOnly'; articleUid: string }
   | { name: 'login' }
   | { name: 'notFound' };
 
-export function parseRoute(pathname: string): ParsedRoute {
+export function parseRoute(pathname: string, search = ''): ParsedRoute {
   const clean = pathname.replace(/\/+$/, '') || '/';
   if (clean === '/reader' || clean === '/reader/index.html') return { name: 'list' };
   if (clean === '/reader/login') return { name: 'login' };
   const match = /^\/reader\/articles\/([^/]+)$/.exec(clean);
   if (match) {
     try {
-      return { name: 'article', articleUid: decodeURIComponent(match[1]) };
+      const articleUid = decodeURIComponent(match[1]);
+      return new URLSearchParams(search).get('view') === ARTICLE_ONLY_VIEW
+        ? { name: 'articleOnly', articleUid }
+        : { name: 'article', articleUid };
     } catch {
       return { name: 'notFound' };
     }
   }
   return { name: 'notFound' };
+}
+
+export function articlePath(articleUid: string): string {
+  return `/reader/articles/${encodeURIComponent(articleUid)}`;
+}
+
+export function articleOnlyPath(articleUid: string): string {
+  return `${articlePath(articleUid)}?view=${ARTICLE_ONLY_VIEW}`;
 }
 
 export function ReaderLink({
@@ -121,7 +135,7 @@ export function ReaderLink({
 } & Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href'>) {
   return (
     <Link
-      to={`/reader/articles/${encodeURIComponent(articleUid)}`}
+      to={articlePath(articleUid)}
       className="article-link"
       {...rest}
     >

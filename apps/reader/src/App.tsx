@@ -5,28 +5,31 @@ import { AppHeader } from './ui/AppHeader';
 import { LoginPage } from './features/auth/LoginPage';
 import { ArticlesPage } from './features/articles/ArticlesPage';
 import { ReaderPage } from './features/reader/ReaderPage';
+import { ArticleReaderPage } from './features/article-reader/ArticleReaderPage';
 
-function nextFromCurrent(pathname: string): string {
-  return pathname === '/reader/' || pathname === '/reader' ? '/reader/' : pathname;
+function nextFromCurrent(pathname: string, search: string): string {
+  return pathname === '/reader/' || pathname === '/reader' ? '/reader/' : `${pathname}${search}`;
 }
 
 export default function App() {
   const { location, navigate } = useRouter();
   const { token } = useSession();
-  const route = parseRoute(location.pathname);
-  const routeKey = route.name === 'article' ? `${route.name}:${route.articleUid}` : route.name;
+  const route = parseRoute(location.pathname, location.search);
+  const isArticleOnly = route.name === 'articleOnly';
+  const protectedRoute = route.name === 'list' || route.name === 'article' || isArticleOnly;
 
   useEffect(() => {
-    if ((routeKey === 'list' || routeKey.startsWith('article:')) && !token) {
-      const next = routeKey === 'list' ? '/reader/' : nextFromCurrent(location.pathname);
+    if (protectedRoute && !token) {
+      const next =
+        route.name === 'list' ? '/reader/' : nextFromCurrent(location.pathname, location.search);
       navigate(`/reader/login?next=${encodeURIComponent(next)}`, { replace: true });
     }
-  }, [routeKey, token, location.pathname, navigate]);
+  }, [protectedRoute, route.name, token, location.pathname, location.search, navigate]);
 
   return (
-    <div className="app-shell">
-      <AppHeader />
-      <main className="app-main">
+    <div className={isArticleOnly ? 'app-shell app-shell--article-reader' : 'app-shell'}>
+      {!isArticleOnly && <AppHeader />}
+      <main className={isArticleOnly ? 'app-main app-main--article-reader' : 'app-main'}>
         {route.name === 'login' && <LoginPage />}
         {route.name === 'list' &&
           (token ? (
@@ -39,6 +42,14 @@ export default function App() {
         {route.name === 'article' &&
           (token ? (
             <ReaderPage key={route.articleUid} articleUid={route.articleUid} />
+          ) : (
+            <p className="page-status" role="status">
+              正在前往登录…
+            </p>
+          ))}
+        {route.name === 'articleOnly' &&
+          (token ? (
+            <ArticleReaderPage key={route.articleUid} articleUid={route.articleUid} />
           ) : (
             <p className="page-status" role="status">
               正在前往登录…

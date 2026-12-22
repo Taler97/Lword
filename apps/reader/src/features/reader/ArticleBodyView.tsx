@@ -5,17 +5,23 @@ interface ArticleBodyViewProps {
   body: ArticleBody;
   rootRef: RefObject<HTMLDivElement | null>;
   onSelectionEnd?: () => void;
+  className?: string;
 }
 
 /**
  * The real L0 document. Sentence text lives directly in `data-l0-body` as one
  * text node so native Range offsets and grammar (UTF-16) offsets agree.
  */
-export function ArticleBodyView({ body, rootRef, onSelectionEnd }: ArticleBodyViewProps) {
+export function ArticleBodyView({
+  body,
+  rootRef,
+  onSelectionEnd,
+  className = 'article-body',
+}: ArticleBodyViewProps) {
   return (
     <div
       ref={rootRef}
-      className="article-body"
+      className={className}
       lang="en"
       onMouseUp={onSelectionEnd}
       onKeyUp={onSelectionEnd}

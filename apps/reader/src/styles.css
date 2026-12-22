@@ -586,6 +586,10 @@ p {
   margin-bottom: 14px;
 }
 
+.reader-nav__view-link {
+  margin-left: 18px;
+}
+
 .back-link {
   display: inline-flex;
   align-items: center;

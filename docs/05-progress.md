@@ -1,4 +1,4 @@
-> 最后更新：2026-12-22 02:36 CST（§1.31 read-service 语法结构 grammar-v3 后端已实现并通过单测 / 契约 / 临时真库集成，PR 待评审、未部署；§1.30 阅读页重设计、单图拆句与点词即查设计稿已整理、待评审；§1.29 read-service 语法解析 Qwen3.8-Flash（grammar-v2）已合并上线并通过真实千问验收：9/9 样本成功（其中 2 条经纠错）、9/9 再次请求命中缓存，临时用户已清理；§1.28 为上线前实现记录；§1.27 语法解析切 Qwen3.8-Flash 设计；§1.26 read-service 语法 parse 的 LLM 调用链已用 mock 返回 + 临时真库 + 真浏览器渲染验证通过，顺带修复 Fastify `request.signal` 误中止正常请求并补 2 条 HTTP 生命周期回归测试；未调用真实 DeepSeek，实现 PR 待评审；§1.25 学习入口频段轻量读取方案 A 已实现并通过隔离性能验收与真实 E2E，未部署、实现 PR 待评审合入；§1.24 统一学习流程 v3 已上线并完成真实 E2E；PR #92 合 47b0233、前端 PR #1 合 fe8c18f；上线瞬态缺 #89 的 stage CHECK 已 13:21 热修，仓库前向 migration 待补 PR；§1.23 为上线前实现验证；§1.22 设计 PR #91 合 f37bc6b；§1.21 #90 已随 v3 上线；§1.20 #89 的旧新词秒了已由 v3 取代；§1.19 srs v2 历史）｜维护：两人共同
+> 最后更新：2026-12-22 13:10 CST（§1.32 apps/reader 纯文章 Reader 视图已实现，单测 83 passed、E2E 7 passed，待评审、未部署；§1.31 grammar-v3 后端已合入 main b47038b、未部署；§1.30 设计已合并 PR #102；§1.29 read-service 语法解析 Qwen3.8-Flash（grammar-v2）已合并上线并通过真实千问验收：9/9 样本成功（其中 2 条经纠错）、9/9 再次请求命中缓存，临时用户已清理；§1.28 为上线前实现记录；§1.27 语法解析切 Qwen3.8-Flash 设计；§1.26 read-service 语法 parse 的 LLM 调用链已用 mock 返回 + 临时真库 + 真浏览器渲染验证通过，顺带修复 Fastify `request.signal` 误中止正常请求并补 2 条 HTTP 生命周期回归测试；未调用真实 DeepSeek，实现 PR 待评审；§1.25 学习入口频段轻量读取方案 A 已实现并通过隔离性能验收与真实 E2E，未部署、实现 PR 待评审合入；§1.24 统一学习流程 v3 已上线并完成真实 E2E；PR #92 合 47b0233、前端 PR #1 合 fe8c18f；上线瞬态缺 #89 的 stage CHECK 已 13:21 热修，仓库前向 migration 待补 PR；§1.23 为上线前实现验证；§1.22 设计 PR #91 合 f37bc6b；§1.21 #90 已随 v3 上线；§1.20 #89 的旧新词秒了已由 v3 取代；§1.19 srs v2 历史）｜维护：两人共同
 
 > **唯一事实来源。** 每次 PR 顺手改自己那一行，review 时进度自动同步，不用开会问"你做到哪了"。
 
@@ -313,19 +313,26 @@
 - **缓存与清理**：验收后新增 `grammar_parse_cache` 9 行（`grammar-v2`，按设计保留 TTL）；临时 user 的 auth/session/settings/grammar items 已清理，其余相关计数恢复到验收前；其他 SRS/stats 数据未变。脱敏证据在 ignored 的 `.local/tmp/qwen-grammar-acceptance-results.txt`。
 - **边界**：9 段一次性样本文本验收通过，不等同于长期可用性或全量文章质量结论；回滚步骤与旧包、旧 dist、旧 env 的 root-only 备份见部署记录与设计稿 §4。
 
-### 1.30 阅读页重设计、单图拆句与点词即查设计稿（2026-12-22，仅文档，待评审）
+### 1.30 阅读页重设计、单图拆句与点词即查设计稿（2026-12-22，已合并 PR #102）
 
 - **设计稿**：新增 [29 · 阅读页重设计：正文内单图拆句与点词即查](29-阅读页重设计-单图拆句与点词即查.md)。把本轮讨论的决定整理成待评审提案：正文优先的三列 / 手机单列布局、严格区分拖选与点词、同一张图四阶段点亮、LLM 显式给出谓语 / 主干 / 修饰挂载 `structure`、点击 / 长按单词直接查词。
 - **范围**：`apps/reader` + `read-service`；`word-service` 复用已有 lookup 合同。建议 `parser_version` 升为 `grammar-v3`，旧 v2 不迁移只计 stale；不加表 / 列，不改 lookup 接口。只改本稿与这条台账，不改业务代码 / SQL / seed。
 - **原型证据**：本机 gitignored 的 `.local/grammar-split-demo/reader-v2.*` 已过四套 Playwright QA（桌面、手机、lookup、点击 / 长按）；不是已接真实 LLM 或词库的实现。
-- **待拍板**：只做单句还是保留整段、旧 14 标签是否退役、译文 / 移除入口、嵌套挂载、ambiguous、token 边界等见设计稿 §7；设计通过前不实现。**已拍板：不采用 PR #97（区间包含树）的内容，已关闭 #97；本稿是唯一推进的方案。** 2026-12-22 用户指示先做后端，见 §1.31；前端与未决项未落地。
+- **待拍板**：只做单句还是保留整段、旧 14 标签是否退役、译文 / 移除入口、嵌套挂载、ambiguous、token 边界等见设计稿 §7；设计通过前不实现。**已拍板：不采用 PR #97（区间包含树）的内容，已关闭 #97；本稿是唯一推进的方案。** 2026-12-22 用户指示先做后端，见 §1.31；设计稿已合并 PR #102。前端先做了纯文章视图（§1.32），其余未决项未落地。
 
-### 1.31 read-service 语法结构 grammar-v3 后端（2026-12-22，实现 PR 待评审，未部署）
+### 1.31 read-service 语法结构 grammar-v3 后端（2026-12-22，已合并 PR #103，未部署）
 
-- **依据**：[29 · 阅读页重设计](29-阅读页重设计-单图拆句与点词即查.md)（设计 PR #102 待评审），按用户 2026-12-22「可以先做后端」实现。只改 read-service 的 grammar-v3 domain / prompt / tests / README，并同步 docs/02 / 03；不改 apps/reader、lookup、DDL、seed 或部署。栈式实现 PR 的 base 为 `docs/read-grammar-split-redesign`，合并顺序 **#102 → 本 PR**。
+- **依据**：[29 · 阅读页重设计](29-阅读页重设计-单图拆句与点词即查.md)（设计 PR #102 已合并），按用户 2026-12-22「可以先做后端」实现。只改 read-service 的 grammar-v3 domain / prompt / tests / README，并同步 docs/02 / 03；不改 apps/reader、lookup、DDL、seed 或部署。实现以 `docs/read-grammar-split-redesign` 为 base，按 #102 → 本 PR 合入 main `b47038b`，尚未部署。
 - **实现**：`GRAMMAR_PARSER` 为 `grammar-v3 / prompt-v3 / schema-v2 / qwen3.8-flash`。模型根对象严格为 `{translation_zh, structure}`；`structure` 含按阅读顺序的 `trunk` / `predicates` / `modifiers[]`。modifier 为 `tag + attach_to`，状语从句可选 9 值 `logic`；`attach_to` 必须完全落在一个 trunk span 内（当前一层挂载、不可自指）。旧 labels 形状拒收；严格校验覆盖词元/UTF-16 边界、无首尾空白、互不重叠、谓语被主干或修饰块包含、所有英文词元被主干或修饰覆盖、总项 ≤200，并规范化排序。缓存键、GET 的 stale 计数、POST 相交替换、最多一次纠错与 20s / 25s / 30s 预算不变；旧 v2 行不迁移，无 DDL。`resolveAnchor` 仍接受同段整句或整段（设计 Q1 尚未拍板）。
 - **测试**：`typecheck`、`build` 通过；`test/unit/grammar.test.ts` 20 passed、`test/contract/grammar.test.ts` 20 passed。`npm test` 无真库 **145 passed / 12 skipped**；连接本机 SSH tunnel 指向 PostgreSQL，用全权角色在内存中构造 DSN 建一次性 `read_grammar_it_test` / `read_it_test`（回放 baseline，结束 DROP），全量 **14 files / 157 passed**；覆盖真实 Fastify → mock Chat Completions → 缓存/L2 的 v3 成功、纠错、非法两次 502、超时不落库。未调用真实模型。
 - **边界**：未部署、真实模型未验收；不改前端布局 / lookup / 数据库结构。设计稿 §7 的其余待拍板项（是否收紧为单句、是否退役旧 14 标签、嵌套、移除入口等）留给评审，未擅自定。
+
+### 1.32 Reader 纯文章视图（2026-12-22，实现待评审，未部署）
+
+- **依据**：用户 2026-12-22 要求「先给我一个纯文章的 Reader 视图，我去调试前端布局」。这是 [29 · 阅读页重设计](29-阅读页重设计-单图拆句与点词即查.md) 的临时纯文章子集，不是完整三栏 / 单图拆句实现。
+- **实现**：`apps/reader` 的现有文章 URL 新增 `?view=article`，从完整阅读器顶栏入口进入（query 往返不丢），也可直接带 query 打开。纯视图只请求文章，不显示全局 AppHeader、L0 画布、L1 标注、L2 语法或工具台；保留标题、元信息、作者、正文和顶部阅读进度，并可切回完整阅读器。无新依赖、接口、数据库或 LLM 调用。
+- **验证**：`apps/reader` 下 `npm test` 12 files / 83 passed、`npm run typecheck` 通过、`npm run test:e2e` 7 passed。E2E 覆盖单次文章 GET、无阅读器外框、七种视口宽度无横向溢出、完整阅读器 / 纯文章视图切换。
+- **边界**：未部署；设计稿 §7 其余待拍板项（单句或整段、旧标签、嵌套等）不变。
 
 ## 4. 基础设施
 

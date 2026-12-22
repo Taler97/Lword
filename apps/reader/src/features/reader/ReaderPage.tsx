@@ -1,5 +1,5 @@
 import { useReaderResources } from '../../hooks/useReaderResources';
-import { Link } from '../../router';
+import { articleOnlyPath, Link } from '../../router';
 import { ReaderWorkspace } from './ReaderWorkspace';
 
 interface ReaderPageProps {
@@ -20,6 +20,9 @@ export function ReaderPage({ articleUid }: ReaderPageProps) {
       <div className="reader-nav">
         <Link to="/reader/" className="back-link">
           <span aria-hidden="true">←</span> 返回文章列表
+        </Link>
+        <Link to={articleOnlyPath(articleUid)} className="back-link reader-nav__view-link">
+          纯文章视图 <span aria-hidden="true">→</span>
         </Link>
       </div>
 
