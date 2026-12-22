@@ -279,8 +279,8 @@ article_id, user_id, started_at, finished_at, lookup_count, new_word_rate_snapsh
 | 列 | 类型 | 说明 |
 |---|---|---|
 | text_hash | varchar(64) | `text` 的 SHA-256 小写 hex；与 `parser_version` 组成复合 PK |
-| parser_version | varchar(64) | 解析器 / 词表 / prompt / 结构 / 模型版本，当前 `grammar-v2` |
-| result_json | jsonb | object；规范化后的 `{translation_zh, labels}` |
+| parser_version | varchar(64) | 解析器 / 词表 / prompt / 结构 / 模型版本，当前 `grammar-v3` |
+| result_json | jsonb | object；规范化后的 `{translation_zh, structure}` |
 | created_at | timestamp without time zone | 默认 `now()`；无过期时间 |
 
 约束：`(text_hash, parser_version)` 主键；CHECK 对象与 hash 格式。缓存不含用户、文章或位置，
@@ -298,12 +298,13 @@ article_id, user_id, started_at, finished_at, lookup_count, new_word_rate_snapsh
 | anchor_hash | varchar(64) | `anchor` 规范化哈希；与 user/article 联合唯一 |
 | text_hash | varchar(64) | 选区内 `text` 的 SHA-256 hex |
 | parser_version | varchar(64) | 生成该结果的版本 |
-| result_json | jsonb object | `{translation_zh, labels}` |
+| result_json | jsonb object | `{translation_zh, structure}` |
 | created_at / updated_at | timestamp without time zone | `updated_at` 由触发器刷新 |
 
 约束 / 索引：`uq_grammar_item_id (item_id)`、`uq_grammar_item_anchor (user_id, article_id, anchor_hash)`、
 `idx_grammar_items_article (article_id)`、article FK。`item_id` 校验 `^g_[0-9a-f]{32}$`，hash 校验 64 位小写 hex，JSON 校验 object。
 旧 `sentence_parse_cache` 占位不建表；v1 只有 L2，不建 L3。
+当前 `grammar-v3` 不改表结构；旧的 `grammar-v2` 行按 `parser_version` / 结果校验淘汰并只计入 `stale_item_count`，不做迁移。
 
 ---
 
