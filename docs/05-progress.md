@@ -1,4 +1,4 @@
-> 最后更新：2026-12-23 16:12 CST（§1.32 阅读页点词查词前端已实现并通过 Vitest / Playwright；§1.31 read-service 语法结构 grammar-v3 后端已实现并通过单测 / 契约 / 临时真库集成，PR 待评审、未部署；§1.30 阅读页重设计、单图拆句与点词即查设计稿已整理、待评审；§1.29 read-service 语法解析 Qwen3.8-Flash（grammar-v2）已合并上线并通过真实千问验收：9/9 样本成功（其中 2 条经纠错）、9/9 再次请求命中缓存，临时用户已清理；§1.28 为上线前实现记录；§1.27 语法解析切 Qwen3.8-Flash 设计；§1.26 read-service 语法 parse 的 LLM 调用链已用 mock 返回 + 临时真库 + 真浏览器渲染验证通过，顺带修复 Fastify `request.signal` 误中止正常请求并补 2 条 HTTP 生命周期回归测试；未调用真实 DeepSeek，实现 PR 待评审；§1.25 学习入口频段轻量读取方案 A 已实现并通过隔离性能验收与真实 E2E，未部署、实现 PR 待评审合入；§1.24 统一学习流程 v3 已上线并完成真实 E2E；PR #92 合 47b0233、前端 PR #1 合 fe8c18f；上线瞬态缺 #89 的 stage CHECK 已 13:21 热修，仓库前向 migration 待补 PR；§1.23 为上线前实现验证；§1.22 设计 PR #91 合 f37bc6b；§1.21 #90 已随 v3 上线；§1.20 #89 的旧新词秒了已由 v3 取代；§1.19 srs v2 历史）｜维护：两人共同
+> 最后更新：2026-12-23 19:14 CST（§1.33 新增上线后运营监控 monitor-service 设计稿，待评审；§1.32 阅读页点词查词前端已实现并通过 Vitest / Playwright；§1.31 read-service 语法结构 grammar-v3 后端已实现并通过单测 / 契约 / 临时真库集成，PR 待评审、未部署；§1.30 阅读页重设计、单图拆句与点词即查设计稿已整理、待评审；§1.29 read-service 语法解析 Qwen3.8-Flash（grammar-v2）已合并上线并通过真实千问验收：9/9 样本成功（其中 2 条经纠错）、9/9 再次请求命中缓存，临时用户已清理；§1.28 为上线前实现记录；§1.27 语法解析切 Qwen3.8-Flash 设计；§1.26 read-service 语法 parse 的 LLM 调用链已用 mock 返回 + 临时真库 + 真浏览器渲染验证通过，顺带修复 Fastify `request.signal` 误中止正常请求并补 2 条 HTTP 生命周期回归测试；未调用真实 DeepSeek，实现 PR 待评审；§1.25 学习入口频段轻量读取方案 A 已实现并通过隔离性能验收与真实 E2E，未部署、实现 PR 待评审合入；§1.24 统一学习流程 v3 已上线并完成真实 E2E；PR #92 合 47b0233、前端 PR #1 合 fe8c18f；上线瞬态缺 #89 的 stage CHECK 已 13:21 热修，仓库前向 migration 待补 PR；§1.23 为上线前实现验证；§1.22 设计 PR #91 合 f37bc6b；§1.21 #90 已随 v3 上线；§1.20 #89 的旧新词秒了已由 v3 取代；§1.19 srs v2 历史）｜维护：两人共同
 
 > **唯一事实来源。** 每次 PR 顺手改自己那一行，review 时进度自动同步，不用开会问"你做到哪了"。
 
@@ -26,6 +26,7 @@
 | train-service | A | ✅ | ✅ 3 表 | ✅ `fsrs_params_universal` v1（FSRS-6 / 21 权重） | ✅ FSRS-6 + compute/params + compute-batch、switch/import + EdDSA 服务鉴权；156 passed / 7 skipped（无库），compute-batch 严格参数快照 fail-closed；2026-12-19 已随 v3 上线（§1.24） | ✅ compute-batch 已随 v3 上线（§1.24）；真实复习提交触发 compute 并推进间隔；写入接口生产已关闭（403/40005） | ✅ B 机 systemd（`train-service.service`，127.0.0.1:8005；仅回环，不经网关；见 §1.9） | A |
 | read-service | B | ✅ | ✅ 5 表（`articles` 加 `author`/`source_url`/`license`；新增 `grammar_parse_cache`、`user_article_grammar_items`，baseline/migration 已回放） | ✅ 55 篇公版文章（4 级） | ✅ TS/Fastify/Kysely：8 P0 接口 + 3 条 L2 语法接口 + EdDSA/JWKS + service token + 统一信封/降级；139 passed / 12 skipped（无真库 151 用例；设 READ_TEST_DATABASE_URL 后 151 passed），typecheck/build 通过；语法 parse 已适配 Qwen3.8-Flash（grammar-v2，§1.28），mock 调用链已验（§1.26）；阅读画布与语法前端在 `apps/reader`；grammar-v3 后端已实现（145 passed / 12 skipped；真库 157 passed，§1.31），待评审、未部署 | ✅ 8/8 接口真实可用；生词本改走 srs internal add 并经网关验收（69/69，§1.13；D2/D6 不进入复习队列，原始 P0 第2条仍不称全通过）。语法拆分与阅读画布 2026-12-18 已上线并做浏览器验收；语法 parse 于 2026-12-21 已适配并上线千问 Qwen3.8-Flash（grammar-v2，§1.28–§1.29），完成真实解析验收；grammar-v3 后端已实现，待评审、未部署（§1.31）；此前 mock LLM 调用链已验（§1.26） | ✅ B 机 systemd（`read-service.service`，127.0.0.1:3003，网关 `/read/*`；旧 8010 实例已替换；见 §1.9/§1.13；§1.16 新版本 2026-12-18 已上线（§1.19）） | B |
 | stats-service | A | ✅ P0 设计已合并（[设计稿](../services/stats-service/design/stats-service-设计稿.md)；docs/02 §7 字段级定义） | ✅ 1 表（P0 不读不写，见 docs/03 §6） | — | ✅ Python 3.12 / FastAPI + asyncpg：日指标/streak 改读 SRS v2 `study_attempts` 导出，121 passed（含 v3 first_recall easy、缺当前状态口径），已随统一 v3 上线（§1.24） | ✅ v3 统计口径已生效（§1.24）；stats client 已改为 `srs:attempts:export`（1 行 UPDATE，2026-12-18） | ✅ B 机 systemd（`stats-service.service`，127.0.0.1:8004，网关 `/stats/*`；见 §1.10）；2026-12-18 v2、2026-12-19 v3 已上线（§1.24） | A |
+| monitor-service | A | 🟡 设计稿待评审（[设计稿](../services/monitor-service/design/monitor-service-设计稿.md)） | ⬜ 拟新建 `svc_monitor`，待批准 | — | ⬜ | ⬜ | ⬜ | A |
 
 > 负责人按 [04-dev-handbook.md](04-dev-handbook.md) 第 1 节填的 A/B 代号，**请两位确认后替换成名字**。
 
@@ -216,6 +217,7 @@
 | B-21 | 网关 `client_max_body_size 64k` 低于 read 画布契约 256KB 序列化上限，大画布经网关可能先被 nginx 413（非 JSON 信封） | 前端画布保存 | A 线网关配置 / owner | 🟡 2026-12-18 网关 client_max_body_size 已调至 256k 并 reload（§1.19）；尚未专门实测 413 |
 | B-22 | 新词「秒了」快捷动作（#89 历史实现）：owner 已确认仅新词卡片右上角有按钮、正常占 N 名额、之后不再复习/不再抽到；owner 2026-12-18 说「开工」，按 Q3 请示视为批准 `skipped_at` + quick_known stage 的数据层与 stats 口径 | srs 新词体验 / 排期 | owner | ✅ PR #89 已合并（62f7394，§1.20），并随统一 v3 于 2026-12-19 上线（§1.24）；仅新词限制已被 [26 · 统一学习流程](26-统一学习流程设计稿.md)（§1.22，已合 #91）取代——v3 恢复永久退出并扩展到所有词，另加秒杀名单，实现见 §1.23/§1.24 |
 | B-23 | **统一学习流程 v3 的数据层改动**：study_plan_items.state 5→3 并改 CHECK、删 kind 及其 CHECK；study_plans 删 initial_review_count / initial_new_count；study_attempts 新增可空 choice / elapsed_ms、choice+用时→rating 与 10s 特例的 CHECK、idx_sa_pending（排除 instant）并放宽 first_recall 允许 easy；stats 的 rating 白名单需允许 first_recall easy（无结构改）。另加 GET /srs/quick-known 秒杀名单与 plan 时区次日 00:00 的 sweeper。见 [26 §2.8](26-统一学习流程设计稿.md)。 | srs-service、stats-service、学习前端、实施排期 | owner 已授权实现 | ✅ owner 2026-12-19 说「开始实现吧已经合并了」= 批准按已合并设计开工；[migration](../db/migrations/202612190800__srs__unified_study_flow.sql) + [baseline](../db/baseline/03-svc_srs.sql) 已随 PR #92 合并并应用于 B 机（10 表，回放 + 生产 E2E 见 §1.24）。上线暴露直切遗漏 #89 的 stage_check，13:21 已生产热修；仓库前向回补 [202612191330__srs__quick_known_stage_check.sql](../db/migrations/202612191330__srs__quick_known_stage_check.sql) 待修复 PR 合并、不改 baseline |
+| B-24 | **monitor-service 上线监控设计待拍板**：新增 `monitor-service`（Go）与 `svc_monitor`；拟增 `svc_auth.login_events`（登录成功事件）、`study_attempts(created_at,user_id)` 索引，并在网关加监控 JSON 日志和 `/auth/internal` 403。学习口径（是否含 quick_known/完成计划）、注册是否算登录、是否新开库、看板入口未定；见 [设计稿](../services/monitor-service/design/monitor-service-设计稿.md) §2.10。 | 上线后运营监控 / 实现排期 | owner（Q1–Q7；Q3 数据层明确同意） | 🟡 设计稿待评审（2026-12-23，§1.33）；批准前不写实现、migration、baseline |
 
 ### 1.18 srs v2 学习流程实现（2026-12-17 本地实现；2026-12-18 已上线，见 §1.19）
 
@@ -332,6 +334,13 @@
 - **范围**：按 [29 · 阅读页重设计](29-阅读页重设计-单图拆句与点词即查.md) 的「点词即查」切片，只改 `apps/reader`：点击 / 触屏按住约 520ms 词元打开贴着该词元的查词窗；空白、标点、拖动、滚动或形成选区不触发。以完整词元 `form` 发起 `POST /read/articles/:uid/lookup`，用请求序号 + AbortController 丢弃过期响应；查词失败只 toast、不离开正文，查无词条无加入按钮。
 - **实现**：新增 `src/domain/wordLookup.ts`、`src/features/reader/WordLookup.tsx` 及测试。显示词元、lemma、词形、音标、词性 / 释义、歧义候选；用 `GET /srs/notebook` 分页确认真实成员状态；`POST /read/articles/:uid/notebook` 按 `added` / `succeeded` 判定成功，失败保留可重试。查词窗外点 / Esc 关闭并还原焦点；视口边界夹紧、上下自动摆放、滚动 / 缩放重新定位。`vite.config.ts` 补 `/srs/` 开发代理（`READER_DEV_SRS_TARGET`，默认 8003）；不改 LLM 拆分布局、grammar-v3 后端、接口或 DDL。
 - **验证**：`npm run typecheck`、`npm run build` 通过；Vitest 11 files / 89 passed；Playwright lookup spec 4 passed（补手机选区为空断言后 phone 用例再次通过；全量 e2e 9 passed）。覆盖桌面 / 390px 手机点击与长按、无选区、查词窗几何、已收录 / 未收录 / 歧义词形、成员分页、加入失败重试、502 toast、过期响应中止及 Esc / 外点关闭。截图与几何 JSON 在本地 ignored `.local/word-lookup-qa/`（不入库）。未部署，未做真实网关 / 词库验收。
+
+### 1.33 上线后运营监控 monitor-service（2026-12-23，设计稿待评审）
+
+- **设计稿**：新增 [monitor-service 设计稿](../services/monitor-service/design/monitor-service-设计稿.md)。回答上线后访问 / 登录 / 今日学习人数；全站日计数，不做付费意愿推断，也不把 UV 或账号数当转化率。
+- **方案要点**：Go（chi + pgx）已由 owner 确认；新服务只监听回环、用自有 `svc_monitor`；网关额外写不含 query 的 JSON 访问日志（IP 只存 HMAC 摘要）；auth 成功密码登录写 `login_events`；srs 提供 `study_attempts` 按上海日 distinct 的内部聚合。数据缺失保持 null/stale，不能当 0。
+- **状态与边界**：待评审，未写代码 / DDL / 部署；DDL 拟增 `svc_auth.login_events`、srs `(created_at,user_id)` 索引和 `svc_monitor` 库，须按 §3 + 本行登记后再取得 owner 明确同意，未写 migration/baseline。设计稿指出网关现有 403 规则没覆盖 `/auth/internal`，接入前必须补。
+- **待拍板**：设计稿 §2.10 Q1–Q7：学习口径、登录是否含新注册、新开库、看板入口、固定时区、访客摘要保留期、付费意愿动作。
 
 ## 4. 基础设施
 
