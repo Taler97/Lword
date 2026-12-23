@@ -1,4 +1,4 @@
-> 最后更新：2026-12-23 16:12 CST（§1.32 阅读页点词查词前端已实现并通过 Vitest / Playwright；§1.31 read-service 语法结构 grammar-v3 后端已实现并通过单测 / 契约 / 临时真库集成，PR 待评审、未部署；§1.30 阅读页重设计、单图拆句与点词即查设计稿已整理、待评审；§1.29 read-service 语法解析 Qwen3.8-Flash（grammar-v2）已合并上线并通过真实千问验收：9/9 样本成功（其中 2 条经纠错）、9/9 再次请求命中缓存，临时用户已清理；§1.28 为上线前实现记录；§1.27 语法解析切 Qwen3.8-Flash 设计；§1.26 read-service 语法 parse 的 LLM 调用链已用 mock 返回 + 临时真库 + 真浏览器渲染验证通过，顺带修复 Fastify `request.signal` 误中止正常请求并补 2 条 HTTP 生命周期回归测试；未调用真实 DeepSeek，实现 PR 待评审；§1.25 学习入口频段轻量读取方案 A 已实现并通过隔离性能验收与真实 E2E，未部署、实现 PR 待评审合入；§1.24 统一学习流程 v3 已上线并完成真实 E2E；PR #92 合 47b0233、前端 PR #1 合 fe8c18f；上线瞬态缺 #89 的 stage CHECK 已 13:21 热修，仓库前向 migration 待补 PR；§1.23 为上线前实现验证；§1.22 设计 PR #91 合 f37bc6b；§1.21 #90 已随 v3 上线；§1.20 #89 的旧新词秒了已由 v3 取代；§1.19 srs v2 历史）｜维护：两人共同
+> 最后更新：2026-12-23 16:52 CST（§1.32 阅读页点词查词已合并 PR #105 并上线，真实网关登录 / 桌面点击 / 手机长按查词通过；§1.31 grammar-v3 后端实现 PR #103 已合并、未部署；§1.30 阅读页重设计、单图拆句与点词即查设计稿 PR #102 已合并；§1.29 read-service 语法解析 Qwen3.8-Flash（grammar-v2）已合并上线并通过真实千问验收：9/9 样本成功（其中 2 条经纠错）、9/9 再次请求命中缓存，临时用户已清理；§1.28 为上线前实现记录；§1.27 语法解析切 Qwen3.8-Flash 设计；§1.26 read-service 语法 parse 的 LLM 调用链已用 mock 返回 + 临时真库 + 真浏览器渲染验证通过，顺带修复 Fastify `request.signal` 误中止正常请求并补 2 条 HTTP 生命周期回归测试；未调用真实 DeepSeek，实现 PR 待评审；§1.25 学习入口频段轻量读取方案 A 已实现并通过隔离性能验收与真实 E2E，未部署、实现 PR 待评审合入；§1.24 统一学习流程 v3 已上线并完成真实 E2E；PR #92 合 47b0233、前端 PR #1 合 fe8c18f；上线瞬态缺 #89 的 stage CHECK 已 13:21 热修，仓库前向 migration 待补 PR；§1.23 为上线前实现验证；§1.22 设计 PR #91 合 f37bc6b；§1.21 #90 已随 v3 上线；§1.20 #89 的旧新词秒了已由 v3 取代；§1.19 srs v2 历史）｜维护：两人共同
 
 > **唯一事实来源。** 每次 PR 顺手改自己那一行，review 时进度自动同步，不用开会问"你做到哪了"。
 
@@ -313,25 +313,26 @@
 - **缓存与清理**：验收后新增 `grammar_parse_cache` 9 行（`grammar-v2`，按设计保留 TTL）；临时 user 的 auth/session/settings/grammar items 已清理，其余相关计数恢复到验收前；其他 SRS/stats 数据未变。脱敏证据在 ignored 的 `.local/tmp/qwen-grammar-acceptance-results.txt`。
 - **边界**：9 段一次性样本文本验收通过，不等同于长期可用性或全量文章质量结论；回滚步骤与旧包、旧 dist、旧 env 的 root-only 备份见部署记录与设计稿 §4。
 
-### 1.30 阅读页重设计、单图拆句与点词即查设计稿（2026-12-22，仅文档，待评审）
+### 1.30 阅读页重设计、单图拆句与点词即查设计稿（2026-12-22，设计 PR #102 已合并）
 
 - **设计稿**：新增 [29 · 阅读页重设计：正文内单图拆句与点词即查](29-阅读页重设计-单图拆句与点词即查.md)。把本轮讨论的决定整理成待评审提案：正文优先的三列 / 手机单列布局、严格区分拖选与点词、同一张图四阶段点亮、LLM 显式给出谓语 / 主干 / 修饰挂载 `structure`、点击 / 长按单词直接查词。
 - **范围**：`apps/reader` + `read-service`；`word-service` 复用已有 lookup 合同。建议 `parser_version` 升为 `grammar-v3`，旧 v2 不迁移只计 stale；不加表 / 列，不改 lookup 接口。只改本稿与这条台账，不改业务代码 / SQL / seed。
 - **原型证据**：本机 gitignored 的 `.local/grammar-split-demo/reader-v2.*` 已过四套 Playwright QA（桌面、手机、lookup、点击 / 长按）；不是已接真实 LLM 或词库的实现。
-- **待拍板**：只做单句还是保留整段、旧 14 标签是否退役、译文 / 移除入口、嵌套挂载、ambiguous、token 边界等见设计稿 §7；设计通过前不实现。**已拍板：不采用 PR #97（区间包含树）的内容，已关闭 #97；本稿是唯一推进的方案。** 2026-12-22 用户指示先做后端，见 §1.31；前端与未决项未落地。
+- **待拍板**：只做单句还是保留整段、旧 14 标签是否退役、译文 / 移除入口、嵌套挂载、ambiguous、token 边界等见设计稿 §7；设计通过前不实现。**已拍板：不采用 PR #97（区间包含树）的内容，已关闭 #97；本稿是唯一推进的方案。** 2026-12-22 用户指示先做后端，见 §1.31；点词查词前端见 §1.32；其余未决项未落地。
 
-### 1.31 read-service 语法结构 grammar-v3 后端（2026-12-22，实现 PR 待评审，未部署）
+### 1.31 read-service 语法结构 grammar-v3 后端（2026-12-22，实现 PR #103 已合并，未部署）
 
-- **依据**：[29 · 阅读页重设计](29-阅读页重设计-单图拆句与点词即查.md)（设计 PR #102 待评审），按用户 2026-12-22「可以先做后端」实现。只改 read-service 的 grammar-v3 domain / prompt / tests / README，并同步 docs/02 / 03；不改 apps/reader、lookup、DDL、seed 或部署。栈式实现 PR 的 base 为 `docs/read-grammar-split-redesign`，合并顺序 **#102 → 本 PR**。
+- **依据**：[29 · 阅读页重设计](29-阅读页重设计-单图拆句与点词即查.md)（设计 PR #102 已合并），按用户 2026-12-22「可以先做后端」实现。只改 read-service 的 grammar-v3 domain / prompt / tests / README，并同步 docs/02 / 03；不改 apps/reader、lookup、DDL、seed 或部署。栈式实现 PR #103 的 base 为 `docs/read-grammar-split-redesign`，按 **#102 → #103** 合并（均已合并）；当前未部署。
 - **实现**：`GRAMMAR_PARSER` 为 `grammar-v3 / prompt-v3 / schema-v2 / qwen3.8-flash`。模型根对象严格为 `{translation_zh, structure}`；`structure` 含按阅读顺序的 `trunk` / `predicates` / `modifiers[]`。modifier 为 `tag + attach_to`，状语从句可选 9 值 `logic`；`attach_to` 必须完全落在一个 trunk span 内（当前一层挂载、不可自指）。旧 labels 形状拒收；严格校验覆盖词元/UTF-16 边界、无首尾空白、互不重叠、谓语被主干或修饰块包含、所有英文词元被主干或修饰覆盖、总项 ≤200，并规范化排序。缓存键、GET 的 stale 计数、POST 相交替换、最多一次纠错与 20s / 25s / 30s 预算不变；旧 v2 行不迁移，无 DDL。`resolveAnchor` 仍接受同段整句或整段（设计 Q1 尚未拍板）。
 - **测试**：`typecheck`、`build` 通过；`test/unit/grammar.test.ts` 20 passed、`test/contract/grammar.test.ts` 20 passed。`npm test` 无真库 **145 passed / 12 skipped**；连接本机 SSH tunnel 指向 PostgreSQL，用全权角色在内存中构造 DSN 建一次性 `read_grammar_it_test` / `read_it_test`（回放 baseline，结束 DROP），全量 **14 files / 157 passed**；覆盖真实 Fastify → mock Chat Completions → 缓存/L2 的 v3 成功、纠错、非法两次 502、超时不落库。未调用真实模型。
 - **边界**：未部署、真实模型未验收；不改前端布局 / lookup / 数据库结构。设计稿 §7 的其余待拍板项（是否收紧为单句、是否退役旧 14 标签、嵌套、移除入口等）留给评审，未擅自定。
 
-### 1.32 阅读页点词查词前端（2026-12-23，实现 PR 待评审，未部署）
+### 1.32 阅读页点词查词前端（2026-12-23，实现 PR #105 已合并并上线）
 
 - **范围**：按 [29 · 阅读页重设计](29-阅读页重设计-单图拆句与点词即查.md) 的「点词即查」切片，只改 `apps/reader`：点击 / 触屏按住约 520ms 词元打开贴着该词元的查词窗；空白、标点、拖动、滚动或形成选区不触发。以完整词元 `form` 发起 `POST /read/articles/:uid/lookup`，用请求序号 + AbortController 丢弃过期响应；查词失败只 toast、不离开正文，查无词条无加入按钮。
 - **实现**：新增 `src/domain/wordLookup.ts`、`src/features/reader/WordLookup.tsx` 及测试。显示词元、lemma、词形、音标、词性 / 释义、歧义候选；用 `GET /srs/notebook` 分页确认真实成员状态；`POST /read/articles/:uid/notebook` 按 `added` / `succeeded` 判定成功，失败保留可重试。查词窗外点 / Esc 关闭并还原焦点；视口边界夹紧、上下自动摆放、滚动 / 缩放重新定位。`vite.config.ts` 补 `/srs/` 开发代理（`READER_DEV_SRS_TARGET`，默认 8003）；不改 LLM 拆分布局、grammar-v3 后端、接口或 DDL。
-- **验证**：`npm run typecheck`、`npm run build` 通过；Vitest 11 files / 89 passed；Playwright lookup spec 4 passed（补手机选区为空断言后 phone 用例再次通过；全量 e2e 9 passed）。覆盖桌面 / 390px 手机点击与长按、无选区、查词窗几何、已收录 / 未收录 / 歧义词形、成员分页、加入失败重试、502 toast、过期响应中止及 Esc / 外点关闭。截图与几何 JSON 在本地 ignored `.local/word-lookup-qa/`（不入库）。未部署，未做真实网关 / 词库验收。
+- **验证**：`npm run typecheck`、`npm run build` 通过；Vitest 11 files / 89 passed；Playwright lookup spec 4 passed（补手机选区为空断言后 phone 用例再次通过；全量 e2e 9 passed）。覆盖桌面 / 390px 手机点击与长按、无选区、查词窗几何、已收录 / 未收录 / 歧义词形、成员分页、加入失败重试、502 toast、过期响应中止及 Esc / 外点关闭。截图与几何 JSON 在本地 ignored `.local/word-lookup-qa/`（不入库）。真实网关 / 词库验收见下条上线记录。
+- **上线（2026-12-23）**：PR #105 已合并（bdb5ff3）。只更新 B 机 `/opt/reader/` 的 3 个 dist 文件（`index.html`、`assets/index-CiqlVcii.js` 298178 B、`assets/index-BpXPv4YR.css` 21270 B），旧 assets 保留；备份在 `/root/rtw-rollout-20261223-reader/backup/`。`nginx -t` 通过，nginx 配置未改也未 reload，未重启 read-service / gateway。公网 `/reader/` 与文章深链 200 且 HTML 哈希一致，JS / CSS 200 且 immutable。真实网关登录后，桌面 1440×1000 点击 lived 只发 1 次 lookup（200，word_id w_00000265，lemma live，过去式、音标、释义），Esc 移除高亮 / 查词窗；手机 390×844 长按 520ms 查词成功，触发 / 结束均无文字选区，查词窗完整在视口且不挡底部栏。未点加入生词本，未改用户数据；无 console / page / request 失败。几何与文案证据：本地 ignored `.local/rollout-20261223-reader/prod-browser-evidence-20261223.json` 及两张截图。grammar-v3 后端仍未部署。
 
 ## 4. 基础设施
 
