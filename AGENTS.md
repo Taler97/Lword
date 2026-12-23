@@ -17,6 +17,7 @@ git log --oneline -1 origin/main  # 远端 main 现在到哪了
 - **不要**在不知道落后多少个提交的情况下动文件——基于旧版本改，PR 的 diff 会混进别人的改动
 - `git pull` 偶尔会卡在网络上没有输出：拆成 `git fetch` + 本地 `merge --ff-only` 两步，能看出卡在哪
 - 动手前还要确认：当前分支**不是** `main`，且基于最新的 `origin/main`
+- **先确认仓库边界。** 看当前仓库根、`git remote -v` 与相关同级仓库的 README，确认目标目录属于哪个仓库。前端代码（含 Reader SPA）只在独立仓库 [retain-the-word-frontend](https://github.com/Taler97/retain-the-word-frontend) 的 `reader/`；本仓库只放后端、契约、网关配置和跨服务设计稿。事故教训见 §9。
 
 | 文件 | 管什么 | 什么时候必读 |
 |---|---|---|
@@ -154,3 +155,21 @@ git log --oneline -1 origin/main  # 远端 main 现在到哪了
 - 未经确认不引入新的框架、依赖或服务。
 - 修改本机**全局配置**（`git config --global`、`~/.ssh/config`、系统服务）前必须告知并说明原因。
 - 操作服务器优先只读；任何写操作前先说明意图。
+
+## 9. 仓库边界：2026-12-23 的失败教训
+
+**事实**：Reader SPA 是独立仓库 [retain-the-word-frontend](https://github.com/Taler97/retain-the-word-frontend) 的 `reader/`，不属于本后端仓库。2026-12-23 做点词查词时，我误以为它在本仓库 `apps/reader`，在错位置改了代码，合并 PR #105 并部署到 `/opt/reader`，还开了进度 PR #106；用户指出两个仓库和目录彼此独立后才发现。
+
+**为什么会发生**：
+
+- 没有在动手前核对当前仓库根、`git remote -v`、相邻仓库与 README；本地恰好有个 `apps/reader`，就把它当成 monorepo 的一部分。
+- 旧设计稿写着的 `apps/reader` 被当成现状与授权，没有发现它与实际仓库边界矛盾。文档、目录、用户说法冲突时应该停下问。
+- 本地能安装、构建、测试通过，被当成了「仓库归属正确」的证据；部署前也没有再核对构建产物的来源仓库与 commit。
+- 责任在这次执行者，不该推给旧文档；看到异常就应核实。
+
+**以后必须**：
+
+1. 任务开始先确认仓库边界：看 repo root、`git remote -v`、同级目录与相关 README。涉及前端只改 `retain-the-word-frontend`；本仓库没有 `apps/reader`，也不新建前端源码目录。
+2. 文档与实际情况冲突时先报告 owner，不擅自选一边，更不能凭旧稿继续实现或部署。
+3. PR 正文写清仓库与关键路径；上线前核对「哪个仓库的哪个 commit → 构建 → 哪个部署目录」。
+4. 不以「本地 build 成功」证明仓库归属；跨仓引用写绝对链接并在那个仓库完成验证。
