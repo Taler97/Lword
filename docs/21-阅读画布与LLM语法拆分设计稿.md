@@ -5,6 +5,8 @@
 >
 > **本稿改掉三处旧说法**：PRD §4.5 的「按句触发、句子成分树」→「按选区（整句或整段）触发、扁平标签」；「结果按句缓存」→「按文本内容 + 解析版本缓存，并按用户 × 文章保存」；[接口契约](02-api-contract.md) §6.8 的 `POST .../sentences/{idx}/parse` 占位与 `sentence_parse_cache` 不再沿用。评审通过后再同步这些文档。
 
+> **仓库更正（2026-12-23）**：Reader SPA 位于独立前端仓库 [retain-the-word-frontend 的 reader/](https://github.com/Taler97/retain-the-word-frontend/tree/main/reader)，不在本后端仓库。原稿写于 2026-12-17 的「仓库当前没有前端源码」只指当时查看的后端仓库；实现从一开始就应放独立前端仓库的 `reader/`。
+
 ## 0. 元信息
 
 | 项 | 值 |
@@ -251,7 +253,7 @@ POST /read/articles/{article_uid}/grammar/parse
 
 ### 2.5 技术栈与实现边界
 
-技术栈已选定：前端 **React + TypeScript + Vite** 的响应式 Web SPA；后端继续用 `read-service` 的现有 TypeScript / Node.js 栈。仓库当前没有前端源码，本次从零新增前端应用；不新建后端服务。
+技术栈已选定：前端 **React + TypeScript + Vite** 的响应式 Web SPA；后端继续用 `read-service` 的现有 TypeScript / Node.js 栈。当时本后端仓库没有前端源码，本次在独立前端仓库 `retain-the-word-frontend` 的 `reader/` 从零新增前端应用；不新建后端服务。
 
 | 范围 | 选定与界线 |
 |---|---|
@@ -275,7 +277,7 @@ POST /read/articles/{article_uid}/grammar/parse
 | 表 / 列 | 新增 `grammar_parse_cache`、`user_article_grammar_items`；废除 `sentence_parse_cache`（旧表不可复用，新流程重建）；`user_article_canvases` 完全不动 |
 | 接口 | 新增 GET grammar、POST grammar/parse、DELETE grammar item；移除 §6.8 的 parse 占位。旧占位从未实现，无兼容包袱。既有 `/canvas` 契约不变 |
 | 后端代码 | `read-service` 新增 grammar 三接口、输入校验、LLM 适配器、缓存读写、事务替换和错误码，既有 `/canvas` 行为不变 |
-| 前端代码 | 仓库当前没有前端源码；新建 React + TypeScript + Vite 的 Web SPA，做 L0 DOM 正文、选区 → anchor、L1 / L2 独立叠层与显隐、翻译卡片、拆分 / 清除交互和两层加载保存。目录 / 包名在实现 PR 定 |
+| 前端代码 | 当时独立前端仓库没有 Reader 源码；在该仓库的 `reader/` 新建 React + TypeScript + Vite 的 Web SPA，做 L0 DOM 正文、选区 → anchor、L1 / L2 独立叠层与显隐、翻译卡片、拆分 / 清除交互和两层加载保存。目录 / 包名在实现 PR 定 |
 | 依赖 | 前端引入 React、Vite、TypeScript 工具链及 Vitest / Testing Library / Playwright（dev）；不引画布引擎，UI / 状态库 v1 不引，确需引入时另评审。后端用 Node 22 内置 `fetch` 写 LLM 适配器，不引新的 LLM SDK；具体依赖和版本在实现 PR 锁定 |
 | 网关 | 复用现有 `/read/` 代理，网关 30s 不变，不新增 CORS 规则 |
 | 已存数据 | 没有旧解析数据要迁移。新表从空开始；不动任何 L1 / L0 数据 |
