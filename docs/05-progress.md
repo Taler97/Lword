@@ -1,4 +1,4 @@
-> 最后更新：2026-12-23 17:24 CST（§1.33 更正 §1.32 的仓库归属：Reader 前端从本仓库 apps/reader 移到独立前端仓库 retain-the-word-frontend/reader/，删除本仓库 apps/reader 并补 AGENTS §9（待评审）；§1.32 阅读页点词查词已合并 PR #105 并上线（前端位置有误，见 §1.33），真实网关登录 / 桌面点击 / 手机长按查词通过；§1.31 grammar-v3 后端实现 PR #103 已合并、未部署；§1.30 阅读页重设计、单图拆句与点词即查设计稿 PR #102 已合并；§1.29 read-service 语法解析 Qwen3.8-Flash（grammar-v2）已合并上线并通过真实千问验收：9/9 样本成功（其中 2 条经纠错）、9/9 再次请求命中缓存，临时用户已清理；§1.28 为上线前实现记录；§1.27 语法解析切 Qwen3.8-Flash 设计；§1.26 read-service 语法 parse 的 LLM 调用链已用 mock 返回 + 临时真库 + 真浏览器渲染验证通过，顺带修复 Fastify `request.signal` 误中止正常请求并补 2 条 HTTP 生命周期回归测试；未调用真实 DeepSeek，实现 PR 待评审；§1.25 学习入口频段轻量读取方案 A 已实现并通过隔离性能验收与真实 E2E，未部署、实现 PR 待评审合入；§1.24 统一学习流程 v3 已上线并完成真实 E2E；PR #92 合 47b0233、前端 PR #1 合 fe8c18f；上线瞬态缺 #89 的 stage CHECK 已 13:21 热修，仓库前向 migration 待补 PR；§1.23 为上线前实现验证；§1.22 设计 PR #91 合 f37bc6b；§1.21 #90 已随 v3 上线；§1.20 #89 的旧新词秒了已由 v3 取代；§1.19 srs v2 历史）｜维护：两人共同
+> 最后更新：2026-12-23 23:14 CST（§1.34 监控设计稿 v2 待评审：口径与 Go 已确认，新增公网 /admin/ 管理后台、独立管理员账户与 MVP 图表；§1.33 更正 §1.32 的仓库归属：Reader 前端从本仓库 apps/reader 移到独立前端仓库 retain-the-word-frontend/reader/，删除本仓库 apps/reader 并补 AGENTS §9（后端 PR #107 已合并，前端迁移 PR #2 待评审）；§1.32 阅读页点词查词已合并 PR #105 并上线（前端位置有误，见 §1.33），真实网关登录 / 桌面点击 / 手机长按查词通过；§1.31 grammar-v3 后端实现 PR #103 已合并、未部署；§1.30 阅读页重设计、单图拆句与点词即查设计稿 PR #102 已合并；§1.29 read-service 语法解析 Qwen3.8-Flash（grammar-v2）已合并上线并通过真实千问验收：9/9 样本成功（其中 2 条经纠错）、9/9 再次请求命中缓存，临时用户已清理；§1.28 为上线前实现记录；§1.27 语法解析切 Qwen3.8-Flash 设计；§1.26 read-service 语法 parse 的 LLM 调用链已用 mock 返回 + 临时真库 + 真浏览器渲染验证通过，顺带修复 Fastify `request.signal` 误中止正常请求并补 2 条 HTTP 生命周期回归测试；未调用真实 DeepSeek，实现 PR 待评审；§1.25 学习入口频段轻量读取方案 A 已实现并通过隔离性能验收与真实 E2E，未部署、实现 PR 待评审合入；§1.24 统一学习流程 v3 已上线并完成真实 E2E；PR #92 合 47b0233、前端 PR #1 合 fe8c18f；上线瞬态缺 #89 的 stage CHECK 已 13:21 热修，仓库前向 migration 待补 PR；§1.23 为上线前实现验证；§1.22 设计 PR #91 合 f37bc6b；§1.21 #90 已随 v3 上线；§1.20 #89 的旧新词秒了已由 v3 取代；§1.19 srs v2 历史）｜维护：两人共同
 
 > **唯一事实来源。** 每次 PR 顺手改自己那一行，review 时进度自动同步，不用开会问"你做到哪了"。
 
@@ -26,6 +26,7 @@
 | train-service | A | ✅ | ✅ 3 表 | ✅ `fsrs_params_universal` v1（FSRS-6 / 21 权重） | ✅ FSRS-6 + compute/params + compute-batch、switch/import + EdDSA 服务鉴权；156 passed / 7 skipped（无库），compute-batch 严格参数快照 fail-closed；2026-12-19 已随 v3 上线（§1.24） | ✅ compute-batch 已随 v3 上线（§1.24）；真实复习提交触发 compute 并推进间隔；写入接口生产已关闭（403/40005） | ✅ B 机 systemd（`train-service.service`，127.0.0.1:8005；仅回环，不经网关；见 §1.9） | A |
 | read-service | B | ✅ | ✅ 5 表（`articles` 加 `author`/`source_url`/`license`；新增 `grammar_parse_cache`、`user_article_grammar_items`，baseline/migration 已回放） | ✅ 55 篇公版文章（4 级） | ✅ TS/Fastify/Kysely：8 P0 接口 + 3 条 L2 语法接口 + EdDSA/JWKS + service token + 统一信封/降级；139 passed / 12 skipped（无真库 151 用例；设 READ_TEST_DATABASE_URL 后 151 passed），typecheck/build 通过；语法 parse 已适配 Qwen3.8-Flash（grammar-v2，§1.28），mock 调用链已验（§1.26）；阅读画布与语法前端在独立前端仓库 `retain-the-word-frontend` 的 `reader/`；grammar-v3 后端已实现（145 passed / 12 skipped；真库 157 passed，§1.31），待评审、未部署 | ✅ 8/8 接口真实可用；生词本改走 srs internal add 并经网关验收（69/69，§1.13；D2/D6 不进入复习队列，原始 P0 第2条仍不称全通过）。语法拆分与阅读画布 2026-12-18 已上线并做浏览器验收；语法 parse 于 2026-12-21 已适配并上线千问 Qwen3.8-Flash（grammar-v2，§1.28–§1.29），完成真实解析验收；grammar-v3 后端已实现，待评审、未部署（§1.31）；此前 mock LLM 调用链已验（§1.26） | ✅ B 机 systemd（`read-service.service`，127.0.0.1:3003，网关 `/read/*`；旧 8010 实例已替换；见 §1.9/§1.13；§1.16 新版本 2026-12-18 已上线（§1.19）） | B |
 | stats-service | A | ✅ P0 设计已合并（[设计稿](../services/stats-service/design/stats-service-设计稿.md)；docs/02 §7 字段级定义） | ✅ 1 表（P0 不读不写，见 docs/03 §6） | — | ✅ Python 3.12 / FastAPI + asyncpg：日指标/streak 改读 SRS v2 `study_attempts` 导出，121 passed（含 v3 first_recall easy、缺当前状态口径），已随统一 v3 上线（§1.24） | ✅ v3 统计口径已生效（§1.24）；stats client 已改为 `srs:attempts:export`（1 行 UPDATE，2026-12-18） | ✅ B 机 systemd（`stats-service.service`，127.0.0.1:8004，网关 `/stats/*`；见 §1.10）；2026-12-18 v2、2026-12-19 v3 已上线（§1.24） | A |
+| monitor-service | A | 🟡 v2 设计稿待评审（[设计稿](../services/monitor-service/design/monitor-service-设计稿.md)；口径与 Go 已确认，公网 `/admin/` 后台/独立管理员账户待评审） | ⬜ 拟新建 `svc_monitor`（4 指标表 + 2 管理员表），DDL 待批准 | — | ⬜ | ⬜ | ⬜ | A |
 
 > 负责人按 [04-dev-handbook.md](04-dev-handbook.md) 第 1 节填的 A/B 代号，**请两位确认后替换成名字**。
 
@@ -216,6 +217,7 @@
 | B-21 | 网关 `client_max_body_size 64k` 低于 read 画布契约 256KB 序列化上限，大画布经网关可能先被 nginx 413（非 JSON 信封） | 前端画布保存 | A 线网关配置 / owner | 🟡 2026-12-18 网关 client_max_body_size 已调至 256k 并 reload（§1.19）；尚未专门实测 413 |
 | B-22 | 新词「秒了」快捷动作（#89 历史实现）：owner 已确认仅新词卡片右上角有按钮、正常占 N 名额、之后不再复习/不再抽到；owner 2026-12-18 说「开工」，按 Q3 请示视为批准 `skipped_at` + quick_known stage 的数据层与 stats 口径 | srs 新词体验 / 排期 | owner | ✅ PR #89 已合并（62f7394，§1.20），并随统一 v3 于 2026-12-19 上线（§1.24）；仅新词限制已被 [26 · 统一学习流程](26-统一学习流程设计稿.md)（§1.22，已合 #91）取代——v3 恢复永久退出并扩展到所有词，另加秒杀名单，实现见 §1.23/§1.24 |
 | B-23 | **统一学习流程 v3 的数据层改动**：study_plan_items.state 5→3 并改 CHECK、删 kind 及其 CHECK；study_plans 删 initial_review_count / initial_new_count；study_attempts 新增可空 choice / elapsed_ms、choice+用时→rating 与 10s 特例的 CHECK、idx_sa_pending（排除 instant）并放宽 first_recall 允许 easy；stats 的 rating 白名单需允许 first_recall easy（无结构改）。另加 GET /srs/quick-known 秒杀名单与 plan 时区次日 00:00 的 sweeper。见 [26 §2.8](26-统一学习流程设计稿.md)。 | srs-service、stats-service、学习前端、实施排期 | owner 已授权实现 | ✅ owner 2026-12-19 说「开始实现吧已经合并了」= 批准按已合并设计开工；[migration](../db/migrations/202612190800__srs__unified_study_flow.sql) + [baseline](../db/baseline/03-svc_srs.sql) 已随 PR #92 合并并应用于 B 机（10 表，回放 + 生产 E2E 见 §1.24）。上线暴露直切遗漏 #89 的 stage_check，13:21 已生产热修；仓库前向回补 [202612191330__srs__quick_known_stage_check.sql](../db/migrations/202612191330__srs__quick_known_stage_check.sql) 待修复 PR 合并、不改 baseline |
+| B-24 | **monitor-service 监控设计待评审**（v2）：新增 Go `monitor-service`、`svc_monitor`（4 指标表 + 2 管理员表）、`svc_auth.login_events`、`study_attempts(created_at,user_id)` 索引；网关新增不含 query 的 JSON 日志与 `/auth/internal` 403，并开公网 `/admin/` 与 `/admin/api/*` 后台。口径已确认（含 quick_known、注册不算登录、Asia/Shanghai、访客摘要留 30 天）；看板为独立管理员账户 + MVP 三组图表，待评审。见 [设计稿](../services/monitor-service/design/monitor-service-设计稿.md)。 | 上线后运营监控 / 实现排期 | owner（设计评审；DDL 须另行明确同意） | 🟡 设计稿 v2 待评审（2026-12-23，§1.34）；批准前不写实现、migration、baseline |
 
 ### 1.18 srs v2 学习流程实现（2026-12-17 本地实现；2026-12-18 已上线，见 §1.19）
 
@@ -335,11 +337,19 @@
 - **上线（2026-12-23）**：PR #105 已合并（bdb5ff3）。只更新 B 机 `/opt/reader/` 的 3 个 dist 文件（`index.html`、`assets/index-CiqlVcii.js` 298178 B、`assets/index-BpXPv4YR.css` 21270 B），旧 assets 保留；备份在 `/root/rtw-rollout-20261223-reader/backup/`。`nginx -t` 通过，nginx 配置未改也未 reload，未重启 read-service / gateway。公网 `/reader/` 与文章深链 200 且 HTML 哈希一致，JS / CSS 200 且 immutable。真实网关登录后，桌面 1440×1000 点击 lived 只发 1 次 lookup（200，word_id w_00000265，lemma live，过去式、音标、释义），Esc 移除高亮 / 查词窗；手机 390×844 长按 520ms 查词成功，触发 / 结束均无文字选区，查词窗完整在视口且不挡底部栏。未点加入生词本，未改用户数据；无 console / page / request 失败。几何与文案证据：本地 ignored `.local/rollout-20261223-reader/prod-browser-evidence-20261223.json` 及两张截图。grammar-v3 后端仍未部署。
 
 
-### 1.33 仓库归属更正：Reader 前端迁到独立前端仓库（2026-12-23，待评审）
+### 1.33 仓库归属更正：Reader 前端迁到独立前端仓库（2026-12-23，后端 #107 已合并，前端 PR #2 待评审）
 
 - **事实**：Reader SPA 的源码属于独立前端仓库 `retain-the-word-frontend` 的 `reader/`，不在本后端仓库。2026-12-23 的 §1.32 点词查词前端被错放进本仓库 `apps/reader/`、合并 PR #105 并部署到 `/opt/reader/`；用户指出后核实，并撤回进度 PR #106。
-- **更正**：57 个 tracked 文件迁到前端仓库 `reader/`，两仓 README 同步；本仓库 `git rm -r apps/reader`，并更正 docs 21 / 22 / 23 / 24 / 29、部署说明、nginx 注释和本台账中的路径；`AGENTS.md` §0 加仓库边界提醒、§9 写事故教训与以后必须。后端 API、数据库、网关规则、`/opt/reader/` 部署路径不变。两个更正 PR 均待评审。
+- **更正**：57 个 tracked 文件迁到前端仓库 `reader/`，两仓 README 同步；本仓库 `git rm -r apps/reader`，并更正 docs 21 / 22 / 23 / 24 / 29、部署说明、nginx 注释和本台账中的路径；`AGENTS.md` §0 加仓库边界提醒、§9 写事故教训与以后必须。后端 API、数据库、网关规则、`/opt/reader/` 部署路径不变。后端清理 PR #107 已于 2026-12-23 合并（03753f2）；前端迁移 PR #2 仍待评审。
 - **验证（迁移后前端 worktree）**：`npm ci`；`npm run typecheck`、`npm test`（11 files / 89 passed）、`npm run build` 通过；`npx playwright test` 对 preview **9 passed**。`index-BpXPv4YR.css`（7f877adfc7551a1278a900913fdb98abd5f959923917d84a04fb924cd0dfedd5）与 `index-CiqlVcii.js`（6e3438ba99ed1be4711175c38e0476b1ba826875f5dce046aea069637e5ae46a）的 SHA-256 与上线 manifest 一致；`index.html` 仅从 Windows 混有 CRLF 归一为 LF（494→481 B），引用的资产名与内容一致。除 `reader/README.md` 外，迁移的 Reader tracked 文件内容与迁移前 `7f90388:apps/reader` 完全一致；相对链接检查通过。
+
+### 1.34 上线后运营监控 monitor-service（2026-12-23，v2 设计稿待评审）
+
+- **设计稿**：[monitor-service 设计稿](../services/monitor-service/design/monitor-service-设计稿.md)（v2）。回答上线后访问 / 登录 / 今日学习人数；全站日计数，不做付费意愿推断，也不把 UV 或账号数当转化率。
+- **已确认（owner）**：Go（chi + pgx）；Q1 学习含 quick_known；Q2 注册单列、不算登录；Q3 新开 `svc_monitor`；Q5 固定 `Asia/Shanghai` 日；Q6 访客摘要留 30 天；Q7 不从使用量推断付费意愿。
+- **方案要点**：网关额外写不含 query 的 JSON 访问日志（IP 只存 HMAC 摘要）；auth 成功密码登录写 `login_events`；srs 提供 `study_attempts` 按上海日 distinct 的内部聚合。数据缺失保持 null/stale，不能当 0。
+- **v2 新增（待评审）**：公网 `/admin/` 运营后台与 `/admin/api/*`，独立管理员账户/会话，独立于 auth-service 用户域；新增 `apps/admin` 与 2 张管理员表（`svc_monitor` 共 6 表），MVP 为三组图表（PV/UV、登录/注册、学习）。入口、会话、CSRF/HTTPS、图表见设计稿 §2.11。
+- **状态与边界**：待评审，未写代码 / DDL / 部署；DDL 拟增 `svc_auth.login_events`、srs `(created_at,user_id)` 索引、`svc_monitor` 4 指标表 + 2 管理员表，须按 §3 + 本行登记后再取得 owner 明确同意，未写 migration/baseline。设计稿指出网关现有 403 规则没覆盖 `/auth/internal`，接入前必须补；公网后台依赖 B-20 的 HTTPS 解决。
 
 ## 4. 基础设施
 
@@ -349,7 +359,7 @@
 | 表结构版本化 | ✅ | [db/baseline/](../db/baseline/) 7 份快照 + 角色创建脚本（含 `07-svc_auth.sql`，2026-12-15 B 机建库）；B 机 `svc_word` 4 表 / `svc_srs` 5 表（2026-12-16 加 `notebook_entries`：migration + baseline 同步）；2026-12-18 B 机已应用迁移，`svc_srs` 为 8 表（新增 study_plans/study_plan_items/study_attempts 的 migration 与 baseline）；`svc_user` 于 2026-12-16 清理为仅 `user_settings` 1 张空表，旧 `users`/`current_book_id`/FK 已删除；2026-12-19 统一 v3 migration 后 B 机 `svc_srs` 为 10 表（8 业务 + 2 回滚快照，见 §1.24） |
 | FSRS 冷参数 | ✅ | `svc_train` 以自己角色执行 [seeds/01](../seeds/01_fsrs_params_universal.sql)，重复执行仍为 1 行 |
 | 词表分档 | ✅ | v2 装载 17,178 词，`freq_band` 按 `freq_rank` 分档（rank≤3000 / ≤5000 / 其余），见 [16](16-数据装载决策.md) §1.5；旧 6000 词重切 SQL（[seeds/02](../seeds/02_word_freq_band.sql)）保留为历史 |
-| 技术栈（**按服务定**） | ✅ | 全部定稿：Python（train / trainer / stats）、Go（auth / user / srs）、TypeScript（word / read）；见 [技术栈选定.md](../技术栈选定.md) 与 §4.1 |
+| 技术栈（**按服务定**） | ✅ | 全部定稿：Python（train / trainer / stats）、Go（auth / user / srs / monitor）、TypeScript（word / read）；见 [技术栈选定.md](../技术栈选定.md) 与 §4.1 |
 | 训练部署形态 | ⬜ | 计划：离线 trainer 跑 GPU 机，P2 落地；B 机不跑训练（内存不够） |
 | B 机容器 | ⬜ | `docker ps` 为空 |
 | 代码部署 | ✅ | auth/user/srs/word/read/train/stats 七个服务已部署 B 机（systemd + 回环 `8001`/`8002`/`8003`/`3002`/`3003`/`8005`/`8004`）；开发期网关 `retain-gateway` 已上线（`:80`，`/auth/*`→8001、`/users/*`→8002、`/srs/*`→8003、`/words/*`→3002、`/read/*`→3003、`/stats/*`→8004；各 `/internal/*` 与 `/auth/healthz`、`/words/healthz|readyz` 为 403；train 仅回环不暴露；其余 → gift-web 8090）。stats P0 验收见 §1.10；2026-12-16 生词本 migration 与 srs/read 新版已上线，见 §1.13；2026-12-18 #74/#75/#76 上线，新增 /opt/app、/opt/reader、/app/*、/reader/*，见 §1.19；2026-12-19 统一学习流程 v3 与独立前端已上线（§1.24）。 |
@@ -358,7 +368,7 @@
 ### 4.1 各服务技术栈
 
 看板只记**状态**；选型理由与实现细节见 [技术栈选定.md](../技术栈选定.md) 与各服务 README（分层规则见 [AGENTS.md](../AGENTS.md) §3.1 的例外条）。
-2026-12-15 定稿，按职责分三栈：**Python**（模型/统计）、**Go**（核心业务/身份）、**TypeScript**（内容/阅读）。
+2026-12-15 定稿，按职责分三栈：**Python**（模型/统计）、**Go**（核心业务/身份/运营监控）、**TypeScript**（内容/阅读）；2026-12-23 monitor-service 选 Go（chi + pgx）。
 
 | 服务 | 技术栈 | 状态 |
 |---|---|---|
@@ -369,6 +379,7 @@
 | srs-service | Go（chi + pgx） | ✅ v2 Go 已部署 B 机（§1.13）；✅ 统一学习流程 v3 2026-12-19 已上线（§1.24） |
 | read-service | TypeScript（Node.js 22 + Fastify + zod + Kysely） | ✅ 已部署 B 机；生词本已接 srs internal add（§1.13；D2/D6 不进入复习队列） |
 | stats-service | Python（FastAPI + asyncpg） | ✅ P0 已实现并部署 B 机（127.0.0.1:8004，网关 `/stats/*`；109 passed；见 §1.10）；✅ v2 口径 116 passed、2026-12-18 已上线（§1.19）；✅ v3 口径 121 passed、2026-12-19 已上线（§1.24） |
+| monitor-service | Go（chi + pgx） | 🟡 已定（owner 2026-12-23 同意）；v2 设计稿待评审，未实现（§1.34） |
 | auth-service | Go（chi + pgx/sqlc） | ✅ 已定（Go 核心已实现，sqlc/goose 待接） |
 
 **不要求全栈统一**：跨服务只走 HTTP，语言不一致不影响协作，但字段格式必须严格按 [02-api-contract.md](02-api-contract.md)。
