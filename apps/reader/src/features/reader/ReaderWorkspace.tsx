@@ -22,6 +22,7 @@ import { GrammarPanel } from './GrammarPanel';
 import { OverlayLayer } from './OverlayLayer';
 import type { GrammarHighlight } from './OverlayLayer';
 import { SelectionPanel } from './SelectionPanel';
+import { WordLookup } from './WordLookup';
 
 const EMPTY_ANNOTATIONS: CanvasAnnotation[] = [];
 const EMPTY_GRAMMAR_ITEMS: GrammarItem[] = [];
@@ -55,6 +56,7 @@ interface CanvasLayerProps {
   onShowL2Change: (checked: boolean) => void;
   highlightedLabel: GrammarHighlight | null;
   captureSelection: (clearWhenEmpty: boolean) => void;
+  onClearSelection: () => void;
 }
 
 /**
@@ -73,6 +75,7 @@ function CanvasWorkspace({
   onShowL2Change,
   highlightedLabel,
   captureSelection,
+  onClearSelection,
 }: CanvasLayerProps) {
   const editor = useCanvasEditor(article.article_uid, initialCanvas);
   const { state } = editor;
@@ -217,6 +220,11 @@ function CanvasWorkspace({
           onDeleteAnnotation={handleDeleteAnnotation}
         />
       </aside>
+      <WordLookup
+        article={article}
+        rootRef={rootRef}
+        onClearSelection={onClearSelection}
+      />
     </div>
   );
 }
@@ -233,6 +241,7 @@ interface CanvasUnavailableProps {
   onShowL2Change: (checked: boolean) => void;
   highlightedLabel: GrammarHighlight | null;
   captureSelection: (clearWhenEmpty: boolean) => void;
+  onClearSelection: () => void;
 }
 
 /**
@@ -251,6 +260,7 @@ function CanvasUnavailable({
   onShowL2Change,
   highlightedLabel,
   captureSelection,
+  onClearSelection,
 }: CanvasUnavailableProps) {
   const geometry = useOverlayGeometry({
     rootRef,
@@ -327,6 +337,11 @@ function CanvasUnavailable({
           <p className="hint">画布加载完成后，这里会显示 L1 我的标注工具。</p>
         </section>
       </aside>
+      <WordLookup
+        article={article}
+        rootRef={rootRef}
+        onClearSelection={onClearSelection}
+      />
     </div>
   );
 }
@@ -402,10 +417,10 @@ export function ReaderWorkspace({
     }
   }, [items, selectedItemId, highlightedLabel]);
 
-  const clearSelection = () => {
+  const clearSelection = useCallback(() => {
     window.getSelection()?.removeAllRanges();
     setSelection(null);
-  };
+  }, []);
 
   const handleParse = () => {
     if (!selection || (selection.kind !== 'sentence' && selection.kind !== 'paragraph')) return;
@@ -479,6 +494,7 @@ export function ReaderWorkspace({
           onShowL2Change={setShowL2}
           highlightedLabel={highlightedLabel}
           captureSelection={captureSelection}
+          onClearSelection={clearSelection}
         />
       ) : (
         <CanvasUnavailable
@@ -493,6 +509,7 @@ export function ReaderWorkspace({
           onShowL2Change={setShowL2}
           highlightedLabel={highlightedLabel}
           captureSelection={captureSelection}
+          onClearSelection={clearSelection}
         />
       )}
     </div>
