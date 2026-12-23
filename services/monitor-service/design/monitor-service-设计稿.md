@@ -316,7 +316,7 @@ owner 回复「同意」，并要求「管理后台也上线公网，独立账�
 | srs API / scope | `GET /srs/internal/metrics/daily` → `{date, users}`；新 `srs:metrics:read` | 只返回聚合；现有 `/internal/study-attempts/export` 不改 |
 | 新库 | `svc_monitor` 新库/角色 + baseline（建议 `db/baseline/08-svc_monitor.sql`）+ 6 张表/索引（原 4 指标表 + 2 管理员表） | 不跨库查询；migration 与 baseline 一起提交；临时库回放 |
 | 配置/凭据 | 只给 monitor 的 service token 两个新只读 scope；本地 HMAC 密钥；日志只读权限；管理员口令 scrypt；会话/CSRF 随机 token 的摘要 | 不入库密码、不提交；不复用 stats client；PR 正文不写凭据 |
-| 文档 | 本设计稿；`docs/01` 服务/边界（含管理员独立身份域）；`docs/02` 新 admin API + 字段级契约 + scope；`docs/03` 新表；`docs/05` 服务行/§1.33/B-24；`技术栈选定.md` 补 Go monitor | 本 PR 只动设计稿与 `docs/05` 台账；字段级契约待批准后补 |
+| 文档 | 本设计稿；`docs/01` 服务/边界（含管理员独立身份域）；`docs/02` 新 admin API + 字段级契约 + scope；`docs/03` 新表；`docs/05` 服务行/§1.34/B-24；`技术栈选定.md` 补 Go monitor | 本 PR 只动设计稿与 `docs/05` 台账；字段级契约待批准后补 |
 | 不受影响 | `stats-service`、read、word、user、apps/reader、计费/付费流程与现有统计口径 | 不改现有用户界面/查询路径；上线不要求用户改任何东西 |
 
 **数据层顺序**：本稿虽记录 owner 2026-12-23 的「同意」，仍未写 migration/baseline。原设计的数据层按 owner 同意推进；新增 2 张管理员表待设计评审。实现前均须按 `AGENTS.md` §2 / `db/README.md`：在 `docs/05` §3 登记、owner 明确同意、migration + baseline、临时库空库回放、确认表数/列差异、快照与删临时库。实现 PR 首行按模板写「依据：`services/monitor-service/design/monitor-service-设计稿.md`」（以实际合并后的路径为准）。
