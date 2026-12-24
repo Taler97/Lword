@@ -281,7 +281,7 @@
 
 #### 4.2 生词本（已实现并部署）
 
-> 2026-12-16 owner 批准 [srs 生词本设计稿](../services/srs-service/design/srs-notebook-设计稿.md)（D1–D9），4 条生词本路由已实现、部署并通过 69 项真实验收（[docs/05 §1.13](05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)）；此前 501 状态已解除。表结构见设计稿 §2.2 与 [03](03-db-schema.md) §3.7。注意：按 D2/D6，加入生词本**不创建**学习记录，也**不会**自动出现在复习队列。
+> 2026-12-16 owner 批准 [srs 生词本设计稿](../services/srs-service/design/srs-notebook-设计稿.md)（D1–D9），4 条生词本路由已实现、部署并通过 69 项真实验收（[docs/05 §1.13](https://github.com/Taler97/retain-the-word/blob/cf8224d0c2447faf5354a6f0fc1cde70eb62062a/docs/05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)）；此前 501 状态已解除。表结构见设计稿 §2.2 与 [03](03-db-schema.md) §3.7。注意：按 D2/D6，加入生词本**不创建**学习记录，也**不会**自动出现在复习队列。
 
 用户路由（auth-service 用户 access token，`token_use=user`；`user_id` 只取已验签的数值 `sub`，body 自报 `user_id` 无效）：
 
@@ -766,7 +766,7 @@ word-service 不可用或超时 → `502` + `90003`（**本端点不降级**：�
 
 - `word_ids` 1–20 条，重复项自动去重；格式必须是 `w_` + 8 位数字；超过 20 条 → `400` + `10002`。
 - 逐条用 read 自己的 `ServiceTokenProvider` 服务 token 调 srs internal add（scope `srs:notebook:write`，不再透传用户 Authorization），**部分失败不影响整体**：整包仍返回 `200`。
-- 2026-12-16 srs 生词本表与 4 条路由已实现上线（§4.2、[docs/05 §1.13](05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)），501 阻塞已解除；当前失败项由 srs 返回真实错误。按 D2/D6，加入生词本不创建 `user_words`/`review_records`，不会自动进入复习队列。
+- 2026-12-16 srs 生词本表与 4 条路由已实现上线（§4.2、[docs/05 §1.13](https://github.com/Taler97/retain-the-word/blob/cf8224d0c2447faf5354a6f0fc1cde70eb62062a/docs/05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)），501 阻塞已解除；当前失败项由 srs 返回真实错误。按 D2/D6，加入生词本不创建 `user_words`/`review_records`，不会自动进入复习队列。
 
 响应 `data`：
 

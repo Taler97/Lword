@@ -1,6 +1,6 @@
 # srs-service 生词本设计稿：解除 501，冻结接口与数据边界
 
-> 状态：**已获 owner 批准，已实现并部署**（2026-12-16）。原设计稿由设计 PR #66 合并（实现起点 `b1368db`）；owner 于对话中同意直接开始实现。实现、迁移、上线、真实网关验收（69/69）与清理见 [进度看板 §1.13](../../../docs/05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)。下文保留设计时的「待评审 / 未获批 / 实现 PR 才落盘」等措辞作为决策记录；当前事实以代码、`docs/02`、`docs/03` 与服务 README/API 为准。
+> 状态：**已获 owner 批准，已实现并部署**（2026-12-16）。原设计稿由设计 PR #66 合并（实现起点 `b1368db`）；owner 于对话中同意直接开始实现。实现、迁移、上线、真实网关验收（69/69）与清理见 [进度看板 §1.13](https://github.com/Taler97/retain-the-word/blob/cf8224d0c2447faf5354a6f0fc1cde70eb62062a/docs/05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)。下文保留设计时的「待评审 / 未获批 / 实现 PR 才落盘」等措辞作为决策记录；当前事实以代码、`docs/02`、`docs/03` 与服务 README/API 为准。
 >
 > 依据：[API 契约](../../../docs/02-api-contract.md)、[数据库 schema](../../../docs/03-db-schema.md)、[PRD](../../../docs/00-PRD.md)、[SRS v2 重写设计稿](srs-service-v2重写设计稿.md)、[SRS API](../API.md)、[进度看板](../../../docs/05-progress.md)。
 
