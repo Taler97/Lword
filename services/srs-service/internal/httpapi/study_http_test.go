@@ -150,6 +150,81 @@ func TestQuickKnownListRejectsBadPagination(t *testing.T) {
 	}
 }
 
+func TestWordChecklistCompleteRejectsMalformedBodiesBeforeBusinessLogic(t *testing.T) {
+	a := studyAPIForValidation()
+	bodies := []string{
+		`{"checklist_version":"word-checklist-v1","book_id":"b_cet4","checked_word_ids":[],"level":1}`,
+		`{"book_id":"b_cet4","checked_word_ids":[]}`,
+		`{"checklist_version":"word-checklist-v1","checked_word_ids":[]}`,
+		`{"checklist_version":123,"book_id":"b_cet4","checked_word_ids":[]}`,
+		`{"checklist_version":"word-checklist-v1","book_id":"bad book","checked_word_ids":[]}`,
+		`{"checklist_version":"word-checklist-v1","book_id":"b_cet4"}`,
+		`{"checklist_version":"word-checklist-v1","book_id":"b_cet4","checked_word_ids":null}`,
+		`{"checklist_version":"word-checklist-v1","book_id":"b_cet4","checked_word_ids":"w_00000001"}`,
+		`{"checklist_version":"word-checklist-v1","book_id":"b_cet4","checked_word_ids":{}}`,
+		`{"checklist_version":"word-checklist-v1","book_id":"b_cet4","checked_word_ids":[1]}`,
+		`{"checklist_version":"word-checklist-v1","book_id":"b_cet4","checked_word_ids":["w_1"]}`,
+		`{"checklist_version":"word-checklist-v1","book_id":"b_cet4","checked_word_ids":["w_00000001","w_00000001"]}`,
+		`null`,
+		`[]`,
+		`{"checklist_version":"word-checklist-v1","book_id":"b_cet4","checked_word_ids":[]} {}`,
+	}
+	for _, body := range bodies {
+		t.Run(body, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			a.wordChecklistComplete(w, studyRequestWithClaims(http.MethodPost, "/srs/word-checklist/complete", body))
+			studyAssertError(t, w, 400, 10001)
+		})
+	}
+	// A syntactically valid body still requires the flag and then state; the
+	// zero-value service has the flag off, so it must stop before touching the repo.
+	valid := `{"checklist_version":"word-checklist-v1","book_id":"b_cet4","checked_word_ids":[]}`
+	w := httptest.NewRecorder()
+	a.wordChecklistComplete(w, studyRequestWithClaims(http.MethodPost, "/srs/word-checklist/complete", valid))
+	studyAssertError(t, w, 409, 10002)
+}
+
+func TestWordChecklistSkipRejectsMalformedBodiesBeforeBusinessLogic(t *testing.T) {
+	a := studyAPIForValidation()
+	bodies := []string{
+		`{"checklist_version":"word-checklist-v1","book_id":"b_cet4","checked_word_ids":[]}`,
+		`{"book_id":"b_cet4"}`,
+		`{"checklist_version":"word-checklist-v1"}`,
+		`{"checklist_version":"word-checklist-v1","book_id":"bad book"}`,
+		`{"checklist_version":42,"book_id":"b_cet4"}`,
+		`{"checklist_version":"word-checklist-v1","book_id":42}`,
+		`{"checklist_version":"` + strings.Repeat("v", 33) + `","book_id":"b_cet4"}`,
+		`null`,
+		`[]`,
+		`{"checklist_version":"word-checklist-v1","book_id":"b_cet4"} []`,
+	}
+	for _, body := range bodies {
+		t.Run(body, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			a.wordChecklistSkip(w, studyRequestWithClaims(http.MethodPost, "/srs/word-checklist/skip", body))
+			studyAssertError(t, w, 400, 10001)
+		})
+	}
+	w := httptest.NewRecorder()
+	a.wordChecklistSkip(w, studyRequestWithClaims(http.MethodPost, "/srs/word-checklist/skip", `{"checklist_version":"word-checklist-v1","book_id":"b_cet4"}`))
+	studyAssertError(t, w, 409, 10002)
+}
+
+func TestQuickKnownRestoreRejectsInvalidWordIDBeforeBusinessLogic(t *testing.T) {
+	a := studyAPIForValidation()
+	for _, id := range []string{"", "w_1", "w_0000001", "w_000000001", "W_00000001", "w_0000000a", "w%5F00000001"} {
+		t.Run(id, func(t *testing.T) {
+			r := studyRequestWithClaims(http.MethodPost, "/srs/quick-known/"+id+"/restore", "")
+			rctx := chi.NewRouteContext()
+			rctx.URLParams.Add("word_id", id)
+			r = r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))
+			w := httptest.NewRecorder()
+			a.quickKnownRestore(w, r)
+			studyAssertError(t, w, 400, 10001)
+		})
+	}
+}
+
 func TestUnifiedStudyRouteSetReplacesLegacyActions(t *testing.T) {
 	handler := New(nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	routes, ok := handler.(chi.Routes)
@@ -168,6 +243,10 @@ func TestUnifiedStudyRouteSetReplacesLegacyActions(t *testing.T) {
 		"POST /srs/study/answer",
 		"POST /srs/study/next",
 		"GET /srs/quick-known",
+		"POST /srs/quick-known/{word_id}/restore",
+		"GET /srs/word-checklist",
+		"POST /srs/word-checklist/complete",
+		"POST /srs/word-checklist/skip",
 	} {
 		if !seen[want] {
 			t.Errorf("missing route %s; routes=%v", want, seen)
