@@ -17,6 +17,8 @@
 ## 1. 身份域：svc_auth（账号与鉴权库） / svc_user（用户设置库）
 
 > 当前结构（2026-12-16 清理后）：账号归 `svc_auth.accounts`，`svc_user` 只剩 `user_settings` 一张表，不再保留旧 `users` 表。owner 确认当前没有真实用户后已直接切换到 v2：`db/migrations/202612160930__user__drop_v1_legacy.sql` 删除占位 `u_local` 的设置行以及旧 `users`、`current_book_id` 和旧外键；`db/baseline/01-svc_user.sql` 是清理后的空表基线。`svc_auth` 结构以 `db/baseline/07-svc_auth.sql` 与 migration 为准。
+>
+> 2026-12-24 按已批准 RFC 新增 `svc_auth.auth_email_codes`（见 §1.2），用于注册邮箱验证码与发送限流；没有回填旧账号。
 
 ### 1.1 svc_auth.accounts
 | 列 | 类型 | 说明 |
@@ -27,7 +29,7 @@
 | password_hash | varchar(255) | `scrypt$n$r$p$salt_b64$digest_b64`（与现有格式兼容） |
 | nickname | varchar(64) | 可空 |
 | status | varchar(16) | `active` / `disabled` |
-| email_verified_at | timestamp | 可空，P0 恒空，P1 邮箱验证用 |
+| email_verified_at | timestamp | 可空；2026-12-24 起新注册验证码校验成功时写 `now()`，存量账号保持 `NULL`（不回填） |
 | password_changed_at | timestamp | 改密时间 |
 | failed_attempts | int | 连续登录失败次数 |
 | locked_until | timestamp | 可空，登录暂时锁定截止时间 |
@@ -35,7 +37,25 @@
 
 索引：`uk_accounts_email`、`uk_accounts_user_uid`。
 
-### 1.2 svc_auth.auth_sessions（refresh 会话链）
+### 1.2 svc_auth.auth_email_codes（邮箱验证码注册，2026-12-24）
+
+每个归一化邮箱一行，保存最近一次验证码的哈希与发送限流状态；消费或作废后保留该行，以维持小时窗口计数。见 [邮箱验证码注册设计](../services/auth-service/design/邮箱验证码注册设计.md) 与 [migration](../db/migrations/202612241630__auth__email_codes.sql)。
+
+| 列 | 类型 | 说明 |
+|---|---|---|
+| email | varchar(128) PK | 归一化小写邮箱；一个邮箱一行 |
+| code_hash | char(64) | 可空；`HMAC-SHA-256(pepper, normalized_email + 0x00 + code)` 的小写 hex，不存明文码 |
+| expires_at | timestamp | 可空；当前验证码过期时间 |
+| failed_attempts | int NOT NULL DEFAULT 0 | `CHECK (failed_attempts >= 0)`；达到应用配置上限即作废当前码 |
+| sent_at | timestamp | 可空；最近一次成功发信时间，用于重发冷却 |
+| window_started_at | timestamp | 可空；每邮箱小时窗口起点 |
+| send_count | int NOT NULL DEFAULT 0 | `CHECK (send_count >= 0)`；本窗口发送尝试数（含提供方失败） |
+| invalidated_at | timestamp | 可空；新码写入时清空，成功消费、错误耗尽或发信失败时置 `now()` |
+| updated_at | timestamp NOT NULL DEFAULT now() | 由 `set_updated_at()` 触发器维护 |
+
+无额外索引（`email` 主键）；挑战读取与消费在事务内 `SELECT ... FOR UPDATE`，新注册的账号/首条会话写入与验证码消费同事务。
+
+### 1.3 svc_auth.auth_sessions（refresh 会话链）
 | 列 | 类型 | 说明 |
 |---|---|---|
 | session_id | varchar(32) PK | 本条 refresh 记录 ID |
@@ -47,7 +67,7 @@
 | last_used_at | timestamp | 最近使用/轮换时间 |
 | revoked_at | timestamp | 可空；非空即失效 |
 
-### 1.3 svc_auth.service_clients（服务间凭证）
+### 1.4 svc_auth.service_clients（服务间凭证）
 | 列 | 类型 | 说明 |
 |---|---|---|
 | client_id | varchar(32) PK | 如 `srs` / `read` / `stats` / `train` / `trainer` |
@@ -56,10 +76,10 @@
 | enabled | boolean | 可单独停用 |
 | created_at / updated_at / last_used_at | timestamp | |
 
-### 1.4 svc_auth.auth_events（P1 可选）
+### 1.5 svc_auth.auth_events（P1 可选）
 `id`、`user_id`、`event`、`outcome`、`ip_hash`、`user_agent_hash`、`detail`、`created_at`；只记事件，不记口令/token 原文/完整邮箱。
 
-### 1.5 svc_user.user_settings（一对一）
+### 1.6 svc_user.user_settings（一对一）
 | 列 | 类型 | 说明 |
 |---|---|---|
 | id | bigint PK | |
@@ -334,7 +354,7 @@ P1 `/stats/review/forecast` 从 SRS `states/batch` 当前 `next_review_at` 实�
 
 ## 7. P0 表清单
 
-- 身份域：`svc_auth`：`accounts`、`auth_sessions`、`service_clients`；`svc_user`：`user_settings`
+- 身份域：`svc_auth`：`accounts`、`auth_email_codes`、`auth_sessions`、`service_clients`；`svc_user`：`user_settings`
 - 其余服务：以 v2 设计（[14-数据库设计v2.md](14-数据库设计v2.md)、[15-v2-跨库改造.md](15-v2-跨库改造.md)）与各服务 baseline 为准
 
 ## 8. 索引性能注意事项

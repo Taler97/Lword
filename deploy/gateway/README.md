@@ -9,7 +9,7 @@
 
 | 前缀 | upstream | 用途 |
 |---|---|---|
-| `/auth/*` | `127.0.0.1:8001` auth-service | 用户认证接口、JWKS；`service-token`/`introspect`/`healthz` 网关 403。`/auth/login`、`/auth/register` 按 IP 限流（429/20005） |
+| `/auth/*` | `127.0.0.1:8001` auth-service | 用户认证接口、JWKS；`service-token`/`introspect`/`healthz` 网关 403。`/auth/login`、`/auth/register`、`/auth/email/code` 按 IP 限流（429/20005） |
 | `/users/*` | `127.0.0.1:8002` user-service | 用户设置、模型状态占位接口 |
 | `/srs/*` | `127.0.0.1:8003` srs-service | 词书、今日计划、会话、生词本等用户接口 |
 | `/words/*` | `127.0.0.1:3002` word-service | 词条详情、搜索等用户读接口 |
@@ -26,7 +26,7 @@
 
 - **B-20，跨域与 TLS**：只监听 HTTP `:80`，无域名/证书，无 CORS 响应头；开发期请用同源反向代理，正式上线需配置域名、HTTPS 和明确的 CORS 策略。
 - **B-21，请求体上限**：`client_max_body_size 64k`，但 [docs/02 §6.5](../../docs/02-api-contract.md) 允许 read 画布序列化 ≤256KB（≤2000 项）。当前较大的画布经网关保存可能被 nginx 413 拒绝（非服务 JSON 信封）。需单独评审并验证网关上限，不要假定契约的 256KB 已可通过网关。
-- 登录/注册限流：网关按 IP 记 `429/20005`；接口自身错误码仍以 [docs/02](../../docs/02-api-contract.md) 为准。
+- 登录/注册/邮箱验证码限流：网关按 IP 记 `429/20005`；`/auth/email/code` 独立 zone（5 次/分钟，burst 2），接口自身错误码仍以 [docs/02](../../docs/02-api-contract.md) 为准。
 
 ## 阅读器静态入口（2026-12-17 配置，2026-12-18 已上线；2026-12-23 更正源码仓库）
 

@@ -218,6 +218,7 @@
 | B-22 | 新词「秒了」快捷动作（#89 历史实现）：owner 已确认仅新词卡片右上角有按钮、正常占 N 名额、之后不再复习/不再抽到；owner 2026-12-18 说「开工」，按 Q3 请示视为批准 `skipped_at` + quick_known stage 的数据层与 stats 口径 | srs 新词体验 / 排期 | owner | ✅ PR #89 已合并（62f7394，§1.20），并随统一 v3 于 2026-12-19 上线（§1.24）；仅新词限制已被 [26 · 统一学习流程](26-统一学习流程设计稿.md)（§1.22，已合 #91）取代——v3 恢复永久退出并扩展到所有词，另加秒杀名单，实现见 §1.23/§1.24 |
 | B-23 | **统一学习流程 v3 的数据层改动**：study_plan_items.state 5→3 并改 CHECK、删 kind 及其 CHECK；study_plans 删 initial_review_count / initial_new_count；study_attempts 新增可空 choice / elapsed_ms、choice+用时→rating 与 10s 特例的 CHECK、idx_sa_pending（排除 instant）并放宽 first_recall 允许 easy；stats 的 rating 白名单需允许 first_recall easy（无结构改）。另加 GET /srs/quick-known 秒杀名单与 plan 时区次日 00:00 的 sweeper。见 [26 §2.8](26-统一学习流程设计稿.md)。 | srs-service、stats-service、学习前端、实施排期 | owner 已授权实现 | ✅ owner 2026-12-19 说「开始实现吧已经合并了」= 批准按已合并设计开工；[migration](../db/migrations/202612190800__srs__unified_study_flow.sql) + [baseline](../db/baseline/03-svc_srs.sql) 已随 PR #92 合并并应用于 B 机（10 表，回放 + 生产 E2E 见 §1.24）。上线暴露直切遗漏 #89 的 stage_check，13:21 已生产热修；仓库前向回补 [202612191330__srs__quick_known_stage_check.sql](../db/migrations/202612191330__srs__quick_known_stage_check.sql) 待修复 PR 合并、不改 baseline |
 | B-24 | **monitor-service 监控设计待评审**（v2）：新增 Go `monitor-service`、`svc_monitor`（4 指标表 + 2 管理员表）、`svc_auth.login_events`、`study_attempts(created_at,user_id)` 索引；网关新增不含 query 的 JSON 日志与 `/auth/internal` 403，并开公网 `/admin/` 与 `/admin/api/*` 后台。口径已确认（含 quick_known、注册不算登录、Asia/Shanghai、访客摘要留 30 天）；看板为独立管理员账户 + MVP 三组图表，待评审。见 [设计稿](../services/monitor-service/design/monitor-service-设计稿.md)。 | 上线后运营监控 / 实现排期 | owner（设计评审；DDL 须另行明确同意） | 🟡 设计稿 v2 待评审（2026-12-23，§1.34）；批准前不写实现、migration、baseline |
+| B-25 | **邮箱验证码注册的数据层改动**：新增 svc_auth.auth_email_codes 一表（每个归一化邮箱一行，保存码哈希、过期、错误次数与发送窗口）；新注册成功时同事务写 accounts.email_verified_at，已有账号不回填。授权记录与方案见 [RFC](../services/auth-service/design/邮箱验证码注册设计.md) 与 §1.35。 | auth-service、注册接口与前端（另仓） | owner 已明确同意数据层（2026-12-24） | 🟡 实现与本地验证完成，PR 待评审（§1.35）；未部署 |
 
 ### 1.18 srs v2 学习流程实现（2026-12-17 本地实现；2026-12-18 已上线，见 §1.19）
 
@@ -350,6 +351,13 @@
 - **方案要点**：网关额外写不含 query 的 JSON 访问日志（IP 只存 HMAC 摘要）；auth 成功密码登录写 `login_events`；srs 提供 `study_attempts` 按上海日 distinct 的内部聚合。数据缺失保持 null/stale，不能当 0。
 - **v2 新增（待评审）**：公网 `/admin/` 运营后台与 `/admin/api/*`，独立管理员账户/会话，独立于 auth-service 用户域；新增 `apps/admin` 与 2 张管理员表（`svc_monitor` 共 6 表），MVP 为三组图表（PV/UV、登录/注册、学习）。入口、会话、CSRF/HTTPS、图表见设计稿 §2.11。
 - **状态与边界**：待评审，未写代码 / DDL / 部署；DDL 拟增 `svc_auth.login_events`、srs `(created_at,user_id)` 索引、`svc_monitor` 4 指标表 + 2 管理员表，须按 §3 + 本行登记后再取得 owner 明确同意，未写 migration/baseline。设计稿指出网关现有 403 规则没覆盖 `/auth/internal`，接入前必须补；公网后台依赖 B-20 的 HTTPS 解决。
+
+### 1.35 邮箱验证码注册实现（2026-12-24，RFC PR #114 已合并）
+
+- **依据与授权**：owner 确认按「注册前验证邮箱」范围实施、注册接口必填 `email_code`、无需灰度开关，并明确同意新增 `svc_auth.auth_email_codes` 数据层（2026-12-24）；[邮箱验证码注册 RFC](../services/auth-service/design/邮箱验证码注册设计.md) 经 PR #114 合并（7ae8178）。owner 随后确认「合并了，你可以开始实现了」。
+- **数据层**：新增 [migration](../db/migrations/202612241630__auth__email_codes.sql) 与同步的 [07-svc_auth baseline](../db/baseline/07-svc_auth.sql)；新增 `svc_auth.auth_email_codes` 及更新触发器，不改 accounts 列、不回填。临时 PostgreSQL 回放：旧 baseline（3 表）→ migration 与新 baseline（4 表）归一化 schema 逐项一致（65 项签名），主键、CHECK、`set_updated_at` 触发器与探针通过；临时库已删。
+- **接口与行为**：新增公开 `POST /auth/email/code`（Resend、6 位码，TTL 600s / 冷却 60s / 单码 5 次错 / 每邮箱 5 次每小时，静默限流防枚举）；`POST /auth/register` 增加必填 6 位 `email_code`，新增错误码 `400/20006`，正确码在新注册同事务写 `email_verified_at`，撞已注册邮箱仍 409/50001 并消费码。验证码只存带 pepper 的 HMAC；网关新增独立 IP 限流；前端改动另仓。
+- **验证与状态**：`go test ./... -count=1` 通过（含真实临时 PostgreSQL 的 store 集成：冷却/小时额度/过期/错误次数/并发单次消费/失败计数/调用方取消后状态落盘），fake Resend 与 httptest 覆盖请求契约、错误信封和限流回退；证据 2026-12-24。实现未部署，真实用户收件与 Resend 控制台域名状态仍需 owner 确认（RFC §5）。
 
 ## 4. 基础设施
 

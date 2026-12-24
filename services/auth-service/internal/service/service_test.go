@@ -30,6 +30,21 @@ func (s *spyStore) CreateAccountWithSession(_ context.Context, _, _ string, _ *s
 	return s.account, nil
 }
 
+func (s *spyStore) IssueEmailCode(_ context.Context, _, _ string, now, expiresAt time.Time, _ time.Duration, _ int, deliver func(context.Context) error) (bool, error) {
+	s.record(now, expiresAt)
+	if deliver != nil {
+		if err := deliver(context.Background()); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+func (s *spyStore) CreateAccountWithEmailCode(_ context.Context, _, _, _ string, _ *string, _, _, _ string, now, expiresAt time.Time, _ int) (store.Account, error) {
+	s.record(now, expiresAt)
+	return s.account, nil
+}
+
 func (s *spyStore) GetAccountByEmail(_ context.Context, _ string) (store.Account, error) {
 	return s.account, nil
 }
@@ -133,14 +148,19 @@ func TestServicePassesUTCTimesToStore(t *testing.T) {
 			client:  store.Client{ClientID: "srs", SecretHash: hex.EncodeToString(sum[:]), Scopes: []string{"auth:introspect"}, Enabled: true},
 		}
 		return spy, &Service{
-			Store:             spy,
-			Tokens:            tm,
-			AccessTTL:         15 * time.Minute,
-			RefreshTTL:        24 * time.Hour,
-			ServiceTokenTTL:   15 * time.Minute,
-			LoginMaxFailures:  5,
-			LoginLockDuration: 15 * time.Minute,
-			Now:               func() time.Time { return nowLocal },
+			Store:                spy,
+			Tokens:               tm,
+			AccessTTL:            15 * time.Minute,
+			RefreshTTL:           24 * time.Hour,
+			ServiceTokenTTL:      15 * time.Minute,
+			LoginMaxFailures:     5,
+			LoginLockDuration:    15 * time.Minute,
+			EmailCodePepper:      []byte("0123456789abcdef0123456789abcdef"),
+			EmailCodeTTL:         10 * time.Minute,
+			EmailCodeCooldown:    time.Minute,
+			EmailCodeMaxAttempts: 5,
+			EmailCodeHourlyLimit: 5,
+			Now:                  func() time.Time { return nowLocal },
 		}
 	}
 	assertTimes := func(t *testing.T, spy *spyStore, want ...time.Time) {
@@ -160,10 +180,10 @@ func TestServicePassesUTCTimesToStore(t *testing.T) {
 
 	t.Run("Register", func(t *testing.T) {
 		spy, svc := newSvc()
-		if _, err := svc.Register(ctx, "a@example.com", "secret123", nil); err != nil {
+		if _, err := svc.Register(ctx, "a@example.com", "secret123", "123456", nil); err != nil {
 			t.Fatalf("Register: %v", err)
 		}
-		assertTimes(t, spy, nowUTC.Add(svc.RefreshTTL))
+		assertTimes(t, spy, nowUTC, nowUTC.Add(svc.RefreshTTL))
 	})
 
 	t.Run("LoginFailure", func(t *testing.T) {

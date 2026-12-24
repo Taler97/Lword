@@ -3,6 +3,7 @@ package store
 
 import (
 	"context"
+	"crypto/hmac"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,12 +17,14 @@ import (
 )
 
 var (
-	ErrNotFound        = errors.New("store: not found")
-	ErrEmailExists     = errors.New("store: email exists")
-	ErrRefreshInvalid  = errors.New("store: refresh invalid")
-	ErrRefreshReuse    = errors.New("store: refresh reuse")
-	ErrAccountDisabled = errors.New("store: account disabled")
-	ErrClientExists    = errors.New("store: client exists")
+	ErrNotFound         = errors.New("store: not found")
+	ErrEmailExists      = errors.New("store: email exists")
+	ErrRefreshInvalid   = errors.New("store: refresh invalid")
+	ErrRefreshReuse     = errors.New("store: refresh reuse")
+	ErrAccountDisabled  = errors.New("store: account disabled")
+	ErrClientExists     = errors.New("store: client exists")
+	ErrEmailCodeInvalid = errors.New("store: email code invalid")
+	ErrEmailSendFailed  = errors.New("store: email send failed")
 )
 
 type Account struct {
@@ -127,6 +130,158 @@ func (s *Store) CreateAccountWithSession(ctx context.Context, email, passwordHas
 		`INSERT INTO accounts (user_uid, email, password_hash, nickname) VALUES ($1, $2, $3, $4) RETURNING id`,
 		"t"+randPart, email, passwordHash, nickname,
 	).Scan(&accountID)
+	if err != nil {
+		return Account{}, mapPgErr(err)
+	}
+	userUID := fmt.Sprintf("u_%06d", accountID)
+	if _, err := tx.Exec(ctx, `UPDATE accounts SET user_uid = $2 WHERE id = $1`, accountID, userUID); err != nil {
+		return Account{}, mapPgErr(err)
+	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO auth_sessions (session_id, user_id, family_id, refresh_token_hash, expires_at) VALUES ($1, $2, $3, $4, $5)`,
+		sessionID, accountID, familyID, refreshHash, expiresAt,
+	); err != nil {
+		return Account{}, mapPgErr(err)
+	}
+	account, err := scanAccount(tx.QueryRow(ctx, `SELECT `+accountCols+` FROM accounts WHERE id = $1`, accountID))
+	if err != nil {
+		return Account{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Account{}, err
+	}
+	return account, nil
+}
+
+// IssueEmailCode 在同一个事务中检查冷却/小时额度、换发新码并同步调用 deliver。
+// 事务持有该邮箱的行锁到投递结束，确保并发发送不会绕过额度。allow=false 表示
+// 被冷却或额度静默拦截；此时不修改旧码也不计数。deliver 失败会作废新码并计入
+// 本次尝试（下一次仍可重试），返回 ErrEmailSendFailed。
+func (s *Store) IssueEmailCode(ctx context.Context, email, codeHash string, now, expiresAt time.Time, cooldown time.Duration, hourlyLimit int, deliver func(context.Context) error) (bool, error) {
+	now = now.UTC()
+	expiresAt = expiresAt.UTC()
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, `INSERT INTO auth_email_codes (email) VALUES ($1) ON CONFLICT (email) DO NOTHING`, email); err != nil {
+		return false, err
+	}
+	var sentAt, windowStartedAt *time.Time
+	var sendCount int
+	if err := tx.QueryRow(ctx, `SELECT sent_at, window_started_at, send_count FROM auth_email_codes WHERE email = $1 FOR UPDATE`, email).Scan(&sentAt, &windowStartedAt, &sendCount); err != nil {
+		return false, err
+	}
+	// 冷却只在上一次真正发信成功后开始。恰好到边界即可重发。
+	if sentAt != nil && now.Before(sentAt.Add(cooldown)) {
+		if err := tx.Commit(ctx); err != nil {
+			return false, err
+		}
+		return false, nil
+	}
+	// 固定小时窗口从首次实际尝试开始；边界到点后开启新窗口。
+	if windowStartedAt == nil || !now.Before(windowStartedAt.Add(time.Hour)) {
+		start := now
+		windowStartedAt = &start
+		sendCount = 0
+	}
+	if sendCount >= hourlyLimit {
+		if err := tx.Commit(ctx); err != nil {
+			return false, err
+		}
+		return false, nil
+	}
+	nextCount := sendCount + 1
+	if _, err := tx.Exec(ctx,
+		`UPDATE auth_email_codes SET code_hash = $2, expires_at = $3, failed_attempts = 0, window_started_at = $4, send_count = $5, invalidated_at = NULL WHERE email = $1`,
+		email, codeHash, expiresAt, *windowStartedAt, nextCount,
+	); err != nil {
+		return false, err
+	}
+	// 发信一旦开始，就要把已计数的尝试和挑战状态落盘，不能因为调用方断开而回滚。
+	// Resend 客户端仍有自己的 5 秒 HTTP 超时；这里的 10 秒同时约束 provider 和收尾写库。
+	finishCtx, cancelFinish := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancelFinish()
+	if err := deliver(finishCtx); err != nil {
+		// provider 受理失败时新码作废，但 send_count 已经计入本窗口。
+		if _, cleanupErr := tx.Exec(finishCtx, `UPDATE auth_email_codes SET invalidated_at = $2 WHERE email = $1`, email, now); cleanupErr != nil {
+			return false, cleanupErr
+		}
+		if commitErr := tx.Commit(finishCtx); commitErr != nil {
+			return false, commitErr
+		}
+		return false, fmt.Errorf("%w: %v", ErrEmailSendFailed, err)
+	}
+	if _, err := tx.Exec(finishCtx, `UPDATE auth_email_codes SET sent_at = $2 WHERE email = $1`, email, now); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(finishCtx); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// CreateAccountWithEmailCode 在锁定验证码行后校验、消费验证码并原子创建已验证账号和首条会话。
+// 错误、过期、已消费或尝试耗尽的验证码一律返回 ErrEmailCodeInvalid；
+// 正确验证码撞到已存在邮箱时也先消费验证码，再返回 ErrEmailExists。
+func (s *Store) CreateAccountWithEmailCode(ctx context.Context, email, codeHash, passwordHash string, nickname *string, sessionID, familyID, refreshHash string, now, expiresAt time.Time, maxAttempts int) (Account, error) {
+	now = now.UTC()
+	expiresAt = expiresAt.UTC()
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Account{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var storedHash *string
+	var codeExpiresAt, invalidatedAt *time.Time
+	var failedAttempts int
+	err = tx.QueryRow(ctx, `SELECT code_hash, expires_at, failed_attempts, invalidated_at FROM auth_email_codes WHERE email = $1 FOR UPDATE`, email).
+		Scan(&storedHash, &codeExpiresAt, &failedAttempts, &invalidatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Account{}, ErrEmailCodeInvalid
+	}
+	if err != nil {
+		return Account{}, err
+	}
+	if storedHash == nil || codeExpiresAt == nil || !codeExpiresAt.After(now) || invalidatedAt != nil || failedAttempts >= maxAttempts {
+		return Account{}, ErrEmailCodeInvalid
+	}
+	if !hmac.Equal([]byte(*storedHash), []byte(codeHash)) {
+		failedAttempts++
+		if failedAttempts >= maxAttempts {
+			if _, err := tx.Exec(ctx, `UPDATE auth_email_codes SET failed_attempts = $2, invalidated_at = $3 WHERE email = $1`, email, failedAttempts, now); err != nil {
+				return Account{}, err
+			}
+		} else if _, err := tx.Exec(ctx, `UPDATE auth_email_codes SET failed_attempts = $2 WHERE email = $1`, email, failedAttempts); err != nil {
+			return Account{}, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return Account{}, err
+		}
+		return Account{}, ErrEmailCodeInvalid
+	}
+	// 验证码正确：先消费（单行锁让同码并发注册只有一个能继续），再创建账号。
+	if _, err := tx.Exec(ctx, `UPDATE auth_email_codes SET invalidated_at = $2 WHERE email = $1`, email, now); err != nil {
+		return Account{}, err
+	}
+	randPart, err := id.Hex(15)
+	if err != nil {
+		return Account{}, err
+	}
+	var accountID int64
+	err = tx.QueryRow(ctx,
+		`INSERT INTO accounts (user_uid, email, password_hash, nickname, email_verified_at) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (email) DO NOTHING RETURNING id`,
+		"t"+randPart, email, passwordHash, nickname, now,
+	).Scan(&accountID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if err := tx.Commit(ctx); err != nil {
+			return Account{}, err
+		}
+		return Account{}, ErrEmailExists
+	}
 	if err != nil {
 		return Account{}, mapPgErr(err)
 	}

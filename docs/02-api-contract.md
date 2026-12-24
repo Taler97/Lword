@@ -72,6 +72,7 @@
 
 | 方法 | 路径 | 说明 | 鉴权 |
 |---|---|---|---|
+| POST | `/auth/email/code` | 发送注册邮箱验证码（Resend，6 位码；不泄露邮箱是否已注册） | 无 |
 | POST | `/auth/register` | 注册，返回 token 对 + 公开用户信息 | 无 |
 | POST | `/auth/login` | 登录，返回 token 对 + 公开用户信息 | 无 |
 | POST | `/auth/refresh` | 轮换 refresh token，签发新 access token | refresh token |
@@ -90,7 +91,8 @@
 
 | 接口 | 字段 |
 |---|---|
-| register | `email`（3–128，trim+lower）、`password`（8–128 字符）、`nickname`（可空，≤64） |
+| email/code | `email`（按 register 同一规则 trim + lower，3–128 且校验格式） |
+| register | `email`（3–128，trim+lower）、`email_code`（必填，恰好 6 位 ASCII 数字字符串，保留前导零）、`password`（8–128 字符）、`nickname`（可空，≤64） |
 | login | `email`、`password` |
 | refresh / logout | `refresh_token` |
 | change-password | `old_password`、`new_password` |
@@ -113,9 +115,10 @@
 - **access token**：EdDSA（Ed25519）JWT，header 带 `kid`；默认 15 分钟。claims：`iss="auth-service"`、`aud="retain-the-word"`、`sub=<数字 user_id 字符串>`、`uid="u_000001"`、`sid=<family_id>`、`token_use="user"`、`iat`、`exp`、`jti`。验签必须校验 `alg/kid/iss/aud/exp/token_use`，缺 `exp` 一律拒绝。
 - **refresh token**：opaque 随机串（≥256 bit），服务端只存 SHA-256 哈希；默认 30 天；每次 `/auth/refresh` 轮换，旧 token 复用会吊销整个会话链（family）。
 - **service token**：EdDSA JWT，默认 15 分钟；`sub="svc:<client_id>"`、`cid=<client_id>`、`token_use="service"`、`scope` 以空格分隔（如 `users:settings:read word:internal:read`）；响应 `access_token / token_type / expires_in / scope`。
+- **邮箱验证码**：`POST /auth/email/code` 只收 `email`。邮箱格式合法时统一返回 `200` 与 `data:{cooldown_seconds:60}`（不区分已注册、冷却中或额度已满；200 仅表示受理）；请求/邮箱格式非法 `400/10001`，Resend 发信失败 `503/90002`，网关 IP 限流 `429/20005`，其他内部错误 `500/90001`；响应 `Cache-Control: no-store`。默认码有效期 600s、成功发信后冷却 60s、单码 5 次错后作废、每邮箱每固定小时最多 5 次发送（含失败尝试）；状态在 `svc_auth.auth_email_codes` 持久化。`email_code` 是 JSON 字符串而非数值（前导零有意义），缺失/类型/长度不合法为 `400/10001`；错/过期/已用/错误次数耗尽统一 `400/20006`「邮箱验证码无效或已过期」。验证码正确但邮箱已注册仍 `409/50001` 并消费该码；注册成功响应仍是 TokenPair，且同事务写 `accounts.email_verified_at = now()`、不回填存量账号。详细规则见 [邮箱验证码注册设计](../services/auth-service/design/邮箱验证码注册设计.md)。
 - **logout/change-password 响应**：`data:null`；改密/全量登出后旧 refresh token 全部失效。
 - `GET /auth/me` 返回 `user_id`（`u_...`）、`email`、`nickname`、`created_at`。
-- token 相关响应加 `Cache-Control: no-store`；错误码：`10001` 参数、`20001` 未认证、`20002` access 过期、`20003` refresh 无效/过期/已吊销/复用、`20004` 账号禁用（403）、`20005` 限流/锁定（429）、`30001` 无权限（scope/token_use 不符）、`50001` 邮箱冲突。
+- token 相关响应加 `Cache-Control: no-store`；错误码：`10001` 参数、`20001` 未认证、`20002` access 过期、`20003` refresh 无效/过期/已吊销/复用、`20004` 账号禁用（403）、`20005` 限流/锁定（429）、`20006` 邮箱验证码无效或已过期（400）、`30001` 无权限（scope/token_use 不符）、`50001` 邮箱冲突、`90002` 邮箱验证码暂时无法发送（503）。
 - 初始 scope：`users:settings:read`、`word:internal:read`、`srs:states:read`、`srs:attempts:export`、`srs:notebook:write`、`srs:reviews:export`、`train:compute`、`train:model:import`、`auth:introspect`。
 
 ### 2.2 user-service

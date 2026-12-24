@@ -29,6 +29,15 @@ type Config struct {
 	ClockSkew          time.Duration
 	DBMaxConns         int32
 	LogLevel           string
+
+	// 邮箱验证码注册（Resend）。密钥只从环境变量读取，不进入日志或默认配置文件。
+	ResendAPIKey         string
+	EmailFrom            string
+	EmailCodePepper      string
+	EmailCodeTTL         time.Duration
+	EmailCodeCooldown    time.Duration
+	EmailCodeMaxAttempts int
+	EmailCodeHourlyLimit int
 }
 
 func env(name, def string) string {
@@ -130,5 +139,41 @@ func Load() (Config, error) {
 	cfg.ClockSkew = time.Duration(skewSec) * time.Second
 	cfg.DBMaxConns = int32(maxConns)
 	cfg.LogLevel = strings.ToLower(envOr("AUTH_LOG_LEVEL", "info"))
+
+	cfg.ResendAPIKey = env("AUTH_RESEND_API_KEY", "")
+	cfg.EmailFrom = env("AUTH_EMAIL_FROM", "")
+	cfg.EmailCodePepper = env("AUTH_EMAIL_CODE_PEPPER", "")
+	if cfg.ResendAPIKey == "" {
+		return cfg, fmt.Errorf("AUTH_RESEND_API_KEY 未配置")
+	}
+	if cfg.EmailFrom == "" {
+		return cfg, fmt.Errorf("AUTH_EMAIL_FROM 未配置")
+	}
+	if len(cfg.EmailCodePepper) < 32 {
+		return cfg, fmt.Errorf("AUTH_EMAIL_CODE_PEPPER 至少需要 32 个字符")
+	}
+	emailCodeTTL, err := envInt("AUTH_EMAIL_CODE_TTL_SECONDS", 600)
+	if err != nil {
+		return cfg, err
+	}
+	emailCodeCooldown, err := envInt("AUTH_EMAIL_CODE_COOLDOWN_SECONDS", 60)
+	if err != nil {
+		return cfg, err
+	}
+	emailCodeMaxAttempts, err := envInt("AUTH_EMAIL_CODE_MAX_ATTEMPTS", 5)
+	if err != nil {
+		return cfg, err
+	}
+	emailCodeHourlyLimit, err := envInt("AUTH_EMAIL_CODE_HOURLY_LIMIT", 5)
+	if err != nil {
+		return cfg, err
+	}
+	if emailCodeTTL <= 0 || emailCodeCooldown <= 0 || emailCodeMaxAttempts <= 0 || emailCodeHourlyLimit <= 0 {
+		return cfg, fmt.Errorf("邮箱验证码 TTL/冷却/次数/额度配置必须为正数")
+	}
+	cfg.EmailCodeTTL = time.Duration(emailCodeTTL) * time.Second
+	cfg.EmailCodeCooldown = time.Duration(emailCodeCooldown) * time.Second
+	cfg.EmailCodeMaxAttempts = emailCodeMaxAttempts
+	cfg.EmailCodeHourlyLimit = emailCodeHourlyLimit
 	return cfg, nil
 }
