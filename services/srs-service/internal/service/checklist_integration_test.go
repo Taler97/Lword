@@ -268,6 +268,68 @@ func TestWordChecklistAvailableSampleBandsAndDeterminism(t *testing.T) {
 	}
 }
 
+func TestWordChecklistOutOfRangeFrequencyBandsAreNotSampled(t *testing.T) {
+	base := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	h := newChecklistHarness(t, base)
+	ctx := context.Background()
+
+	valid := firstChecklistWordIDs(3, 0)
+	invalid := firstChecklistWordIDs(3, 20)
+	invalidBands := []int{0, 4, -1}
+	setChecklistWords(h, valid, func(i int) any { return i + 1 })
+	setChecklistWords(h, invalid, func(i int) any { return invalidBands[i] })
+
+	uid := uniqueStudyUser()
+	cleanupChecklistUser(t, h, uid, checklistBookUID(uid))
+	bookUID := seedChecklistBook(t, h, uid, append(append([]string{}, valid...), invalid...))
+
+	view, err := h.s.WordChecklist(ctx, uid)
+	if err != nil {
+		t.Fatalf("WordChecklist: %v", err)
+	}
+	if view.State != WordChecklistAvailable || len(view.Items) != len(valid) {
+		t.Fatalf("invalid-band words must not enter any pool: state=%s items=%+v", view.State, view.Items)
+	}
+	got := make(map[string]bool, len(view.Items))
+	invalidSet := make(map[string]bool, len(invalid))
+	for _, id := range invalid {
+		invalidSet[id] = true
+	}
+	for _, it := range view.Items {
+		if invalidSet[it.WordID] {
+			t.Fatalf("out-of-range freq_band word %s was sampled; only bands 1..3 may participate", it.WordID)
+		}
+		got[it.WordID] = true
+	}
+	for _, id := range valid {
+		if !got[id] {
+			t.Fatalf("valid band word %s missing from sample: %+v", id, view.Items)
+		}
+	}
+
+	// Out-of-range band words are not valid checklist members either.
+	_, err = h.s.WordChecklistComplete(ctx, uid, WordChecklistVersion, bookUID, []string{invalid[0]})
+	requireServiceErr(t, err, 400, 10001)
+	if n := countChecklistRows(t, h, uid); n != 0 {
+		t.Fatalf("rejected complete persisted checklist rows: %d", n)
+	}
+	if n := countUserWords(t, h, uid); n != 0 {
+		t.Fatalf("rejected complete persisted user_words rows: %d", n)
+	}
+
+	// A book whose words are all out-of-range has no usable sample.
+	uid2 := uniqueStudyUser()
+	cleanupChecklistUser(t, h, uid2, checklistBookUID(uid2))
+	seedChecklistBook(t, h, uid2, invalid)
+	view2, err := h.s.WordChecklist(ctx, uid2)
+	if err != nil {
+		t.Fatalf("WordChecklist all-invalid: %v", err)
+	}
+	if view2.State != WordChecklistUnavailable || len(view2.Items) != 0 {
+		t.Fatalf("all-out-of-range book = %+v, want unavailable", view2)
+	}
+}
+
 func TestWordChecklistShortPoolDoesNotBackfill(t *testing.T) {
 	base := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
 	h := newChecklistHarness(t, base)

@@ -143,13 +143,12 @@ func (s *Service) checklistSample(ctx context.Context, userID int64, book repo.B
 	bandByWord := make(map[string]int, len(ids))
 	for _, id := range ids {
 		raw, ok := bands[id]
-		if !ok || raw == nil {
+		if !ok || raw == nil || *raw < 1 || *raw > 3 {
 			continue
 		}
-		band := domain.PickBand(*raw)
-		if band < 1 || band > 3 {
-			continue
-		}
+		// Only literal band 1/2/3 values participate. Do not funnel an
+		// out-of-range value into the middle pool through PickBand.
+		band := *raw
 		withBand = append(withBand, id)
 		bandByWord[id] = band
 	}

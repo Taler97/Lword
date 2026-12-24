@@ -252,7 +252,7 @@
 
 `POST /srs/word-checklist/complete` 请求体 `{"checklist_version":"word-checklist-v1","book_id":"b_cet4","checked_word_ids":["w_00000001"]}`，三字段必填（`checked_word_ids` 可为空数组 `[]`，不可为 `null` 或省略），未知字段 / 类型非法 → `400/10001`。`checked_word_ids` 最多 30、不重复、全部匹配 `w_[0-9]{8}` 且必须都在服务端重算的当前样本内，否则 `400/10001`，且不写任何东西。
 
-- 新提交（无终态行）：必须在同一事务内先持 per-user 锁，再按 §2.5 重算资格与样本；已无资格、`book_id` 已不是当前书、`checklist_version` 不是当前版本、样本已变化而勾选不在新样本 → `409/10002`，不写任何东西、不改计划。
+- 新提交（无终态行）：必须在同一事务内先持 per-user 锁，再按 §2.5 重算资格与样本；已无资格、`book_id` 已不是当前书、`checklist_version` 不是当前版本 → `409/10002`；若样本已变化导致勾选词不在重算后的当前样本 → `400/10001`。两种失败都不写任何东西、不改计划。
 - 成功：同一事务写 `vocab_checklist_states`（`state=completed`、原样版本 / 书、`checked_word_ids` 快照、`completed_at=now`）并对每个勾选词按既有 instant 跳过写形态写 `user_words`（`skipped_at=now`、`book_uid` 为该当前书、FSRS / mastery / 计数清空或清零，不存在则插入；与 `study/answer choice=instant` 共用同一 helper）。任一写入失败整条回滚（状态与 `user_words` 都不落）。返回 `200` + completed 形态。
 - 已是 `completed`：同 `checklist_version` + 同 `book_id` + 同一勾选集合（顺序无关）重试 → `200` 返回原结果与原 `completed_at`，**只读，不重写任何 `user_words`**（已恢复的词不会被重放写回 skipped）；换任何勾选、版本或书 → `409/10002`，不覆盖旧结果。已是 `skipped` → `409/10002`（任何 complete）。终态幂等比较不要求已换成当前书。
 - 写完后该用户立即是「老用户」：`GET` 返回 completed 快照（不依赖 word-service），之后换书不改快照。

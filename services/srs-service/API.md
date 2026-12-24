@@ -1,6 +1,6 @@
 # srs-service API（统一学习流程 v3）
 
-> 给调用方看的服务速查。字段唯一权威是 [docs/02-api-contract.md](../../docs/02-api-contract.md) §4；流程依据 [26 · 统一学习流程设计稿](../../docs/26-统一学习流程设计稿.md)；新用户词汇清单与秒杀恢复依据 [30 · 新用户词汇清单测试设计稿](../../docs/30-新用户词汇清单测试设计稿.md)（flag `SRS_WORD_CHECKLIST_ENABLED` 默认关闭）。2026-12-19 已上线 v3（PR #92 / 47b0233，见 [docs/05 §1.24](../../docs/05-progress.md)）：所有词同一条「三选一 → 单词详细页 → 下一个」流程，秒了是永久退出旁路并进入秒杀名单；旧 v2 的五态、`learn-complete` / `grade` / 旧 `quick-known` POST 同版退役。
+> 给调用方看的服务速查。字段唯一权威是 [docs/02-api-contract.md](../../docs/02-api-contract.md) §4；流程依据 [26 · 统一学习流程设计稿](../../docs/26-统一学习流程设计稿.md)；新用户词汇清单与秒杀恢复依据 [30 · 新用户词汇清单测试设计稿](../../docs/30-新用户词汇清单测试设计稿.md)（flag `SRS_WORD_CHECKLIST_ENABLED` 默认关闭，PR #120 待评审）。2026-12-19 已上线 v3（PR #92 / 47b0233，见 [docs/05 §1.24](../../docs/05-progress.md)）：所有词同一条「三选一 → 单词详细页 → 下一个」流程，秒了是跳过旁路并进入秒杀名单（可在名单逐词恢复）；旧 v2 的五态、`learn-complete` / `grade` / 旧 `quick-known` POST 同版退役。
 
 - 前缀：`/srs`；默认监听 `:8003`（`SRS_LISTEN_ADDR`）。健康检查 `GET /healthz`（存活）与 `GET /readyz`（PostgreSQL 可用，失败 503）在根路径。
 - 用户路由：`Authorization: Bearer <auth-service user access token>`；服务端按已验签的数值 `sub` 取 `user_id`。`X-User-TZ` 可带，缺省/非法回退 `SRS_DEFAULT_TZ`（`Asia/Shanghai`）。
@@ -103,7 +103,7 @@
 
 `POST /srs/word-checklist/complete`：body 严格为 `{"checklist_version":"word-checklist-v1","book_id":"b_cet4","checked_word_ids":["w_00000001"]}`，三字段必填、无未知字段；`checklist_version` 为非空字符串（≤32），`book_id` 合法；`checked_word_ids` 必须是字符串数组（可为 `[]`，不能缺失/`null`/含非字符串），元素匹配 `^w_[0-9]{8}$`、不重复、最多 30、且必须全部在重算样本中，否则 `400/10001` 且不写任何表。
 
-- 同一事务内持 per-user advisory 事务锁 → 重算资格/当前书/样本。已有 completed 行且 `checklist_version`、`book_id` 相同且勾选集合完全相同（顺序无关）→ 只读返回原结果与原 `completed_at`，**不重写任何 `user_words`**（之后被 restore 的词不会被重放写回 skipped）。已有行其他情况（换勾选/版本/书，或对 completed 调 skip）或已是 skipped → `409/10002`，不覆盖。无行时版本过期、当前书已变、已有学习数据/计划、书不可用、样本为空 → `409/10002`。
+- 同一事务内持 per-user advisory 事务锁 → 重算资格/当前书/样本。已有 completed 行且 `checklist_version`、`book_id` 相同且勾选集合完全相同（顺序无关）→ 只读返回原结果与原 `completed_at`，**不重写任何 `user_words`**（之后被 restore 的词不会被重放写回 skipped）。已有行其他情况（换勾选/版本/书，或对 completed 调 skip）或已是 skipped → `409/10002`，不覆盖。无行时版本过期、当前书已变、已有学习数据/计划、书不可用、样本为空 → `409/10002`；勾选词不在重算后的当前样本 → `400/10001`。
 - 成功：同一事务写 `completed` 行（版本、`book_uid`、勾选快照、`completed_at=now`）并对每个勾选词按 `study/answer choice=instant` 同一 helper 写 `user_words` skipped 行（`skipped_at=now`、`book_uid`、FSRS/mastery 置空、计数清零，无行则插入）；任一写入失败整条回滚 → 500/90001。不写 plans/attempts/review_records，不调 compute，不自动 join/enter。返回 `200` + completed 视图。
 
 `POST /srs/word-checklist/skip`：body 严格为 `{"checklist_version":"word-checklist-v1","book_id":"b_cet4"}`；校验同 complete。同锁内：已有 skipped 行且版本、书相同 → 200 原样（`skipped_at` 不变）；已有 completed/版本或书不符 → `409/10002`；无行时版本过期、当前书已变、已有学习数据/计划、书不可用 → `409/10002`。成功只写 `skipped` 行，不写 `user_words`、不建计划、不调用 word-service；返回 skipped 视图。
