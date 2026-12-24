@@ -15,17 +15,31 @@
 
 ### 1.2 `POST /srs/books/{book_id}/join`
 
-加入并设为当前词书：幂等写入 user-service 的 `current_book_uid`，返回词书详情；不创建计划。已选过也能再次调用，当天已冻结的计划不受影响。
+加入并设为当前词书：幂等写入 user-service 的 `current_book_uid`，返回词书详情；不创建计划，也不重置今日计划。已选过也能再次调用，当天计划不受影响。需要换书重开时用 `POST /books/{book_id}/switch`，不要改调 `join`。
+
+### 1.2.1 `POST /srs/books/{book_id}/switch`（2026-12-24 增补）
+
+仅 `SRS_BOOK_SWITCH_RESET_ENABLED=true` 时注册；默认 off 时路由不存在（404），轮次感知读取仍正常。无业务请求体（空 body 或 `{}`），鉴权、词书校验与错误沿用 `join`。成功统一 `200`，`data` 含 `join` 原有词书字段 + `today_plan_action` + `study`（调用后的当前 `StudyView`，与 `GET /today` 同形）。判定顺序基于**计划快照**（`book_uid/round_no`）而非可能已被旧 `join` 改过的设置：
+
+| 有效当天当前计划 | 目标书 | 写入 | `today_plan_action` |
+|---|---|---|---|
+| 无 | 任意合法书 | 只设当前书，不建计划 | `no_plan` |
+| 第 1 轮 | 与计划 `book_uid` 相同 | 只设当前书，不改计划 | `same_book` |
+| 第 1 轮 | 与计划 `book_uid` 不同 | 归档第 1 轮并原子建第 2 轮 | `reset_created` |
+| 第 2 轮 | 与计划 `book_uid` 相同 | 只设当前书，不改计划 | `same_book` |
+| 第 2 轮 | 与计划 `book_uid` 不同 | 只设当前书；今天仍为第 2 轮 | `already_reset` |
+
+“有效当天”要求 `domain.LocalDate(now, 计划.timezone) == 计划.local_date`，`X-User-TZ` 不能复活已跨日的计划。先写并读回 `current_book_uid` 成功后才会尝试重置；只有第 1 轮换到不同书才开启事务，先拿用户级 advisory lock、锁当前计划行，再重查并用当前设置 N（clamp 5–50）建新轮，复制旧轮 `local_date/timezone`，把旧轮 `superseded_at` 设当前时间；同一事务写新计划和 items，提交后返回 `reset_created`。任何失败回滚为旧轮仍当前，设置书可能已改，重试同一目标是安全的；提交后响应丢失则重试得到 `already_reset` 与已提交的 `study`。`no_plan/same_book/already_reset` 不抽词、不写计划、不调 word-service 频段或 train compute；新轮也不调 compute。并发至少保证同一当地日最多两轮、只有一个 `superseded_at IS NULL`，落败者读取胜出当前计划返回，不冒 500。旧轮/items/attempts/FSRS 记录不删，到期结算覆盖用户所有轮次的未结 pending。服务端无法验证用户点过确认，前端在 `round_no=1` 不同书时必须先确认并显示今日进度；`round_no=2` 不同书只能提示“今天已重置过，换书明天生效”，不能承诺再开一轮。
 
 ### 1.3 `GET /srs/today`
 
-用 `X-User-TZ` 的当地日读取计划，**只读**：不建计划、不抽词、不改表。返回 `StudyView`；无计划时 `has_plan:false`、`plan_uid:null`、`current_head:null`，计数为 0，`timing` 仍返回。
+用 `X-User-TZ` 的当地日读取当前计划，**只读**：不建计划、不抽词、不改表。返回 `StudyView`；无计划时 `has_plan:false`、`plan_uid:null`、`book_uid:null`、`round_no:null`、`current_head:null`，计数为 0，`timing` 仍返回。
 
 ### 1.4 `POST /srs/study/enter`
 
-进入学习流程，无请求体字段（空 body 或 `{}` 均可）。先同步补结到期旧 pending（失败 `503/90002`，旧计划不动、不建新计划）；成功才按当前 `current_book_uid` 与 `daily_remember_limit`（N，5–50，默认 20）建/恢复当天计划：到期候选（已学、未 skipped 且 `next_review_at` 早于下一当地日 00:00）升序最多 N 个，余量按 5:3:2 分层确定性补未学新词，所有词同一流程，不再分 `kind`。改 N、换书、换时区都不改当天已建计划；候选不足时 `total_items` 可小于 `planned_n`，不补抽。
+进入学习流程，无请求体字段（空 body 或 `{}` 均可）。先同步补结到期旧 pending（跨该用户全部轮次，失败 `503/90002`，当前计划不动、不建新计划）；成功才按当前 `current_book_uid` 与 `daily_remember_limit`（N，5–50，默认 20）建/恢复当天当前计划：到期候选（已学、未 skipped 且 `next_review_at` 早于下一当地日 00:00）升序最多 N 个，余量按 5:3:2 分层确定性补未学新词，所有词同一流程，不再分 `kind`。改 N、普通换书、换时区都不改当天已建计划；换书重开只走 `/switch`，每当地日最多一次并建 `round_no=2`。候选不足时 `total_items` 可小于 `planned_n`，不补抽。
 
-### `StudyView`（today / enter / answer / next 共同响应）
+### `StudyView`（today / enter / switch.study / answer / next 共同响应）
 
 ```json
 {
@@ -33,6 +47,8 @@
   "plan_uid": "4f5d2b8e-06dc-4bc2-a3c0-0a3d7f6e9b11",
   "local_date": "2026-12-19",
   "timezone": "Asia/Shanghai",
+  "book_uid": "b_cet4",
+  "round_no": 1,
   "planned_n": 20,
   "total_items": 18,
   "answered_count": 3,
@@ -42,10 +58,11 @@
 }
 ```
 
-- `planned_n` 是建计划时的 N 快照（5–50）；`total_items` 是实际项数。所有项从 `waiting_answer` 开始，固定 `queue_rank` 1..total_items，不回队尾。
+- `book_uid` 是当前计划快照的词书，`round_no` 为 `1`/`2`（无计划均 `null`）；前端必须用它标注今日计划来自哪本，不能用设置里的 `current_book_uid` 推断。每个当地日通常一轮，换书重开最多两轮，第 2 轮建出即代表当天重置机会已用；次日正常新建第 1 轮。
+- `planned_n` 是建该轮时的 N 快照（5–50），旧轮不因设置变化改写；`total_items` 是实际项数。所有项从 `waiting_answer` 开始，固定 `queue_rank` 1..total_items，不回队尾。
 - `answered_count` 是已接受 answer 的项数（`showing_detail` 或 `done`），包括停在详情页的当前项和秒了的项；`closed` 当且仅当所有项都 `done`（`current_head:null`）。`current_head` 是未完成项里 `queue_rank` 最小者：`phase=answer` 对应 `waiting_answer`，`phase=detail` 对应 `showing_detail`。v3 不再返回 `remembered_count`、`initial_review_count`、`initial_new_count`、`stage`、`state`、`queue_rank`。
 - `timing` 是阈值唯一事实来源（每次响应都带，包括无计划）：`answer_limit_ms=10000`，`known_easy_before_ms=2000`，`known_good_before_ms=5000`。
-- 无计划时 `has_plan:false`、`plan_uid:null`、`current_head:null`，`planned_n`/`total_items`/`answered_count` 为 0，`closed:false`；`local_date`/`timezone` 仍按请求返回。
+- 无计划时 `has_plan:false`、`plan_uid:null`、`book_uid:null`、`round_no:null`、`current_head:null`，`planned_n`/`total_items`/`answered_count` 为 0，`closed:false`；`local_date`/`timezone` 仍按请求返回。
 
 ## 2. 学习动作
 

@@ -20,6 +20,7 @@ type Config struct {
 	DefaultDailyRememberLimit                                                   int
 	DefaultHintEnabled                                                          bool
 	DefaultModelKind                                                            string
+	BookSwitchResetEnabled                                                      bool
 	InternalBatchLimit, InternalPageSize, SessionReviewLimit, ExportMaxPageSize int
 }
 
@@ -86,6 +87,7 @@ func Load() (Config, error) {
 	}
 	c.DefaultHintEnabled = envBool("SRS_DEFAULT_HINT_ENABLED", true)
 	c.DefaultModelKind = env("SRS_DEFAULT_MODEL_KIND", "universal")
+	c.BookSwitchResetEnabled = envBool("SRS_BOOK_SWITCH_RESET_ENABLED", false)
 	c.InternalBatchLimit, err = envInt("SRS_INTERNAL_BATCH_LIMIT", 2000)
 	if err != nil {
 		return c, err

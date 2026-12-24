@@ -40,6 +40,8 @@ type StudyView struct {
 	PlanUID       *string     `json:"plan_uid"`
 	LocalDate     string      `json:"local_date"`
 	Timezone      string      `json:"timezone"`
+	BookUID       *string     `json:"book_uid"`
+	RoundNo       *int        `json:"round_no"`
 	PlannedN      int         `json:"planned_n"`
 	TotalItems    int         `json:"total_items"`
 	AnsweredCount int         `json:"answered_count"`
@@ -67,11 +69,15 @@ func presentStudyView(p repo.StudyPlan, items []repo.StudyItem) StudyView {
 		}
 	}
 	uid := p.PlanUID
+	bookUID := p.BookUID
+	roundNo := p.RoundNo
 	v := StudyView{
 		HasPlan:       true,
 		PlanUID:       &uid,
 		LocalDate:     p.LocalDate,
 		Timezone:      p.Timezone,
+		BookUID:       &bookUID,
+		RoundNo:       &roundNo,
 		PlannedN:      p.PlannedN,
 		TotalItems:    len(items),
 		AnsweredCount: answered,
@@ -161,53 +167,9 @@ func (s *Service) StudyEnter(ctx context.Context, userID int64) (StudyView, erro
 	if err != nil {
 		return StudyView{}, err
 	}
-	n := settings.DailyRememberLimit
-	if n < 5 {
-		n = 5
-	}
-	if n > 50 {
-		n = 50
-	}
-
-	cutoff := domain.TomorrowStartUTC(now, loc)
-	reviewIDs, err := s.Repo.StudyReviewCandidates(ctx, s.Repo.Pool, userID, cutoff, n)
+	plan, items, err := s.buildStudyPlan(ctx, s.Repo.Pool, userID, date, loc.String(), loc, b, settings, 1, now)
 	if err != nil {
 		return StudyView{}, err
-	}
-	unavailable, err := s.Repo.StudyUnavailableWordUIDs(ctx, s.Repo.Pool, userID)
-	if err != nil {
-		return StudyView{}, err
-	}
-	candidates := make([]string, 0, len(b.WordUIDs))
-	for _, id := range b.WordUIDs {
-		if !unavailable[id] {
-			candidates = append(candidates, id)
-		}
-	}
-	newIDs := []string{}
-	needNew := n - len(reviewIDs)
-	if needNew > 0 && len(candidates) > 0 {
-		bands, err := s.bandsFor(ctx, candidates)
-		if err != nil {
-			return StudyView{}, err
-		}
-		pools := map[int][]string{1: {}, 2: {}, 3: {}}
-		for _, id := range candidates {
-			band := domain.PickBand(bands[id])
-			pools[band] = append(pools[band], id)
-		}
-		seed := fmt.Sprintf("%d|%s|%s|study-v2", userID, date, b.BookUID)
-		newIDs = domain.Draw(pools, needNew, seed).WordIDs
-	}
-	plan := repo.StudyPlan{UserID: userID, LocalDate: date, Timezone: loc.String(), BookUID: b.BookUID, PlannedN: n}
-	plan.PlanUID, err = newUUID()
-	if err != nil {
-		return StudyView{}, err
-	}
-	built := domain.BuildStudyPlanItems(reviewIDs, newIDs)
-	items := make([]repo.StudyItem, 0, len(built))
-	for _, it := range built {
-		items = append(items, repo.StudyItem{WordUID: it.WordUID, State: it.State, QueueRank: it.QueueRank})
 	}
 
 	tx, err := s.Repo.Begin(ctx)
@@ -241,6 +203,60 @@ func (s *Service) StudyEnter(ctx context.Context, userID int64) (StudyView, erro
 		return StudyView{}, err
 	}
 	return presentStudyView(insertedPlan, items), nil
+}
+
+// buildStudyPlan is the single plan-building algorithm shared by enter
+// (round 1) and switch (round 2). Callers decide the date, timezone snapshot,
+// book and round; the new round never rewrites an existing plan or item.
+func (s *Service) buildStudyPlan(ctx context.Context, q repo.DBTX, userID int64, localDate, timezone string, loc *time.Location, b repo.Book, settings settingsView, roundNo int, now time.Time) (repo.StudyPlan, []repo.StudyItem, error) {
+	n := settings.DailyRememberLimit
+	if n < 5 {
+		n = 5
+	}
+	if n > 50 {
+		n = 50
+	}
+	cutoff := domain.TomorrowStartUTC(now, loc)
+	reviewIDs, err := s.Repo.StudyReviewCandidates(ctx, q, userID, cutoff, n)
+	if err != nil {
+		return repo.StudyPlan{}, nil, err
+	}
+	unavailable, err := s.Repo.StudyUnavailableWordUIDs(ctx, q, userID)
+	if err != nil {
+		return repo.StudyPlan{}, nil, err
+	}
+	candidates := make([]string, 0, len(b.WordUIDs))
+	for _, id := range b.WordUIDs {
+		if !unavailable[id] {
+			candidates = append(candidates, id)
+		}
+	}
+	newIDs := []string{}
+	needNew := n - len(reviewIDs)
+	if needNew > 0 && len(candidates) > 0 {
+		bands, err := s.bandsFor(ctx, candidates)
+		if err != nil {
+			return repo.StudyPlan{}, nil, err
+		}
+		pools := map[int][]string{1: {}, 2: {}, 3: {}}
+		for _, id := range candidates {
+			band := domain.PickBand(bands[id])
+			pools[band] = append(pools[band], id)
+		}
+		seed := fmt.Sprintf("%d|%s|%s|study-v2", userID, localDate, b.BookUID)
+		newIDs = domain.Draw(pools, needNew, seed).WordIDs
+	}
+	plan := repo.StudyPlan{UserID: userID, LocalDate: localDate, Timezone: timezone, BookUID: b.BookUID, PlannedN: n, RoundNo: roundNo}
+	plan.PlanUID, err = newUUID()
+	if err != nil {
+		return repo.StudyPlan{}, nil, err
+	}
+	built := domain.BuildStudyPlanItems(reviewIDs, newIDs)
+	items := make([]repo.StudyItem, 0, len(built))
+	for _, it := range built {
+		items = append(items, repo.StudyItem{WordUID: it.WordUID, State: it.State, QueueRank: it.QueueRank})
+	}
+	return plan, items, nil
 }
 
 func headIndex(items []repo.StudyItem) int {

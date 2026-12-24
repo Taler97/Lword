@@ -2,6 +2,7 @@ package repo
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"time"
 
@@ -10,27 +11,45 @@ import (
 
 // StudyPlan is the fixed daily study snapshot created by POST /srs/study/enter.
 type StudyPlan struct {
-	ID        int64
-	PlanUID   string
-	UserID    int64
-	LocalDate string
-	Timezone  string
-	BookUID   string
-	PlannedN  int
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID           int64
+	PlanUID      string
+	UserID       int64
+	LocalDate    string
+	Timezone     string
+	BookUID      string
+	PlannedN     int
+	RoundNo      int
+	SupersededAt *time.Time
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
-const studyPlanCols = `id, plan_uid::text, user_id, local_date::text, timezone, book_uid, planned_n, created_at, updated_at`
+const studyPlanCols = `id, plan_uid::text, user_id, local_date::text, timezone, book_uid, planned_n, created_at, updated_at, round_no, superseded_at`
+
+// studyUserLockKey is the shared per-user advisory lock key reserved for study
+// word-data transitions. Book-switch resets take it before the plan row lock;
+// other user-scoped study mutations must use this key and lock order too.
+const studyUserLockKey int64 = 0x535253 << 40
+
+// LockStudyUserData holds the shared per-user advisory lock until the
+// transaction ends, preventing interleaved read-then-write study transitions.
+func (r *Repo) LockStudyUserData(ctx context.Context, tx pgx.Tx, userID int64) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, studyUserLockKey|userID)
+	return err
+}
 
 func scanStudyPlan(scan func(...any) error) (StudyPlan, error) {
 	var p StudyPlan
-	err := scan(&p.ID, &p.PlanUID, &p.UserID, &p.LocalDate, &p.Timezone, &p.BookUID, &p.PlannedN, &p.CreatedAt, &p.UpdatedAt)
+	var superseded sql.NullTime
+	err := scan(&p.ID, &p.PlanUID, &p.UserID, &p.LocalDate, &p.Timezone, &p.BookUID, &p.PlannedN, &p.CreatedAt, &p.UpdatedAt, &p.RoundNo, &superseded)
+	p.SupersededAt = nullTime(superseded)
 	return p, err
 }
 
+// GetStudyPlan returns the current (not superseded) plan for a user's local
+// date. Older rounds remain queryable by id for due settlement and history.
 func (r *Repo) GetStudyPlan(ctx context.Context, q DBTX, userID int64, localDate string) (StudyPlan, bool, error) {
-	p, err := scanStudyPlan(q.QueryRow(ctx, `SELECT `+studyPlanCols+` FROM study_plans WHERE user_id=$1 AND local_date=$2::date`, userID, localDate).Scan)
+	p, err := scanStudyPlan(q.QueryRow(ctx, `SELECT `+studyPlanCols+` FROM study_plans WHERE user_id=$1 AND local_date=$2::date AND superseded_at IS NULL`, userID, localDate).Scan)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return StudyPlan{}, false, nil
 	}
@@ -41,7 +60,7 @@ func (r *Repo) GetStudyPlan(ctx context.Context, q DBTX, userID int64, localDate
 }
 
 func (r *Repo) LockStudyPlan(ctx context.Context, tx pgx.Tx, userID int64, localDate string) (StudyPlan, bool, error) {
-	p, err := scanStudyPlan(tx.QueryRow(ctx, `SELECT `+studyPlanCols+` FROM study_plans WHERE user_id=$1 AND local_date=$2::date FOR UPDATE`, userID, localDate).Scan)
+	p, err := scanStudyPlan(tx.QueryRow(ctx, `SELECT `+studyPlanCols+` FROM study_plans WHERE user_id=$1 AND local_date=$2::date AND superseded_at IS NULL FOR UPDATE`, userID, localDate).Scan)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return StudyPlan{}, false, nil
 	}
@@ -82,8 +101,29 @@ func (r *Repo) ListDueStudyPlans(ctx context.Context, q DBTX, userID int64, now 
 }
 
 func (r *Repo) InsertStudyPlan(ctx context.Context, q DBTX, p StudyPlan) (StudyPlan, bool, error) {
-	got, err := scanStudyPlan(q.QueryRow(ctx, `INSERT INTO study_plans(plan_uid,user_id,local_date,timezone,book_uid,planned_n) VALUES($1::uuid,$2,$3::date,$4,$5,$6) ON CONFLICT(user_id,local_date) DO NOTHING RETURNING `+studyPlanCols,
-		p.PlanUID, p.UserID, p.LocalDate, p.Timezone, p.BookUID, p.PlannedN).Scan)
+	roundNo := p.RoundNo
+	if roundNo == 0 {
+		roundNo = 1
+	}
+	// A targetless conflict clause works for both the current unique keys and
+	// the expand-phase schema, where the old (user_id, local_date) key still
+	// exists. Every no-row result is resolved by the caller reading the winner.
+	got, err := scanStudyPlan(q.QueryRow(ctx, `INSERT INTO study_plans(plan_uid,user_id,local_date,timezone,book_uid,planned_n,round_no) VALUES($1::uuid,$2,$3::date,$4,$5,$6,$7) ON CONFLICT DO NOTHING RETURNING `+studyPlanCols,
+		p.PlanUID, p.UserID, p.LocalDate, p.Timezone, p.BookUID, p.PlannedN, roundNo).Scan)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return StudyPlan{}, false, nil
+	}
+	if err != nil {
+		return StudyPlan{}, false, err
+	}
+	return got, true, nil
+}
+
+// SupersedeStudyPlan archives a round-1 plan without touching its items, the
+// attempts under it, or any FSRS state. Round 2 is terminal for the local day
+// and therefore cannot be superseded into a hypothetical round 3.
+func (r *Repo) SupersedeStudyPlan(ctx context.Context, tx pgx.Tx, planID int64, now time.Time) (StudyPlan, bool, error) {
+	got, err := scanStudyPlan(tx.QueryRow(ctx, `UPDATE study_plans SET superseded_at=$2 WHERE id=$1 AND round_no=1 AND superseded_at IS NULL RETURNING `+studyPlanCols, planID, now.UTC()).Scan)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return StudyPlan{}, false, nil
 	}
