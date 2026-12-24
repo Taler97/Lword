@@ -34,6 +34,7 @@ func New(svc *service.Service, tokens *token.Manager) http.Handler {
 	r.Route("/auth", func(r chi.Router) {
 		r.Get("/healthz", a.handleHealth)
 		r.Get("/.well-known/jwks.json", a.handleJWKS)
+		r.Post("/email/code", a.handleEmailCode)
 		r.Post("/register", a.handleRegister)
 		r.Post("/login", a.handleLogin)
 		r.Post("/refresh", a.handleRefresh)
@@ -81,6 +82,11 @@ func writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusBadRequest, 10001, "参数错误")
 	case errors.Is(err, service.ErrInvalidCredentials):
 		writeError(w, http.StatusUnauthorized, 20001, "邮箱或密码错误")
+	case errors.Is(err, service.ErrEmailCodeInvalid):
+		writeError(w, http.StatusBadRequest, 20006, "邮箱验证码无效或已过期")
+	case errors.Is(err, service.ErrEmailCodeSend):
+		slog.Warn("email code delivery failed", "method", r.Method, "path", r.URL.Path)
+		writeError(w, http.StatusServiceUnavailable, 90002, "邮箱验证码暂时无法发送，请稍后再试")
 	case errors.Is(err, service.ErrEmailExists):
 		writeError(w, http.StatusConflict, 50001, "邮箱已注册")
 	case errors.Is(err, service.ErrAccountDisabled):
@@ -278,22 +284,42 @@ func (a *API) handleJWKS(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleRegister(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	var req struct {
-		Email    string  `json:"email"`
-		Password string  `json:"password"`
-		Nickname *string `json:"nickname"`
+		Email     string  `json:"email"`
+		Password  string  `json:"password"`
+		EmailCode string  `json:"email_code"`
+		Nickname  *string `json:"nickname"`
 	}
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeServiceError(w, r, err)
 		return
 	}
-	pair, err := a.Svc.Register(r.Context(), req.Email, req.Password, req.Nickname)
+	pair, err := a.Svc.Register(r.Context(), req.Email, req.Password, req.EmailCode, req.Nickname)
 	if err != nil {
 		writeServiceError(w, r, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	writeOK(w, pair)
+}
+
+func (a *API) handleEmailCode(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	var req struct {
+		Email string `json:"email"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	cooldown, err := a.Svc.SendEmailCode(r.Context(), req.Email)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	writeOK(w, struct {
+		CooldownSeconds int `json:"cooldown_seconds"`
+	}{CooldownSeconds: cooldown})
 }
 
 func (a *API) handleLogin(w http.ResponseWriter, r *http.Request) {

@@ -4,9 +4,9 @@
 
 ## 设计文档
 
-- [独立鉴权服务详细设计](design/独立鉴权服务详细设计.md)（草案，2026-12-15）
-- [邮箱验证码注册设计](design/邮箱验证码注册设计.md)（草案，2026-12-24）
-- [API 文档](API.md)（2026-12-15，与实现同步）
+- [独立鉴权服务详细设计](design/独立鉴权服务详细设计.md)（2026-12-15，历史初稿；邮箱验证码部分由下方 RFC 取代）
+- [邮箱验证码注册设计](design/邮箱验证码注册设计.md)（已批准，2026-12-24，PR #114）
+- [API 文档](API.md)（2026-12-24，与实现同步）
 
 ## 技术栈
 
@@ -17,6 +17,7 @@
 ## 职责
 
 - 账号与身份的唯一权威：注册、登录、refresh、登出、改密、`/auth/me`
+- 注册前邮箱验证码发送（Resend，6 位码）与注册时验证
 - 账号资料：`user_id`、`user_uid`、`email`、`password_hash`、`nickname`、`status`
 - 会话与 refresh token 的轮换/吊销
 - access token 签发与验签公钥（JWKS）
@@ -32,7 +33,8 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/auth/register` | 注册并返回 token 对 + 公开用户信息 |
+| POST | `/auth/email/code` | 发送 6 位注册邮箱验证码（Resend；网关按 IP 限流） |
+| POST | `/auth/register` | 校验 `email_code` 后注册并返回 token 对 + 公开用户信息 |
 | POST | `/auth/login` | 登录并返回 token 对 |
 | POST | `/auth/refresh` | 轮换 refresh token 并签发新 access token |
 | POST | `/auth/logout` | 吊销当前会话链 |
@@ -44,13 +46,13 @@
 | GET | `/auth/.well-known/jwks.json` | 验签公钥集 |
 | GET | `/auth/healthz` | 健康检查（db 状态） |
 
-P1 另行补：`/auth/password/forgot`、`/auth/password/reset`、`/auth/email/verify`（依赖邮件通道）。
+P1 另行补：`/auth/password/forgot`、`/auth/password/reset`（依赖邮件通道）。邮箱验证已按 [RFC](design/邮箱验证码注册设计.md) 使用 `/auth/email/code` + 注册 `email_code`，不再设单独的 `/auth/email/verify`。
 
 ## 自有库
 
-`svc_auth`：`accounts`、`auth_sessions`、`service_clients`；P1 可加 `auth_events`。
+`svc_auth`：`accounts`、`auth_email_codes`、`auth_sessions`、`service_clients`；P1 可加 `auth_events`。
 
-迁移/基线：[`db/migrations/202612151400__auth__init_schema.sql`](../../db/migrations/202612151400__auth__init_schema.sql)、[`db/baseline/07-svc_auth.sql`](../../db/baseline/07-svc_auth.sql)。
+迁移/基线：[`db/migrations/202612151400__auth__init_schema.sql`](../../db/migrations/202612151400__auth__init_schema.sql)、[`db/migrations/202612241630__auth__email_codes.sql`](../../db/migrations/202612241630__auth__email_codes.sql)、[`db/baseline/07-svc_auth.sql`](../../db/baseline/07-svc_auth.sql)。
 
 ## 目录索引
 
@@ -58,11 +60,12 @@ P1 另行补：`/auth/password/forgot`、`/auth/password/reset`、`/auth/email/v
 |---|---|
 | `cmd/authd/main.go` | HTTP 服务入口；配置/DB/签名 key 校验、优雅关闭 |
 | `cmd/authctl/main.go` | 运维 CLI：`key generate`、`client create/rotate/disable/enable/list` |
-| `internal/config/config.go` | 环境变量解析与启动校验 |
+| `internal/config/config.go` | 环境变量解析与启动校验（含 Resend、发件地址、验证码 pepper 与限流参数） |
 | `internal/password/password.go` | scrypt 口令哈希/校验（兼容旧 Python 格式）、口令策略、dummy hash |
 | `internal/token/token.go` | Ed25519 JWT 签发/严格验签、JWKS、密钥解析 |
-| `internal/store/store.go` | `svc_auth` 全部 SQL 与事务边界（账号/会话/refresh 轮换/service client） |
-| `internal/service/service.go` | 注册/登录/刷新/登出/改密/me/service-token/introspect 用例 |
+| `internal/store/store.go` | `svc_auth` 全部 SQL 与事务边界（账号/会话/refresh 轮换/service client/邮箱验证码挑战） |
+| `internal/service/service.go` | 注册/登录/刷新/登出/改密/me/service-token/introspect 与邮箱验证码用例 |
+| `internal/mail/resend.go` | Resend 发信客户端（标准库 HTTP；超时、单次尝试、不记录密钥或正文） |
 | `internal/httpapi/httpapi.go` | chi 路由、鉴权中间件、JSON 信封与错误码映射 |
 | `API.md` | 接口/字段/token/错误码/调用示例 |
 | `deploy/auth-service.service` | systemd unit（B 机 `/etc/systemd/system/auth-service.service`） |
@@ -86,6 +89,8 @@ go test ./...
 ```
 
 实现进度：Go 单测 + HTTP 测试通过；2026-12-15 已在 B 机创建 `svc_auth` 库/角色并应用 migration（3 表/9 索引/2 触发器，owner 均为 `svc_auth`，跨库连接被拒），`07-svc_auth.sql` 由 `pg_dump --schema-only` 导出；通过 SSH 隧道对真库跑通 store 真库用例。资源服务切换、`svc_user.users` 迁移、sqlc/goose 接入尚未完成。
+
+2026-12-24：邮箱验证码注册按 [PR #114 合并的 RFC](design/邮箱验证码注册设计.md) 实现（Resend 6 位码、HMAC 挑战表、注册时同事务消费并写 `email_verified_at`、网关 IP 限流）；尚未部署到 B 机。`go test ./...`（含临时库上的 store 集成测试）通过，迁移/基线回放见 [`docs/05-progress.md`](../../docs/05-progress.md) §1.35。
 
 ## B 机部署（2026-12-15）
 

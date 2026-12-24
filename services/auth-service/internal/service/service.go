@@ -3,10 +3,15 @@ package service
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"io"
 	"regexp"
 	"strings"
 	"time"
@@ -28,12 +33,16 @@ var (
 	ErrRefreshInvalid     = errors.New("refresh token 无效")
 	ErrRateLimited        = errors.New("尝试过于频繁")
 	ErrForbidden          = errors.New("无权限")
+	ErrEmailCodeInvalid   = errors.New("邮箱验证码无效或已过期")
+	ErrEmailCodeSend      = errors.New("邮箱验证码发送失败")
 )
 
 var emailRe = regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[^@\s]+$`)
 
 type Store interface {
 	CreateAccountWithSession(ctx context.Context, email, passwordHash string, nickname *string, sessionID, familyID, refreshHash string, expiresAt time.Time) (store.Account, error)
+	IssueEmailCode(ctx context.Context, email, codeHash string, now, expiresAt time.Time, cooldown time.Duration, hourlyLimit int, deliver func(context.Context) error) (bool, error)
+	CreateAccountWithEmailCode(ctx context.Context, email, codeHash, passwordHash string, nickname *string, sessionID, familyID, refreshHash string, now, expiresAt time.Time, maxAttempts int) (store.Account, error)
 	GetAccountByEmail(ctx context.Context, email string) (store.Account, error)
 	GetAccountByID(ctx context.Context, userID int64) (store.Account, error)
 	CreateSessionAndClearFailures(ctx context.Context, userID int64, sessionID, familyID, refreshHash string, expiresAt time.Time) error
@@ -49,6 +58,11 @@ type Store interface {
 	Ping(ctx context.Context) error
 }
 
+// EmailSender 是发码通道的最小接口，生产环境由 Resend 客户端实现。
+type EmailSender interface {
+	SendVerificationCode(ctx context.Context, to, code string, ttl time.Duration) error
+}
+
 type Service struct {
 	Store             Store
 	Tokens            *token.Manager
@@ -58,6 +72,14 @@ type Service struct {
 	LoginMaxFailures  int
 	LoginLockDuration time.Duration
 	Now               func() time.Time
+
+	EmailSender          EmailSender
+	EmailCodePepper      []byte
+	EmailCodeTTL         time.Duration
+	EmailCodeCooldown    time.Duration
+	EmailCodeMaxAttempts int
+	EmailCodeHourlyLimit int
+	Random               io.Reader
 }
 
 func New(st Store, tokens *token.Manager, cfg config.Config) *Service {
@@ -70,6 +92,13 @@ func New(st Store, tokens *token.Manager, cfg config.Config) *Service {
 		LoginMaxFailures:  cfg.LoginMaxFailures,
 		LoginLockDuration: cfg.LoginLockDuration,
 		Now:               time.Now,
+
+		EmailCodePepper:      []byte(cfg.EmailCodePepper),
+		EmailCodeTTL:         cfg.EmailCodeTTL,
+		EmailCodeCooldown:    cfg.EmailCodeCooldown,
+		EmailCodeMaxAttempts: cfg.EmailCodeMaxAttempts,
+		EmailCodeHourlyLimit: cfg.EmailCodeHourlyLimit,
+		Random:               rand.Reader,
 	}
 }
 
@@ -176,9 +205,80 @@ func (s *Service) issueUserToken(account store.Account, familyID string) (string
 	return s.Tokens.SignUser(account.ID, account.UserUID, familyID, s.AccessTTL)
 }
 
-func (s *Service) Register(ctx context.Context, email, pw string, nickname *string) (TokenPair, error) {
+const (
+	emailCodeDigits = 6
+	emailCodeRange  = uint64(1_000_000)
+)
+
+func validateEmailCode(code string) bool {
+	if len(code) != emailCodeDigits {
+		return false
+	}
+	for i := 0; i < len(code); i++ {
+		if code[i] < '0' || code[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Service) hashEmailCode(email, code string) string {
+	mac := hmac.New(sha256.New, s.EmailCodePepper)
+	_, _ = mac.Write([]byte(email))
+	_, _ = mac.Write([]byte{0})
+	_, _ = mac.Write([]byte(code))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// generateEmailCode 用拒绝采样把 uint64 映射到 000000–999999，避免取模偏差。
+func (s *Service) generateEmailCode() (string, error) {
+	reader := s.Random
+	if reader == nil {
+		reader = rand.Reader
+	}
+	limit := (^uint64(0) / emailCodeRange) * emailCodeRange
+	var buf [8]byte
+	for {
+		if _, err := io.ReadFull(reader, buf[:]); err != nil {
+			return "", err
+		}
+		n := binary.BigEndian.Uint64(buf[:])
+		if n < limit {
+			return fmt.Sprintf("%06d", n%emailCodeRange), nil
+		}
+	}
+}
+
+// SendEmailCode 始终按归一化邮箱走同一条真实发信路径，即使邮箱已注册或本次被
+// 静默限流也返回相同的冷却秒数，不向调用方暴露账号是否存在。
+func (s *Service) SendEmailCode(ctx context.Context, email string) (int, error) {
 	email = normalizeEmail(email)
-	if !validateEmail(email) || !validateNickname(nickname) {
+	if !validateEmail(email) {
+		return 0, ErrInvalidInput
+	}
+	if s.EmailSender == nil {
+		return 0, fmt.Errorf("email sender 未配置")
+	}
+	code, err := s.generateEmailCode()
+	if err != nil {
+		return 0, err
+	}
+	now := s.now()
+	_, err = s.Store.IssueEmailCode(ctx, email, s.hashEmailCode(email, code), now, now.Add(s.EmailCodeTTL), s.EmailCodeCooldown, s.EmailCodeHourlyLimit, func(ctx context.Context) error {
+		return s.EmailSender.SendVerificationCode(ctx, email, code, s.EmailCodeTTL)
+	})
+	if errors.Is(err, store.ErrEmailSendFailed) {
+		return 0, ErrEmailCodeSend
+	}
+	if err != nil {
+		return 0, err
+	}
+	return int(s.EmailCodeCooldown / time.Second), nil
+}
+
+func (s *Service) Register(ctx context.Context, email, pw, emailCode string, nickname *string) (TokenPair, error) {
+	email = normalizeEmail(email)
+	if !validateEmail(email) || !validateNickname(nickname) || !validateEmailCode(emailCode) {
 		return TokenPair{}, ErrInvalidInput
 	}
 	if err := password.Validate(pw); err != nil {
@@ -193,7 +293,10 @@ func (s *Service) Register(ctx context.Context, email, pw string, nickname *stri
 		return TokenPair{}, err
 	}
 	now := s.now()
-	account, err := s.Store.CreateAccountWithSession(ctx, email, hash, nickname, seed.sessionID, seed.familyID, seed.refreshHash, now.Add(s.RefreshTTL))
+	account, err := s.Store.CreateAccountWithEmailCode(ctx, email, s.hashEmailCode(email, emailCode), hash, nickname, seed.sessionID, seed.familyID, seed.refreshHash, now, now.Add(s.RefreshTTL), s.EmailCodeMaxAttempts)
+	if errors.Is(err, store.ErrEmailCodeInvalid) {
+		return TokenPair{}, ErrEmailCodeInvalid
+	}
 	if errors.Is(err, store.ErrEmailExists) {
 		return TokenPair{}, ErrEmailExists
 	}

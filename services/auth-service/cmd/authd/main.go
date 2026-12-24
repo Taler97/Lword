@@ -13,6 +13,7 @@ import (
 
 	"github.com/Taler97/retain-the-word/services/auth-service/internal/config"
 	"github.com/Taler97/retain-the-word/services/auth-service/internal/httpapi"
+	"github.com/Taler97/retain-the-word/services/auth-service/internal/mail"
 	"github.com/Taler97/retain-the-word/services/auth-service/internal/service"
 	"github.com/Taler97/retain-the-word/services/auth-service/internal/store"
 	"github.com/Taler97/retain-the-word/services/auth-service/internal/token"
@@ -57,6 +58,7 @@ func run() error {
 		return err
 	}
 	svc := service.New(st, tokens, cfg)
+	svc.EmailSender = mail.NewResend(cfg.ResendAPIKey, cfg.EmailFrom)
 	handler := httpapi.New(svc, tokens)
 
 	srv := &http.Server{
