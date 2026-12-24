@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "retain-fsrs-trainer"
+version = "0.1.0"
+description = "Offline FSRS-6 trainer for Retain the Word"
+requires-python = ">=3.11"
+dependencies = ["torch>=2.4", "httpx>=0.27"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+fsrs-trainer = "fsrs_trainer.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["fsrs_trainer*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
