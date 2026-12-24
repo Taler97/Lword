@@ -72,3 +72,30 @@ func (r *Repo) ListNotebook(ctx context.Context, q DBTX, userID int64, source st
 	}
 	return out, int(total64), nil
 }
+
+// NotebookCandidateWordUIDs returns this owner's active notebook words in
+// new-plan candidate order: earliest add first, with word_uid as the tie
+// breaker. Availability (learned/skipped/pending) is intentionally checked by
+// the caller with StudyUnavailableWordUIDs so notebook and book candidates use
+// exactly the same exclusion rule.
+func (r *Repo) NotebookCandidateWordUIDs(ctx context.Context, q DBTX, userID int64) ([]string, error) {
+	rows, err := q.Query(ctx, `SELECT word_uid FROM notebook_entries
+		WHERE user_id = $1 AND removed_at IS NULL
+		ORDER BY added_at ASC, word_uid ASC`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}

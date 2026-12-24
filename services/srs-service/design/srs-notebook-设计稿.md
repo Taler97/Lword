@@ -3,6 +3,7 @@
 > 状态：**已获 owner 批准，已实现并部署**（2026-12-16）。原设计稿由设计 PR #66 合并（实现起点 `b1368db`）；owner 于对话中同意直接开始实现。实现、迁移、上线、真实网关验收（69/69）与清理见 [进度看板 §1.13](https://github.com/Taler97/retain-the-word/blob/cf8224d0c2447faf5354a6f0fc1cde70eb62062a/docs/05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)。下文保留设计时的「待评审 / 未获批 / 实现 PR 才落盘」等措辞作为决策记录；当前事实以代码、`docs/02`、`docs/03` 与服务 README/API 为准。
 >
 > 依据：[API 契约](../../../docs/02-api-contract.md)、[数据库 schema](../../../docs/03-db-schema.md)、[PRD](../../../docs/00-PRD.md)、[SRS v2 重写设计稿](srs-service-v2重写设计稿.md)、[SRS API](../API.md)、[进度看板](../../../docs/05-progress.md)。
+> **2026-12-24 增量**：owner 批准 [docs/31 生词本接入学习闭环设计稿](../../../docs/31-生词本接入学习闭环设计稿.md)，active 生词本收藏会自动成为后续新建每日计划的新词优先候选。本稿 D2/D6 的「不影响学习」边界按该稿更新；路由、响应、表结构与写入行为（不写学习记录/FSRS 字段）不变，无 DDL。
 
 ## 0. 元信息
 
@@ -38,11 +39,11 @@
 | 编号 | 决定 | 理由 |
 |---|---|---|
 | D1 | 只新增 `svc_srs.public.notebook_entries` 一张表；不改其他服务库，不做跨库 FK/JOIN | srs 是生词本数据所有者；word/user 在别的库 |
-| D2 | P0 只实现现有 4 条路由；**不做**自动收集、批量加入复习、历史来源多行或事件流 | 先把 501 解除并把接口冻住，避免把未定义行为混进 P0 |
+| D2 | P0 只实现现有 4 条路由；**不做**自动收集、历史来源多行或事件流，也不设独立的「批量加入复习」入口 | 先把 501 解除并把接口冻住，避免把未定义行为混进 P0；2026-12-24 起按 [docs/31](../../../docs/31-生词本接入学习闭环设计稿.md) 由现有 active 收藏自动派生后续新建计划的新词优先候选，不新增路由 |
 | D3 | 每个 `(user_id, word_uid)` 最多一行；删除是写 `removed_at` 的软删；再添加复用同一行并清空 `removed_at` | 对应「一个词只收藏一次」「可恢复」「按来源筛选」 |
 | D4 | 添加总是覆盖本行的 `source` 和 `added_at`，无论原来是否 active；`source` 表示**最近一次添加的来源**，不是历史集合。重复向同一个词 add 不报错、不产生第二行；`added_at` 会刷新（不是数学意义的幂等） | 简单一致的 upsert；不留下来源歧义；与 v2 Q3 的建议一致 |
 | D5 | 公开 add 的 `source` 三选一：`srs` / `reading` / `manual`；内部 add 只接受 `source="reading"`；身份永远取 token 的 `sub`，body/query 自报 `user_id` 不参与 | read 不能冒充用户手动来源；内部接口只服务阅读场景 |
-| D6 | 生词本写入**不创建** `user_words`、`review_records` 或 `daily_draws`，不调 train，不改变复习资格/连续天数/统计 | 「收藏」不是「把词加入学习」；尤其不能偷偷增加待复习词 |
+| D6 | 生词本写入**不创建** `user_words`、`review_records` 或 `daily_draws`，不写 FSRS 字段，不调 train，不直接改变连续天数/统计；2026-12-24 起按 [docs/31](../../../docs/31-生词本接入学习闭环设计稿.md)，active 收藏自动成为后续新建每日计划的新词优先候选（到期复习先排、单次最多 floor(N/2)、今天已生成的计划不改、不保证次日） | 写入仍是收藏，不是学习记录；候选资格只在 `study/enter` 真正新建计划时按 active 收藏与现有可用性动态判定 |
 | D7 | P0 只校验 `word_uid` 的格式（`^w_[0-9]{8}$`），不查 word-service、不设跨库 FK | 写路径不因 word-service 故障而 502；允许暂存尚无词面详情的合法 ID，后续呈现由 word-service 查 |
 | D8 | read 的内部写入统一走 read-service 的 `ServiceTokenProvider`，仅给 read-service 增加 `srs:notebook:write` scope；不再把用户的 Authorization 传给 srs | v2 设计 §2.7；最小权限，服务端只认调用方身份 |
 | D9 | 删除对「已删除/从未收藏的合法 word_id」也返回成功 `{word_id,removed:true}`；不定义 40004 | 重试友好，符合 v2 的 idempotent 软删；旧 v1 40004 作废 |
@@ -117,14 +118,14 @@ Body（JSON 对象，1 MiB 上限，现有 `decodeJSON`）：
 - 用户 id 只取 token sub；body 里额外 `user_id` 不参与。
 - 语义：单条 upsert（D4）——新建、已 active 重复 add、删除后再 add，最终都 active；`added_at` 刷新为本次服务端 UTC now；`source` 更新成本次值；`removed_at=NULL`；不产生重复行。返回值就是这次写入后的行值。
 - 成功 `data`：`{"word_id":"w_00000545","source":"manual","added_at":"2026-12-16T07:30:12.345Z"}`。不接受客户端传 added_at。
-- **不影响** `user_words`/`review_records`/`daily_draws`；同一词 add 不增加复习次数，也不让今日队列变化。
+- **写入仍只动收藏**：不创建 `user_words`/`review_records`/`daily_draws`，不写 FSRS 字段；同一词 add 不增加复习次数，也不让**今天已经生成的计划**变化。自 2026-12-24 起，add 后的 active 收藏会自动成为**后续新建每日计划**的新词优先候选（到期复习先排、单次最多 floor(N/2)，不保证次日；见 [docs/31](../../../docs/31-生词本接入学习闭环设计稿.md)）。
 
 #### DELETE /srs/notebook/{word_id} —— 移除
 
 - Path `word_id` 必须是 `w_` + 8 位数字，否则 400/10001。
 - 对 active 行写 `removed_at`（同一 UTC 表达式），列表从此不可见；不物理删行。
 - 已 removed、或从未收藏过的合法 word_id：仍 HTTP 200、`code=0`、`data={"word_id":"w_00000545","removed":true}`；不刷新旧 `removed_at`，不返回错误。
-- **旧 docs/09 中「未收藏 → 40004」正式作废**，不新增 40004。删除后重新 add 可恢复（新的 source/added_at）。
+- **旧 docs/09 中「未收藏 → 40004」正式作废**，不新增 40004。删除后重新 add 可恢复（新的 source/added_at）；软删同时失去后续新建计划的候选资格，但不改已生成的今日计划。
 - 不带请求体；不返回 removed_at。
 
 #### 统一错误与鉴权
@@ -145,7 +146,7 @@ Body（JSON 对象，1 MiB 上限，现有 `decodeJSON`）：
 
 - 鉴权：auth-service 的 **service** token（`token_use=service`）+ scope `srs:notebook:write`；用户 token → 403/30001，缺 scope/service → 403/30001，无 token → 401/20001。网关继续对 `/srs/internal/*` 一律 403，调用只走本机回环 8003。
 - Body：`{"user_id":10,"word_id":"w_00000545","source":"reading"}`。`user_id` 是正整数 JSON **number**（bigint 内部协议，非字符串），必须 > 0；`word_id` 同正则；`source` **只能是 `reading`**（其余值 400/10001）。不接受 body 里的 token；不读 X-User-TZ。
-- 语义与公开 add 相同（原子 upsert 同一行、刷新 added_at、清除 removed_at、不写学习状态/复习记录）。响应 data 同公开 add：`{"word_id":"w_00000545","source":"reading","added_at":"..."}`。
+- 语义与公开 add 相同（原子 upsert 同一行、刷新 added_at、清除 removed_at、不写学习状态/复习记录）；但 active 收藏会成为后续新建计划的新词优先候选（见 [docs/31](../../../docs/31-生词本接入学习闭环设计稿.md)）。响应 data 同公开 add：`{"word_id":"w_00000545","source":"reading","added_at":"..."}`。
 - 内部 `user_id` 是 read 从已验签 user token 数值 sub 派生后由 read-service 转发的；SRS 信任这个 scope 的调用方，不额外调用 user-service 或 word-service（D7）。只在 read-service 的 service client 配该 scope，禁止发给 stats/其他客户端。
 
 ### 2.5 read-service 的改动（已实现并部署）
@@ -160,7 +161,7 @@ Body（JSON 对象，1 MiB 上限，现有 `decodeJSON`）：
 - **不选** 使用公开 `/srs/notebook/add` + 用户 token 给 read（现状）：内部服务模仿用户鉴权，无法限权、审计也把来源混在一起；v2 已拒绝。选 internal + scope。
 - **不选** `read-service` 自己写 `svc_srs` 表：跨库直连违反红线。也不在 read 建一张生词副本：来源与列表会有第二份事实。
 - **不选** 每次 add 一条历史行、`(user_id,word_uid,source)` 复合唯一：会让「按来源筛选」变成按历史来源命中、删除要删多行；P0 明确 source=最近来源。
-- **不做**：自动收集（阅读查词/首次学习时自动写入）、批量加入复习/安排、跨服务词校验、软删清理 job、生词本离线导出、管理后台、hot path 缓存、批量 add 新 API（read 端点仍循环单条，不改）。这些要各自先立设计。
+- **不做**：自动收集（阅读查词/首次学习时自动写入）、跨服务词校验、软删清理 job、生词本离线导出、管理后台、hot path 缓存、批量 add 新 API（read 端点仍循环单条，不改），也不设独立的「批量加入复习」入口；2026-12-24 起由 active 收藏自动成为后续新建计划的新词候选，见 [docs/31](../../../docs/31-生词本接入学习闭环设计稿.md)。其余未列出的新能力要各自先立设计。
 - **不做** 新的错误码、新的响应字段；不复用 v1 40004。
 
 ### 2.7 兼容与发布顺序（已执行）

@@ -51,6 +51,16 @@ func (r *Repo) LockStudyPlan(ctx context.Context, tx pgx.Tx, userID int64, local
 	return p, true, nil
 }
 
+// AcquireStudyUserLock serializes study-plan creation with notebook add/remove
+// (and #111 checklist restore, which shares the user-lock namespace) for one
+// user. It is transaction-scoped: commit or rollback releases it, and other
+// users are unaffected. Every writer that participates in the notebook →
+// new-plan ordering must take this lock inside its own transaction.
+func (r *Repo) AcquireStudyUserLock(ctx context.Context, tx pgx.Tx, userID int64) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock((0x535253::bigint << 40) | $1)`, userID)
+	return err
+}
+
 func (r *Repo) LockStudyPlanByID(ctx context.Context, tx pgx.Tx, planID int64) (StudyPlan, bool, error) {
 	p, err := scanStudyPlan(tx.QueryRow(ctx, `SELECT `+studyPlanCols+` FROM study_plans WHERE id=$1 FOR UPDATE`, planID).Scan)
 	if errors.Is(err, pgx.ErrNoRows) {
