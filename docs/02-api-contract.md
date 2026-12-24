@@ -193,7 +193,7 @@
 ~~~
 
 - 无计划时 `has_plan:false`、`plan_uid:null`、`current_head:null`，`planned_n`/`total_items`/`answered_count` 为 0，`closed:false`，`local_date`/`timezone` 仍按请求的当地日与时区返回；`timing` 每次（含无计划）都返回。
-- `planned_n` 是建计划时的 N 快照（5–50）；`total_items` 是实际项数，候选不足时可小于 N，不补抽。到期候选仍是已学、未 skipped 且 `next_review_at &lt; 下一当地日 00:00` 的词，按到期升序取最多 N 个，余量按 5:3:2 分层确定性补未学新词；不再保存 kind 或 initial counts，所有项一开始都是 `waiting_answer`，`queue_rank` 固定 1..total_items，不回队尾。
+- `planned_n` 是建计划时的 N 快照（5–50）；`total_items` 是实际项数，候选不足时可小于 N，不补抽。到期候选仍是已学、未 skipped 且 `next_review_at &lt; 下一当地日 00:00` 的词，按到期升序取最多 N 个；剩余新词名额先取有效 active 生词本收藏（按 `added_at ASC, word_uid ASC`，最多 `floor(N/2)`，见 §4.2），不足才按当前书 `word_uids` 的 5:3:2 分层确定性补未学新词（剔除已选生词本词）。不再保存 kind 或 initial counts，所有项一开始都是 `waiting_answer`，`queue_rank` 固定 1..total_items，不回队尾。
 - `answered_count` 是已接受 answer 的项数（`showing_detail` 或 `done`），包括停详情页的当前项和秒了的项；`closed` 当且仅当所有项都 `done`（`current_head:null`）。`current_head` 是未完成项中 `queue_rank` 最小者，`phase` 只有 `answer`（`waiting_answer`）与 `detail`（`showing_detail`）两值；不再返回 `remembered_count`、`initial_review_count`、`initial_new_count`、`stage`、`state`、`queue_rank`。
 - `answer` 只接受 `phase=answer` 的当前队首，成功后同一项转 `showing_detail`（仍同队首）；`next` 只接受 `phase=detail` 的队首，把该项置 `done` 并推进到下一项或 `closed:true`。不存在未看详情直接跳下一词。
 - `timing` 是阈值唯一事实来源：`answer_limit_ms=10000`；`known` 且 `elapsed_ms &lt; known_easy_before_ms` → easy，`&lt; known_good_before_ms` → good，否则到 `answer_limit_ms` 前 → hard；恰为 10000 的 known 是 easy；`unknown` 恒 again。
@@ -281,7 +281,7 @@
 
 #### 4.2 生词本（已实现并部署）
 
-> 2026-12-16 owner 批准 [srs 生词本设计稿](../services/srs-service/design/srs-notebook-设计稿.md)（D1–D9），4 条生词本路由已实现、部署并通过 69 项真实验收（[docs/05 §1.13](https://github.com/Taler97/retain-the-word/blob/cf8224d0c2447faf5354a6f0fc1cde70eb62062a/docs/05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)）；此前 501 状态已解除。表结构见设计稿 §2.2 与 [03](03-db-schema.md) §3.7。2026-12-24 owner 又批准 [生词本接入学习闭环设计稿](31-生词本接入学习闭环设计稿.md)，并新增自动候选语义（无 DDL、无路由/响应字段变化）：加入生词本**不创建**学习记录，也**不会**自动进入复习队列，但 active 收藏会自动成为后续新建每日计划的新词优先候选（单次最多 N/2，今天已生成的计划不改，不保证次日）。
+> 2026-12-16 owner 批准 [srs 生词本设计稿](../services/srs-service/design/srs-notebook-设计稿.md)（D1–D9），4 条生词本路由已实现、部署并通过 69 项真实验收（[docs/05 §1.13](https://github.com/Taler97/retain-the-word/blob/cf8224d0c2447faf5354a6f0fc1cde70eb62062a/docs/05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)）；此前 501 状态已解除。表结构见设计稿 §2.2 与 [03](03-db-schema.md) §3.7。2026-12-24 owner 又批准 [生词本接入学习闭环设计稿](31-生词本接入学习闭环设计稿.md)，并新增自动候选语义（无 DDL、无路由/响应字段变化）：加入生词本本身**不创建**学习记录、不写 FSRS 字段，但 active 收藏会自动成为后续新建每日计划的新词优先候选（单次最多 N/2，今天已生成的计划不改，不保证次日）。
 
 用户路由（auth-service 用户 access token，`token_use=user`；`user_id` 只取已验签的数值 `sub`，body 自报 `user_id` 无效）：
 
@@ -293,7 +293,7 @@
 
 - `POST /srs/internal/notebook/add`：body `{user_id:&lt;正整数 JSON number&gt;,word_id,source:"reading"}`；`source` 只允许 `reading`，其他 → 400/10001；word_id 同上。成功 data 与公开 add 相同，语义为同一 upsert。用户 token 调 internal、service token 调用户路由、缺 scope/service → 403/30001；无 token/无效 → 401/20001；过期 → 401/20002；DB 失败 → 500/90001（不泄 SQL/DSN）。gateway 继续对 internal 路径 403。
 
-生词本写入只写 `svc_srs.notebook_entries`，**不创建** `user_words`/`review_records`/`daily_draws`，不写 FSRS 字段，不调 train，不改变连续天数和统计；但会影响后续新建学习计划的新词候选顺序：`POST /srs/study/enter` 真正新建今日计划时，先排到期复习，剩余新词名额 `needNew` 优先取当前用户 active 收藏中未学、未 skipped、无 pending 的词，按 `added_at ASC, word_uid ASC` 最多取 `min(有效候选数, needNew, floor(N/2))` 个；不足的名额才按当前书 `word_uids` 的三池 5:3:2 抽（抽签前剔除已选生词本词，总数仍为 `planned_n`）。已生成的今日计划不改，不保证次日；未抽中或已排入都不消耗收藏，学成/秒了后自动退出新词候选但收藏仍保留，移出生词本只影响之后的计划。P0 不查 word-service、不设跨库 FK（只校验 word_id 格式，也就不会因 word-service 故障而 502）且不为生词本候选额外调 word-service/train。目标 read 实现在 `ServiceTokenProvider.getToken()` 后走 internal 路由，不再透传用户 Authorization；`POST /read/articles/{article_uid}/notebook` 的 `{added,failed,total,succeeded}` 响应保持（部分失败仍 HTTP 200，失败项 `failed[]` 保留）。所有 `added_at/removed_at` 为 UTC 语义的 timestamp without time zone（写入 `now() AT TIME ZONE 'UTC'`，API 为 UTC RFC3339 毫秒）。完整边界、发布顺序、回滚与验收见设计稿 §2–§5。
+生词本写入只写 `svc_srs.notebook_entries`，**不创建** `user_words`/`review_records`/`daily_draws`，不写 FSRS 字段，不调 train，不直接改变连续天数和统计；但会影响后续新建学习计划的新词候选顺序：`POST /srs/study/enter` 真正新建今日计划时，先排到期复习，剩余新词名额 `needNew` 优先取当前用户 active 收藏中未学、未 skipped、无 pending 的词，按 `added_at ASC, word_uid ASC` 最多取 `min(有效候选数, needNew, floor(N/2))` 个；不足的名额才按当前书 `word_uids` 的三池 5:3:2 抽（抽签前剔除已选生词本词）。计划总额不超过原 `planned_n`，新词部分不超过 `needNew`；候选不足时仍按既有契约 `total_items < planned_n`，不补抽。已生成的今日计划不改，不保证次日；未抽中或已排入都不消耗收藏，学成/秒了后自动退出新词候选但收藏仍保留，移出生词本只影响之后的计划。P0 不查 word-service、不设跨库 FK（只校验 word_id 格式，也就不会因 word-service 故障而 502）且不为生词本候选额外调 word-service/train。目标 read 实现在 `ServiceTokenProvider.getToken()` 后走 internal 路由，不再透传用户 Authorization；`POST /read/articles/{article_uid}/notebook` 的 `{added,failed,total,succeeded}` 响应保持（部分失败仍 HTTP 200，失败项 `failed[]` 保留）。所有 `added_at/removed_at` 为 UTC 语义的 timestamp without time zone（写入 `now() AT TIME ZONE 'UTC'`，API 为 UTC RFC3339 毫秒）。完整边界、发布顺序、回滚与验收见设计稿 §2–§5。
 
 #### 4.3 `GET /srs/internal/study-attempts/export` 参数与字段
 

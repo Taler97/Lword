@@ -55,7 +55,7 @@ go run ./cmd/srsd
 
 ## 已知边界与未决项
 
-- **生词本自动候选（2026-12-24 增量，无 DDL）**：`notebook_entries` 已获 owner 批准并建表；公开 list/add/delete 与内部 add 已上线，read 已改走 service token，2026-12-16 网关真实验收 69/69 通过（[docs/05 §1.13](../../docs/05-progress.md)）。写入仍只动收藏，不创建 `user_words` / `review_records` / `daily_draws`，不写 FSRS 字段，不调 train，也不直接改变统计/连续天数；但 `POST /study/enter` 真正新建今日计划时，到期复习先排，剩余新词名额优先取当前用户 active 收藏中未学、未 skipped、无 pending 的词，按 `added_at ASC, word_uid ASC` 最多取 `min(有效候选数, needNew, floor(N/2))` 个，不足才走当前书 `word_uids` 的三池 5:3:2（抽签前剔除已选生词本词，计划总数仍为 `planned_n`）。收藏不消耗，学成不自动移出生词本；移出生词本或学成/秒了后失去后续新词候选资格，但已生成的今日计划不改；不保证次日一定学到。详见 [docs/31](../../docs/31-生词本接入学习闭环设计稿.md)。
+- **生词本自动候选（2026-12-24 增量，无 DDL）**：`notebook_entries` 已获 owner 批准并建表；公开 list/add/delete 与内部 add 已上线，read 已改走 service token，2026-12-16 网关真实验收 69/69 通过（[docs/05 §1.13](../../docs/05-progress.md)）。写入仍只动收藏，不创建 `user_words` / `review_records` / `daily_draws`，不写 FSRS 字段，不调 train，也不直接改变统计/连续天数；但 `POST /study/enter` 真正新建今日计划时，到期复习先排，剩余新词名额优先取当前用户 active 收藏中未学、未 skipped、无 pending 的词，按 `added_at ASC, word_uid ASC` 最多取 `min(有效候选数, needNew, floor(N/2))` 个，不足才走当前书 `word_uids` 的三池 5:3:2（抽签前剔除已选生词本词）。计划总额不超过 `planned_n`，新词部分不超过 `needNew`；候选不足时 `total_items` 可小于 `planned_n`，不补抽。收藏不消耗，学成不自动移出生词本；移出生词本或学成/秒了后失去后续新词候选资格，但已生成的今日计划不改；不保证次日一定学到。详见 [docs/31](../../docs/31-生词本接入学习闭环设计稿.md)。
 - **历史降级样本**：旧版本曾在 compute 不可用时写过 S/D 为空的 `review_records`；baseline 没有 `degraded` 列，不能靠 interval 是否相等猜测。统一流程 v3 的 pending 不写 FSRS，结算严格 fail-closed，新写入的记录都是 compute 成功样本。
 
 ## 接口速查（前缀 `/srs`）
