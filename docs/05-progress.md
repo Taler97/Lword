@@ -101,17 +101,17 @@
 
 ## 6. 历史记录（按原编号，仅保留结论）
 
-以下为 2026-12-24 压缩归档；详细过程见 Git 历史和各链接文档。
+以下为 2026-12-24 压缩归档；详细过程见 Git 历史和各链接文档。原编号标题保留原文以便旧链接不失效，标题里的状态是当时记录，当前状态以上方 §1–§3 为准。
 
-### 1.1 初代 srs / train 实现（PR #19；已由 v2/v3 取代）
+### 1.1 本轮已落盘（srs 线，PR #19）
 
 FSRS-6（25 个黄金用例）、train HTTP 与 srs 编排落地；旧 Python srs 已删除，现行接口见各服务 README 与 docs/02。
 
-### 1.2 PR #19 评审整改（已完成；随旧实现退役）
+### 1.2 PR #19 评审整改（进行中）
 
 `word_id` 契约化、降级语义、参数状态机等评审项已完成并进入已退役的初代实现。
 
-### 1.3 用户服务 Python 过渡实现（PR #22，已删除）
+### 1.3 用户服务（A 线，历史 Python 过渡实现，PR #22；已由 v2 Go 替代）
 
 旧用户服务曾用 Python 实现 8 个接口；已由 v2 Go 服务替代，源文件与旧 schema 均已删除。
 
@@ -119,7 +119,7 @@ FSRS-6（25 个黄金用例）、train HTTP 与 srs 编排落地；旧 Python sr
 
 v2 词库 4 表；B 机装载 17,178 词、30,327 义项、8 本书、71,434 例句、21,723 关系、3,713 个词素。数据决策见 [16](16-数据装载决策.md)。
 
-### 1.5 已并入当前状态（无独立事项）
+### 1.5 进行中
 
 见上方「1. 当前服务进度」。
 
@@ -147,7 +147,7 @@ stats P0 上线（8004）：`GET /stats/today`、`GET /stats/learning/curve`；P
 
 8 个 unit 经网关真实联调，110 条断言符合预期；这不等于产品 P0 全通过。发现 B-17 的 `updated_at` 时区问题和 B-18 的首评偶发 degraded。
 
-### 1.12 srs-service 生词本设计（已批准并实现，见 §1.13）
+### 1.12 srs-service 生词本 501 设计稿（已批准并实现，见 §1.13）
 
 原 4 条生词本路由返回 501；设计通过后建成 1 表 + 2 索引并上线 4 路由（69/69）。D2/D6：不写学习记录、不进复习队列。
 
@@ -159,19 +159,19 @@ stats P0 上线（8004）：`GET /stats/today`、`GET /stats/learning/curve`；P
 
 旧 09 重写为现行前端接入索引，旧 v1 文档归档，网关与机器可读规格补齐；登记 B-20/B-21。
 
-### 1.15 学习流程设计稿 v2（已由 v3 取代）
+### 1.15 学习流程设计稿 v2（2026-12-17，仅文档，待评审）
 
 三队列学习流程稿（新词学习、队尾首次回忆、当天计划固定）；仅设计历史，由统一 v3 取代（§1.22）。
 
-### 1.16 阅读画布与 L2 语法拆分实现（2026-12-17；2026-12-18 上线）
+### 1.16 阅读画布与 L2 语法拆分实现（2026-12-17；2026-12-18 已上线）
 
 阅读画布与 L2 语法上线：grammar 两表、3 条 L2 接口（连 P0 共 11 条路由）、20s 上游超时 / 25s 路由上限。后演进为 grammar-v2（§1.28）与 grammar-v3（§1.31）。
 
-### 1.17 v2 学习流程后端落地设计稿（2026-12-17，已合并 PR #74）
+### 1.17 v2 学习流程后端落地设计稿（2026-12-17，仅文档，已合并 PR #74）
 
 给出固定日计划、计划项状态机和 `study_attempts` 幂等账本；后被统一 v3 设计取代。
 
-### 1.18 srs v2 学习流程实现（2026-12-17 本地实现；2026-12-18 上线）
+### 1.18 srs v2 学习流程实现（2026-12-17 本地实现；2026-12-18 已上线，见 §1.19）
 
 按 v2 设计新增 `study_plans` / `study_plan_items` / `study_attempts`，实现 today/enter/learn/answer/detail/next；后由统一 v3 取代（§1.24）。
 
@@ -179,19 +179,19 @@ stats P0 上线（8004）：`GET /stats/today`、`GET /stats/learning/curve`；P
 
 三份 migration、stats scope、4 个后端（user/srs/stats/read）、Reader 与网关上线；真实 E2E 通过。LLM key 当时未配置，语法 parse 尚未上线。
 
-### 1.20 「秒了」新词快捷动作实现（2026-12-18，PR #89；已由 v3 取代）
+### 1.20 「秒了」新词快捷动作实现（2026-12-18，feat/srs-quick-known，PR #89，已合并 62f7394；已由 v3 取代，见 §1.24）
 
 旧功能只允许当日队首新词，写 `user_words.skipped_at` 与 `study_attempts`，跳过并占 N 名额；现在所有词都走 v3 的 `instant` 旁路。
 
-### 1.21 后端审查 1–10、12 号修复实现（2026-12-18，PR #90；随 v3 上线）
+### 1.21 后端审查 1–10、12 号修复实现（2026-12-18，整合 PR #90，已合并 e173086；随统一 v3 于 2026-12-19 上线）
 
 修复 auth 时间/会话、按请求时区取今日计划、train 权重校验、word/read 并发信号量与错误映射、Reader 保存串行等；随统一 v3 于 2026-12-19 上线。
 
-### 1.22 统一学习流程设计稿 v3（2026-12-19，PR #91 已合并）
+### 1.22 统一学习流程设计稿 v3（2026-12-19，PR #91 已合并 f37bc6b；实现见 §1.23）
 
 所有词同一三选一流程：`instant` 永久退出且不调 compute，`unknown`/`known` 按用时映射 again/easy/good/hard；pending attempt 在 `study/next` 同批 compute-batch 结算，午夜 sweeper。取代旧 v2 与 §1.20 的仅新词限制。
 
-### 1.23 统一学习流程 v3 实现（2026-12-19，PR #92 已合并）
+### 1.23 统一学习流程 v3 实现（2026-12-19，feat/srs-unified-study-flow，PR #92 已合并 47b0233；2026-12-19 已上线，见 §1.24）
 
 统一状态 `waiting_answer → showing_detail → done`；`study/answer` 三选一、`study/next` 确认、`GET /srs/quick-known` 只读名单；按设计落 migration 与 `idx_sa_pending`，旧接口退役。
 
@@ -199,19 +199,19 @@ stats P0 上线（8004）：`GET /stats/today`、`GET /stats/learning/curve`；P
 
 2026-12-19 上线（train 13:10、stats 13:11、srs 13:12 CST 起），`svc_srs` 10 表；生产 E2E 通过。上线时缺 #89 的 `study_attempts_stage_check` 已热修；回补 migration `202612191330__srs__quick_known_stage_check.sql` 已合并 main（commit 41ee606），原「待补 PR」状态作废。
 
-### 1.25 学习入口频段轻量读取（方案 A 已合并，未部署）
+### 1.25 学习入口频段轻量读取（2026-12-20，方案 A 已通过隔离验收、未部署）
 
 word 新增 `POST /words/internal/freq-bands`，只返回 `word_uid`+`freq_band`（1–4,096）；SRS `bandsFor` 切换。设计 PR #94（e22d0e1）与实现 PR #95（0b19fc4，2026-12-20 15:41 +0800）均已合并；隔离验收/E2E 通过。**无部署记录，不视为已上线**。
 
-### 1.26 阅读语法 parse 的 LLM 调用链 mock 验证（已被 Qwen 实现取代）
+### 1.26 阅读语法 parse 的 LLM 调用链 mock 验证（2026-12-20，实现 PR 待评审，未部署）
 
 本机 OpenAI 兼容 mock 经真实 Fastify→GrammarService→PostgreSQL 验证 parse 的缓存、严格校验、错误与超时；修 Fastify `request.signal` 误中止并补 2 条生命周期回归。未调用真实 DeepSeek；后由 §1.28 的 Qwen 实现取代。
 
-### 1.27 语法解析切换 Qwen3.8-Flash 设计（2026-12-21，PR #99 已合并）
+### 1.27 语法解析切换 Qwen3.8-Flash 设计（2026-12-21，仅文档，已合并 PR #99）
 
 设计词边界提示、关闭 thinking、最多一次输出纠错、总计 20s deadline、`parser_version` 升 grammar-v2；只改文档。
 
-### 1.28 阅读语法 parse 适配千问 Qwen3.8-Flash（2026-12-21，已上线）
+### 1.28 阅读语法 parse 适配千问 Qwen3.8-Flash（2026-12-21，已上线，见 §1.29）
 
 `grammar-v2 / prompt-v2 / schema-v1 / qwen3.8-flash`；附原文、UTF-16 词元下标与可用边界；`enable_thinking:false`、`temperature:0`、`response_format:json_object`。仅输出未过校验才纠错一次，合计 ≤2 次且共享 20s；不改 API 形状或 DDL。
 
@@ -219,15 +219,15 @@ word 新增 `POST /words/internal/freq-bands`，只返回 `word_uid`+`freq_band`
 
 PR #99/#100 已合并上线（main 6f0627a）；密钥仍只在 `/etc/read-service/read-service.env`。真实网关 9 段文本第一轮 9/9 成功（2 条经一次纠错），第二轮 9/9 命中缓存。
 
-### 1.30 阅读页重设计、单图拆句与点词即查设计稿（2026-12-22，PR #102 已合并）
+### 1.30 阅读页重设计、单图拆句与点词即查设计稿（2026-12-22，设计 PR #102 已合并）
 
 [29 · 阅读页重设计：单图拆句与点词即查](29-阅读页重设计-单图拆句与点词即查.md) 定案：显式 `structure`（trunk/predicates/modifiers.attach_to）、同一张图四阶段、点词即查；**不采用 PR #97 的区间包含树**。手机端手势修订在待评审 #110（docs/29 §2.7），尚未合入。
 
-### 1.31 read-service 语法结构 grammar-v3 后端（2026-12-22，PR #103 已合并，未部署）
+### 1.31 read-service 语法结构 grammar-v3 后端（2026-12-22，实现 PR #103 已合并，未部署）
 
 `grammar-v3 / prompt-v3 / schema-v2`，严格 `{translation_zh, structure}`，`structure` 含 trunk、predicates、带 `attach_to` 的 modifiers；真库 157 passed。**已合并 main，但未部署**；线上仍是 grammar-v2。
 
-### 1.32 阅读页点词查词前端（2026-12-23，已上线；位置归属有误，见 §1.33）
+### 1.32 阅读页点词查词前端（2026-12-23，实现 PR #105 已合并并上线；前端位置归属有误，见 §1.33）
 
 单点词或触屏长按约 520ms 打开查词窗：`POST /read/articles/:uid/lookup`，词形/音标/释义/多义候选，`GET /srs/notebook` 确认成员，加入生词本。PR #105 已在错误位置 `apps/reader` 合并并部署；正确源码在独立前端仓库 `reader/`。
 
@@ -235,6 +235,6 @@ PR #99/#100 已合并上线（main 6f0627a）；密钥仍只在 `/etc/read-servi
 
 Reader SPA 是独立 `retain-the-word-frontend` 的 `reader/`，原放在本仓库 `apps/reader` 的 57 个文件已迁走；后端删除该目录并修正文档、路径与 AGENTS §9。后端清理 PR #107 已合（03753f2）；前端迁移 PR #2 仍待评审。接口、数据库、网关与 `/opt/reader/` 部署路径不变。
 
-### 1.34 上线后运营监控 monitor-service（设计已合并，未实现）
+### 1.34 上线后运营监控 monitor-service（2026-12-23，v2 设计稿待评审）
 
 [monitor-service 设计稿](../services/monitor-service/design/monitor-service-设计稿.md) v2 随 PR #108 于 2026-12-23 合并：Go `monitor-service`、`svc_monitor`（4 指标表 + 2 管理员表）、`svc_auth.login_events`、网关访问日志、公网 `/admin/` 与独立管理员。**未写代码/DDL/部署**；DDL 须另行明确同意。
