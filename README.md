@@ -6,6 +6,31 @@
 
 > 写给学习者的产品功能介绍。产品仍在持续打磨，部分功能会分阶段开放，实际以产品内为准。
 
+## 看一遍怎么用
+
+<a href="docs/img/demo/retain-the-word-tour.mp4"><img src="docs/img/demo/retain-word-cover.png" alt="Retain the Word 产品演示：读到的，留下来的。点击观看完整视频" width="100%"></a>
+
+<p align="center"><sub><b>学新词 → 读文章 → 看进度</b> · <a href="docs/img/demo/retain-the-word-tour.mp4">观看完整演示（约 50 秒，无配音）</a></sub></p>
+
+<table>
+  <tr>
+    <td width="50%"><b>01 · 学新词</b><br><sub>凭第一印象认词，再读释义与例句。</sub></td>
+    <td width="50%"><b>02 · 读文章</b><br><sub>拖选一句，自动扩为整句；加一道高亮，留在原文里。</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/img/demo/retain-word-study.gif" alt="学新词演示：今日任务、第一印象选词和学习详情"></td>
+    <td><img src="docs/img/demo/retain-word-reader.gif" alt="读文章演示：打开阅读画布、拖选整句并用黄色高亮保存"></td>
+  </tr>
+</table>
+
+<p align="center">
+  <b>03 · 看进度</b><br>
+  <sub>每天的一点点，都会留下来。</sub><br><br>
+  <img src="docs/img/demo/retain-word-progress.gif" alt="学习进度演示：今日新学与复习、连续学习、30 天学习曲线和掌握度分布">
+</p>
+
+<p align="center"><sub><a href="docs/img/demo/retain-word-study.gif">学新词 GIF</a> · <a href="docs/img/demo/retain-word-reader.gif">读文章 GIF</a> · <a href="docs/img/demo/retain-word-progress.gif">看进度 GIF</a> · <a href="docs/img/demo/retain-the-word-tour.mp4">完整演示 MP4</a></sub></p>
+
 ## 功能一览
 
 ### 词书与每日新词
