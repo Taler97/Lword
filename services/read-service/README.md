@@ -117,7 +117,7 @@
 - `npm run typecheck` ✅、`npm run build` ✅、`npm test` ✅ **86 passed | 6 skipped（共 92）**；unit + contract 全过，未设真库环境变量时 integration 跳过。
 - 新增 `test/unit/auth.test.ts`（数字 sub、EdDSA claims、过期 20002）与 `test/unit/clients.test.ts`（service-token 缓存/并发合并、word normalize GET·batch POST 与一次重试、srs numeric user_id、notebook 已改 service token 调 internal（不再透传用户 Bearer）、下游失败 502 映射）。
 - **B 机上线验收（2026-12-16）**：read-service 以 127.0.0.1:3003 运行（旧 8010 已替换），网关 `/read/*` 可达、无 token 401/20001。真实用户 article a_000037：列表 55 篇、report、new-word-rate 均 200 且 degraded false；canvas PUT 0→1、旧 base 409/40901、GET 回读一致；lookup `{form:"once"}` 返回 found=true、matched 数组；word/srs states 真实调用成功。
-- **生词本已复验（2026-12-16）**：早先全链路验收时 srs notebook 还是 501（`failed[]`，见 [docs/05 §1.9](../../docs/05-progress.md#19-wordreadtrain-上线与四服务真实链路验收2026-12-16)）。owner 批准设计后，srs 建表并实现 4 条路由、read 改内部 service-token add；真实网关 `POST /read/articles/a_000037/notebook` 已返回 `added:["w_00000545"]`、`failed:[]`、`succeeded:1`，GET `/srs/notebook?source=reading` 可读到，整套断言 69/69 通过，见 [docs/05 §1.13](../../docs/05-progress.md)。按 D2/D6，生词本不会创建学习记录或进入复习队列。
+- **生词本已复验（2026-12-16）**：早先全链路验收时 srs notebook 还是 501（`failed[]`，见 [docs/05 §1.9](https://github.com/Taler97/retain-the-word/blob/cf8224d0c2447faf5354a6f0fc1cde70eb62062a/docs/05-progress.md#19-wordreadtrain-上线与四服务真实链路验收2026-12-16)）。owner 批准设计后，srs 建表并实现 4 条路由、read 改内部 service-token add；真实网关 `POST /read/articles/a_000037/notebook` 已返回 `added:["w_00000545"]`、`failed:[]`、`succeeded:1`，GET `/srs/notebook?source=reading` 可读到，整套断言 69/69 通过，见 [docs/05 §1.13](../../docs/05-progress.md)。按 D2/D6，生词本不会创建学习记录或进入复习队列。
 
 ## 已知限制
 

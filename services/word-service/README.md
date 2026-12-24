@@ -121,7 +121,7 @@ PowerShell 下 `npm` 要用 `npm.cmd`（`npm.ps1` 被执行策略拦），且需
 - 从本分支 `dist/` 部署（构建 `npm run build`）；二进制入口 `/opt/node22/bin/node /opt/word-service/dist/server.js`，systemd `word-service.service`，专用 `word-service` 账户，工作目录 `/opt/word-service`。
 - 环境 `/etc/word-service/word-service.env`（root:root 0600，模板见 [deploy/word-service.env.example](deploy/word-service.env.example)）：svc_word DSN、`AUTH_JWKS_URL=http://127.0.0.1:8001/auth/.well-known/jwks.json`、`JWT_ISSUER=auth-service`、`JWT_AUDIENCE=retain-the-word`、`PORT=3002`、`HOST=127.0.0.1`。
 - 监听只绑回环 `127.0.0.1:3002`；网关 `/words/*` → 3002，`/words/internal/*` 与 `/words/healthz`、`/words/readyz` 由网关 403/30001。`word-service.service` 与网关 unit 均已纳入 `After/Wants`。
-- 上线验证：`/words/healthz`、`/words/readyz`（db=up）直接 200；无 token 经网关 401/20001；真实用户 token 搜索 200；srs 经 service token 的 `batch` 抽词与 read 的 normalize 归一/批量取词均已在真实链路使用。word 停机时 gateway 502、srs 已到期复习仍可提交；重启后恢复。验收与限制见 [docs/05 §1.9](../../docs/05-progress.md#19-wordreadtrain-上线与四服务真实链路验收2026-12-16)。
+- 上线验证：`/words/healthz`、`/words/readyz`（db=up）直接 200；无 token 经网关 401/20001；真实用户 token 搜索 200；srs 经 service token 的 `batch` 抽词与 read 的 normalize 归一/批量取词均已在真实链路使用。word 停机时 gateway 502、srs 已到期复习仍可提交；重启后恢复。验收与限制见 [docs/05 §1.9](https://github.com/Taler97/retain-the-word/blob/cf8224d0c2447faf5354a6f0fc1cde70eb62062a/docs/05-progress.md#19-wordreadtrain-上线与四服务真实链路验收2026-12-16)。
 ## P0 交付
 - 预置词库已装载：17,178 词、8 本词书、71,434 例句、21,723 关系、3,713 词根（见 [docs/16](../../docs/16-数据装载决策.md)～19）
 - ✅ `GET /words/{id}` 详情（含 `forms` 回环、`root`、关系分组）
