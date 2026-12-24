@@ -1,4 +1,4 @@
-> 最后更新：2026-12-23 23:14 CST（§1.34 监控设计稿 v2 待评审：口径与 Go 已确认，新增公网 /admin/ 管理后台、独立管理员账户与 MVP 图表；§1.33 更正 §1.32 的仓库归属：Reader 前端从本仓库 apps/reader 移到独立前端仓库 retain-the-word-frontend/reader/，删除本仓库 apps/reader 并补 AGENTS §9（后端 PR #107 已合并，前端迁移 PR #2 待评审）；§1.32 阅读页点词查词已合并 PR #105 并上线（前端位置有误，见 §1.33），真实网关登录 / 桌面点击 / 手机长按查词通过；§1.31 grammar-v3 后端实现 PR #103 已合并、未部署；§1.30 阅读页重设计、单图拆句与点词即查设计稿 PR #102 已合并；§1.29 read-service 语法解析 Qwen3.8-Flash（grammar-v2）已合并上线并通过真实千问验收：9/9 样本成功（其中 2 条经纠错）、9/9 再次请求命中缓存，临时用户已清理；§1.28 为上线前实现记录；§1.27 语法解析切 Qwen3.8-Flash 设计；§1.26 read-service 语法 parse 的 LLM 调用链已用 mock 返回 + 临时真库 + 真浏览器渲染验证通过，顺带修复 Fastify `request.signal` 误中止正常请求并补 2 条 HTTP 生命周期回归测试；未调用真实 DeepSeek，实现 PR 待评审；§1.25 学习入口频段轻量读取方案 A 已实现并通过隔离性能验收与真实 E2E，未部署、实现 PR 待评审合入；§1.24 统一学习流程 v3 已上线并完成真实 E2E；PR #92 合 47b0233、前端 PR #1 合 fe8c18f；上线瞬态缺 #89 的 stage CHECK 已 13:21 热修，仓库前向 migration 待补 PR；§1.23 为上线前实现验证；§1.22 设计 PR #91 合 f37bc6b；§1.21 #90 已随 v3 上线；§1.20 #89 的旧新词秒了已由 v3 取代；§1.19 srs v2 历史）｜维护：两人共同
+> 最后更新：2026-12-24 18:58 CST（§1.36 离线 FSRS trainer 首次实现与开发机合成验证，实现 PR #115 待评审；§1.35 邮箱验证码注册实现（PR #116 已合并，未部署）；§1.34 监控设计稿 v2 待评审：口径与 Go 已确认，新增公网 /admin/ 管理后台、独立管理员账户与 MVP 图表；§1.33 更正 §1.32 的仓库归属：Reader 前端从本仓库 apps/reader 移到独立前端仓库 retain-the-word-frontend/reader/，删除本仓库 apps/reader 并补 AGENTS §9（后端 PR #107 已合并，前端迁移 PR #2 待评审）；§1.32 阅读页点词查词已合并 PR #105 并上线（前端位置有误，见 §1.33），真实网关登录 / 桌面点击 / 手机长按查词通过；§1.31 grammar-v3 后端实现 PR #103 已合并、未部署；§1.30 阅读页重设计、单图拆句与点词即查设计稿 PR #102 已合并；§1.29 read-service 语法解析 Qwen3.8-Flash（grammar-v2）已合并上线并通过真实千问验收：9/9 样本成功（其中 2 条经纠错）、9/9 再次请求命中缓存，临时用户已清理；§1.28 为上线前实现记录；§1.27 语法解析切 Qwen3.8-Flash 设计；§1.26 read-service 语法 parse 的 LLM 调用链已用 mock 返回 + 临时真库 + 真浏览器渲染验证通过，顺带修复 Fastify `request.signal` 误中止正常请求并补 2 条 HTTP 生命周期回归测试；未调用真实 DeepSeek，实现 PR 待评审；§1.25 学习入口频段轻量读取方案 A 已实现并通过隔离性能验收与真实 E2E，未部署、实现 PR 待评审合入；§1.24 统一学习流程 v3 已上线并完成真实 E2E；PR #92 合 47b0233、前端 PR #1 合 fe8c18f；上线瞬态缺 #89 的 stage CHECK 已 13:21 热修，仓库前向 migration 待补 PR；§1.23 为上线前实现验证；§1.22 设计 PR #91 合 f37bc6b；§1.21 #90 已随 v3 上线；§1.20 #89 的旧新词秒了已由 v3 取代；§1.19 srs v2 历史）｜维护：两人共同
 
 > **唯一事实来源。** 每次 PR 顺手改自己那一行，review 时进度自动同步，不用开会问"你做到哪了"。
 
@@ -219,6 +219,7 @@
 | B-23 | **统一学习流程 v3 的数据层改动**：study_plan_items.state 5→3 并改 CHECK、删 kind 及其 CHECK；study_plans 删 initial_review_count / initial_new_count；study_attempts 新增可空 choice / elapsed_ms、choice+用时→rating 与 10s 特例的 CHECK、idx_sa_pending（排除 instant）并放宽 first_recall 允许 easy；stats 的 rating 白名单需允许 first_recall easy（无结构改）。另加 GET /srs/quick-known 秒杀名单与 plan 时区次日 00:00 的 sweeper。见 [26 §2.8](26-统一学习流程设计稿.md)。 | srs-service、stats-service、学习前端、实施排期 | owner 已授权实现 | ✅ owner 2026-12-19 说「开始实现吧已经合并了」= 批准按已合并设计开工；[migration](../db/migrations/202612190800__srs__unified_study_flow.sql) + [baseline](../db/baseline/03-svc_srs.sql) 已随 PR #92 合并并应用于 B 机（10 表，回放 + 生产 E2E 见 §1.24）。上线暴露直切遗漏 #89 的 stage_check，13:21 已生产热修；仓库前向回补 [202612191330__srs__quick_known_stage_check.sql](../db/migrations/202612191330__srs__quick_known_stage_check.sql) 待修复 PR 合并、不改 baseline |
 | B-24 | **monitor-service 监控设计待评审**（v2）：新增 Go `monitor-service`、`svc_monitor`（4 指标表 + 2 管理员表）、`svc_auth.login_events`、`study_attempts(created_at,user_id)` 索引；网关新增不含 query 的 JSON 日志与 `/auth/internal` 403，并开公网 `/admin/` 与 `/admin/api/*` 后台。口径已确认（含 quick_known、注册不算登录、Asia/Shanghai、访客摘要留 30 天）；看板为独立管理员账户 + MVP 三组图表，待评审。见 [设计稿](../services/monitor-service/design/monitor-service-设计稿.md)。 | 上线后运营监控 / 实现排期 | owner（设计评审；DDL 须另行明确同意） | 🟡 设计稿 v2 待评审（2026-12-23，§1.34）；批准前不写实现、migration、baseline |
 | B-25 | **邮箱验证码注册的数据层改动**：新增 svc_auth.auth_email_codes 一表（每个归一化邮箱一行，保存码哈希、过期、错误次数与发送窗口）；新注册成功时同事务写 accounts.email_verified_at，已有账号不回填。授权记录与方案见 [RFC](../services/auth-service/design/邮箱验证码注册设计.md) 与 §1.35。 | auth-service、注册接口与前端（另仓） | owner 已明确同意数据层（2026-12-24） | 🟡 实现与本地验证完成，PR 待评审（§1.35）；未部署 |
+| B-26 | **trainer 公式镜像与 [07 §1](07-fsrs-architecture.md) 共享 core/ 的要求不一致**：当前无 core/ 且 B 机不能装 PyTorch；实现暂用 torch 镜像 + parity test 护栏（§1.36） | trainer 实现评审/后续公式维护 | owner | 🟡 待评审：接受护栏或先补共享 core |
 
 ### 1.18 srs v2 学习流程实现（2026-12-17 本地实现；2026-12-18 已上线，见 §1.19）
 
@@ -359,6 +360,14 @@
 - **接口与行为**：新增公开 `POST /auth/email/code`（Resend、6 位码，TTL 600s / 冷却 60s / 单码 5 次错 / 每邮箱 5 次每小时，静默限流防枚举）；`POST /auth/register` 增加必填 6 位 `email_code`，新增错误码 `400/20006`，正确码在新注册同事务写 `email_verified_at`，撞已注册邮箱仍 409/50001 并消费码。验证码只存带 pepper 的 HMAC；网关新增独立 IP 限流；前端改动另仓。
 - **验证与状态**：`go test ./... -count=1` 通过（含真实临时 PostgreSQL 的 store 集成：冷却/小时额度/过期/错误次数/并发单次消费/失败计数/调用方取消后状态落盘），fake Resend 与 httptest 覆盖请求契约、错误信封和限流回退；证据 2026-12-24。实现未部署，真实用户收件与 Resend 控制台域名状态仍需 owner 确认（RFC §5）。
 
+### 1.36 离线 FSRS trainer 首次实现与开发机合成验证（2026-12-24，实现 PR 待评审）
+
+- **依据与范围**：[07 · FSRS 训练/compute 架构决策](07-fsrs-architecture.md) 已合并，按用户 2026-12-24「先落实训练服务，用开发机运行做验证」新增独立离线包 `services/trainer/`（`retain-fsrs-trainer`）。不改 train-service 路由、表或契约，不连数据库，不部署。实现包含 fetch 分页客户端、数据链整理、按事件时间切分、PyTorch 可微 FSRS-6 训练、`model.json` 原子落盘和可选 import 候选。
+- **实现**：`torch_fsrs.py` 镜像 `train-service/app/fsrs.py` 的常量和逐条公式，`tests/test_torch_parity.py` 12 用例校验标量/可微结果一致；数据按词按时间重建从 `state_before=null` 开始的链，坏 `elapsed_days` 整段跳过并计数；末尾按事件时间留 holdout，只用 train loss 选 best，全批量 Adam + cosine + early stop，权重夹到 LOWER/UPPER 并固定 w19 默认（梯度为 0），输出前 `validate_weights`。fetch 完整翻页且检测 total 变化；train 的 stdout 只有一行摘要，`--quiet` 关闭常规 stderr 诊断，模型字段与 [07 §6](07-fsrs-architecture.md) 一致；可选 import 必须响应 `is_active=false`，不自动 switch。
+- **测试**：`python -m pytest services/trainer -o addopts="" -q` → **30 passed in 7.64s**（Windows / Python 3.12 / torch 2.11.0+cu128 / RTX 4060 Laptop，`torch.cuda.is_available()=True`）。覆盖公式 parity、分页、HTTP 鉴权/错误、非法数据、holdout 改善、CLI 输出与不覆盖输入等。
+- **合成 E2E（非真实数据）**：seed 20261224 生成 64 词 / 1004 条记录 / 940 个 loss 事件 / 1351 天 / 0 条跳过；本地 mock SRS 导出 `page_size=37` 分页 28 页逐条一致，GPU `cuda` 默认 200 epochs 用时 29.28 s，752 train 事件 / 188 holdout 事件，holdout RMSE 0.000634 vs baseline 0.008184，权重相对默认值已变化；本地 mock import 返回 `is_active=false` 且接收 payload 与 `model.json` 一致；stdout/stderr 不含 token。合成产物在 gitignored `.local/trainer-validation/`。
+- **待评审的架构偏差**：docs/07 §1 写明“FSRS 公式只有一份实现（共享 `core/`）”，但仓库当前无 `core/`，train-service 不能装 PyTorch。本实现保留 train-service 标量公式作为运行时源，trainer 用 torch 可微镜像 + parity test 防漂移；这仍是两份公式，不是已批准的新架构，需 owner 决定接受此护栏或先补共享 core 后再合。真实 SRS/train-service 联调与部署未做；开发机合成数据不代表线上模型质量。
+
 ## 4. 基础设施
 
 | 项 | 状态 | 证据 |
@@ -391,7 +400,7 @@
 | auth-service | Go（chi + pgx/sqlc） | ✅ 已定（Go 核心已实现，sqlc/goose 待接） |
 
 **不要求全栈统一**：跨服务只走 HTTP，语言不一致不影响协作，但字段格式必须严格按 [02-api-contract.md](02-api-contract.md)。
-只有模型相关的 `train-service` 与离线 `trainer` 被绑在一起——它们共享同一份 FSRS 公式（[07](07-fsrs-architecture.md) §1），换语言等于公式写两遍；stats-service 用 Python 是数据分析场景的选择。
+只有模型相关的 `train-service` 与离线 `trainer` 被绑在一起——设计上共享同一份 FSRS 公式（[07](07-fsrs-architecture.md) §1）；当前 trainer 首次实现采用 torch 镜像 + parity test，差异待评审（§1.36 / B-26）。stats-service 用 Python 是数据分析场景的选择。
 独立鉴权方案已定并纳入 `auth-service`（Go）；`/auth/*` 契约、`svc_auth` DDL 已落 docs/02、docs/03、baseline；user/srs/word/read/train/stats 已统一接入 EdDSA/JWKS 与 service token（2026-12-16）；stats 的 P0 已上线，P1/P2 未交付。
 
 ## 5. 更新规则
