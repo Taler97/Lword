@@ -35,6 +35,7 @@ type studyHarness struct {
 	dailyLimit       int
 	bookUID          string
 	computeCalls     [][]clients.ComputeBatchItem
+	bandCalls        [][]string
 	failCompute      bool
 	wordFail         bool
 	failSetBook      bool
@@ -143,6 +144,7 @@ func newStudyHarness(t *testing.T, now time.Time) *studyHarness {
 				return
 			}
 			h.mu.Lock()
+			h.bandCalls = append(h.bandCalls, append([]string(nil), body.WordIDs...))
 			h.wordBandCalls++
 			if h.wordFail {
 				h.mu.Unlock()
@@ -230,6 +232,16 @@ func (h *studyHarness) computeCallsSnapshot() [][]clients.ComputeBatchItem {
 
 func (h *studyHarness) computeCallCount() int { return len(h.computeCallsSnapshot()) }
 
+func (h *studyHarness) bandCallsSnapshot() [][]string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([][]string, len(h.bandCalls))
+	for i := range h.bandCalls {
+		out[i] = append([]string(nil), h.bandCalls[i]...)
+	}
+	return out
+}
+
 func (h *studyHarness) lastComputeBatch() []clients.ComputeBatchItem {
 	calls := h.computeCallsSnapshot()
 	if len(calls) == 0 {
@@ -253,6 +265,7 @@ func cleanupStudyUser(t *testing.T, r *repo.Repo, userID int64, bookUID string) 
 		_, _ = r.Pool.Exec(ctx, `DELETE FROM study_plan_items WHERE plan_id IN (SELECT id FROM study_plans WHERE user_id=$1)`, userID)
 		_, _ = r.Pool.Exec(ctx, `DELETE FROM study_plans WHERE user_id=$1`, userID)
 		_, _ = r.Pool.Exec(ctx, `DELETE FROM review_records WHERE user_id=$1`, userID)
+		_, _ = r.Pool.Exec(ctx, `DELETE FROM notebook_entries WHERE user_id=$1`, userID)
 		_, _ = r.Pool.Exec(ctx, `DELETE FROM user_words WHERE user_id=$1`, userID)
 		if bookUID != "" {
 			_, _ = r.Pool.Exec(ctx, `DELETE FROM books WHERE book_uid=$1`, bookUID)

@@ -140,9 +140,51 @@ func (s *Service) loadStudyView(ctx context.Context, q repo.DBTX, userID int64, 
 	return presentStudyView(p, items), nil
 }
 
+// filterNotebookStudyCandidates picks at most min(needNew, floor(n/2)) active
+// notebook words that pass the shared learned/skipped/pending exclusion. The
+// input order is the persisted notebook candidate order (added_at, word_uid).
+func filterNotebookStudyCandidates(active []string, unavailable map[string]bool, needNew, n int) []string {
+	limit := n / 2
+	if needNew < limit {
+		limit = needNew
+	}
+	if limit <= 0 {
+		return nil
+	}
+	out := make([]string, 0, limit)
+	for _, id := range active {
+		if unavailable[id] {
+			continue
+		}
+		out = append(out, id)
+		if len(out) == limit {
+			break
+		}
+	}
+	return out
+}
+
+// bookStudyCandidates builds the current-book new-word pool, dropping words
+// that are unavailable and notebook words already selected for this plan.
+func bookStudyCandidates(bookWordUIDs []string, unavailable, selected map[string]bool) []string {
+	out := make([]string, 0, len(bookWordUIDs))
+	for _, id := range bookWordUIDs {
+		if unavailable[id] || selected[id] {
+			continue
+		}
+		out = append(out, id)
+	}
+	return out
+}
+
 // StudyEnter creates the fixed plan for (user, local_date) once. Before a new
 // day's plan is built, any overdue pending answers from older plans are
 // synchronously settled with the same settlement routine as the sweeper.
+//
+// When a plan is actually created, due reviews come first; up to
+// min(needNew, floor(N/2)) new slots then go to the user's earliest active
+// notebook words that are still learnable. Only the remaining new slots use
+// the current book's 5:3:2 draw, excluding notebook words already picked.
 func (s *Service) StudyEnter(ctx context.Context, userID int64) (StudyView, error) {
 	if userID <= 0 {
 		return StudyView{}, errs.Unauthorizedf(errs.Unauthorized, "未登录")
@@ -184,7 +226,7 @@ func (s *Service) StudyEnter(ctx context.Context, userID int64) (StudyView, erro
 	if err != nil {
 		return StudyView{}, err
 	}
-	plan, items, err := s.buildStudyPlan(ctx, s.Repo.Pool, userID, date, loc.String(), loc, b, settings, 1, now)
+	plan, items, err := s.buildStudyPlan(ctx, tx, userID, date, loc.String(), loc, b, settings, 1, now)
 	if err != nil {
 		return StudyView{}, err
 	}
@@ -236,26 +278,38 @@ func (s *Service) buildStudyPlan(ctx context.Context, q repo.DBTX, userID int64,
 	if err != nil {
 		return repo.StudyPlan{}, nil, err
 	}
-	candidates := make([]string, 0, len(b.WordUIDs))
-	for _, id := range b.WordUIDs {
-		if !unavailable[id] {
-			candidates = append(candidates, id)
-		}
+	needNew := n - len(reviewIDs)
+	if needNew < 0 {
+		needNew = 0
 	}
 	newIDs := []string{}
-	needNew := n - len(reviewIDs)
-	if needNew > 0 && len(candidates) > 0 {
-		bands, err := s.bandsFor(ctx, candidates)
+	if needNew > 0 {
+		activeNotebook, err := s.Repo.NotebookCandidateWordUIDs(ctx, q, userID)
 		if err != nil {
 			return repo.StudyPlan{}, nil, err
 		}
-		pools := map[int][]string{1: {}, 2: {}, 3: {}}
-		for _, id := range candidates {
-			band := domain.PickBand(bands[id])
-			pools[band] = append(pools[band], id)
+		notebookIDs := filterNotebookStudyCandidates(activeNotebook, unavailable, needNew, n)
+		notebookSelected := make(map[string]bool, len(notebookIDs))
+		for _, id := range notebookIDs {
+			notebookSelected[id] = true
 		}
-		seed := fmt.Sprintf("%d|%s|%s|study-v2", userID, localDate, b.BookUID)
-		newIDs = domain.Draw(pools, needNew, seed).WordIDs
+		newIDs = append(newIDs, notebookIDs...)
+		if remaining := needNew - len(notebookIDs); remaining > 0 {
+			candidates := bookStudyCandidates(b.WordUIDs, unavailable, notebookSelected)
+			if len(candidates) > 0 {
+				bands, err := s.bandsFor(ctx, candidates)
+				if err != nil {
+					return repo.StudyPlan{}, nil, err
+				}
+				pools := map[int][]string{1: {}, 2: {}, 3: {}}
+				for _, id := range candidates {
+					band := domain.PickBand(bands[id])
+					pools[band] = append(pools[band], id)
+				}
+				seed := fmt.Sprintf("%d|%s|%s|study-v2", userID, localDate, b.BookUID)
+				newIDs = append(newIDs, domain.Draw(pools, remaining, seed).WordIDs...)
+			}
+		}
 	}
 	plan := repo.StudyPlan{UserID: userID, LocalDate: localDate, Timezone: timezone, BookUID: b.BookUID, PlannedN: n, RoundNo: roundNo}
 	plan.PlanUID, err = newUUID()

@@ -78,8 +78,19 @@ func (s *Service) NotebookAdd(ctx context.Context, userID int64, wordUID, source
 	if !validNotebookSource(source) {
 		return NotebookItem{}, errs.Paramf("source 非法")
 	}
-	e, err := s.Repo.UpsertNotebook(ctx, s.Repo.Pool, userID, wordUID, source)
+	tx, err := s.Repo.Begin(ctx)
 	if err != nil {
+		return NotebookItem{}, err
+	}
+	defer tx.Rollback(ctx)
+	if err := s.Repo.AcquireStudyUserLock(ctx, tx, userID); err != nil {
+		return NotebookItem{}, err
+	}
+	e, err := s.Repo.UpsertNotebook(ctx, tx, userID, wordUID, source)
+	if err != nil {
+		return NotebookItem{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return NotebookItem{}, err
 	}
 	return notebookItem(e), nil
@@ -92,7 +103,18 @@ func (s *Service) NotebookRemove(ctx context.Context, userID int64, wordUID stri
 	if !domain.ValidWordUID(wordUID) {
 		return NotebookRemoveResponse{}, errs.Paramf("word_id 非法")
 	}
-	if err := s.Repo.RemoveNotebook(ctx, s.Repo.Pool, userID, wordUID); err != nil {
+	tx, err := s.Repo.Begin(ctx)
+	if err != nil {
+		return NotebookRemoveResponse{}, err
+	}
+	defer tx.Rollback(ctx)
+	if err := s.Repo.AcquireStudyUserLock(ctx, tx, userID); err != nil {
+		return NotebookRemoveResponse{}, err
+	}
+	if err := s.Repo.RemoveNotebook(ctx, tx, userID, wordUID); err != nil {
+		return NotebookRemoveResponse{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return NotebookRemoveResponse{}, err
 	}
 	return NotebookRemoveResponse{WordID: wordUID, Removed: true}, nil

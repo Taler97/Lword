@@ -37,7 +37,7 @@
 
 ### 1.4 `POST /srs/study/enter`
 
-进入学习流程，无请求体字段（空 body 或 `{}` 均可）。先同步补结到期旧 pending（跨该用户全部轮次，失败 `503/90002`，当前计划不动、不建新计划）；成功才按当前 `current_book_uid` 与 `daily_remember_limit`（N，5–50，默认 20）建/恢复当天当前计划：到期候选（已学、未 skipped 且 `next_review_at` 早于下一当地日 00:00）升序最多 N 个，余量按 5:3:2 分层确定性补未学新词，所有词同一流程，不再分 `kind`。改 N、普通换书、换时区都不改当天已建计划；换书重开只走 `/switch`，每当地日最多一次并建 `round_no=2`。候选不足时 `total_items` 可小于 `planned_n`，不补抽。
+进入学习流程，无请求体字段（空 body 或 `{}` 均可）。先同步补结到期旧 pending（跨该用户全部轮次，失败 `503/90002`，当前计划不动、不建新计划）；成功才按当前 `current_book_uid` 与 `daily_remember_limit`（N，5–50，默认 20）建/恢复当天当前计划：到期候选（已学、未 skipped 且 `next_review_at` 早于下一当地日 00:00）升序最多 N 个；剩余新词名额 `needNew` 先取当前用户有效 active 生词本候选（未学、未 skipped、无 pending，按 `added_at ASC, word_uid ASC`，最多 `min(有效候选数, needNew, floor(N/2))` 个），不足才按当前书 `word_uids` 的三池 5:3:2 分层确定性补未学新词（抽签前剔除已选生词本词），所有词同一流程，不再分 `kind`。改 N、普通换书、换时区都不改当天已建计划；换书重开只走 `/switch`，每当地日最多一次并建 `round_no=2`。候选不足时 `total_items` 可小于 `planned_n`，不补抽。
 
 ### `StudyView`（today / enter / switch.study / answer / next 共同响应）
 
@@ -59,7 +59,7 @@
 ```
 
 - `book_uid` 是当前计划快照的词书，`round_no` 为 `1`/`2`（无计划均 `null`）；前端必须用它标注今日计划来自哪本，不能用设置里的 `current_book_uid` 推断。每个当地日通常一轮，换书重开最多两轮，第 2 轮建出即代表当天重置机会已用；次日正常新建第 1 轮。
-- `planned_n` 是建该轮时的 N 快照（5–50），旧轮不因设置变化改写；`total_items` 是实际项数。所有项从 `waiting_answer` 开始，固定 `queue_rank` 1..total_items，不回队尾。
+- `planned_n` 是建该轮时的 N 快照（5–50），旧轮不因设置变化改写；`total_items` 是实际项数（候选不足时可小于 `planned_n`，不补抽）。剩余新词名额先取有效 active 生词本收藏（按 `added_at ASC, word_uid ASC`，最多 `floor(N/2)`），不足才按当前书 `word_uids` 5:3:2 补未学新词（剔除已选生词本词）。所有项从 `waiting_answer` 开始，固定 `queue_rank` 1..total_items，不回队尾。
 - `answered_count` 是已接受 answer 的项数（`showing_detail` 或 `done`），包括停在详情页的当前项和秒了的项；`closed` 当且仅当所有项都 `done`（`current_head:null`）。`current_head` 是未完成项里 `queue_rank` 最小者：`phase=answer` 对应 `waiting_answer`，`phase=detail` 对应 `showing_detail`。v3 不再返回 `remembered_count`、`initial_review_count`、`initial_new_count`、`stage`、`state`、`queue_rank`。
 - `timing` 是阈值唯一事实来源（每次响应都带，包括无计划）：`answer_limit_ms=10000`，`known_easy_before_ms=2000`，`known_good_before_ms=5000`。
 - 无计划时 `has_plan:false`、`plan_uid:null`、`book_uid:null`、`round_no:null`、`current_head:null`，`planned_n`/`total_items`/`answered_count` 为 0，`closed:false`；`local_date`/`timezone` 仍按请求返回。
@@ -144,7 +144,7 @@
 - `GET /srs/notebook?source=&page=1&page_size=20`：返回调用者 active 项 `{items:[{word_id,source,added_at}],page,page_size,total}`；`source` 可 `srs|reading|manual`；`page` 正整数默认 1，`page_size` 1–100 默认 20，按 `added_at DESC, word_id DESC`；越界页返回空 `items`；不返回 `user_id`/`id`/`removed_at`。
 - `POST /srs/notebook/add`：body `{word_id,source}` 都必填；`word_id` 匹配 `^w_[0-9]{8}$`；成功 `{word_id,source,added_at}`。按 `(user_id,word_uid)` 原子 upsert，重加刷新 `source`/`added_at`，软删后重加清 `removed_at`，不产生第二行。
 - `DELETE /srs/notebook/{word_id}`：幂等软删 active 行，合法 `word_id` 即使从未收藏也 200，返回 `{word_id,removed:true}`；旧 `40004` 作废。
-- 生词本只写 `notebook_entries`，不写 `user_words`/`review_records`/`study_*`，不调 train，不影响计划、计数、streak、stats。
+- 生词本只写 `notebook_entries`，不写 `user_words`/`review_records`/`study_*`，不调 train；写入本身不改今日已生成的计划、计数、streak、stats，但 active 收藏会影响后续新建计划的新词候选顺序（§1.4：到期复习先排，最多 `floor(N/2)` 个，不保证次日）。
 
 ## 5. 内部接口
 
