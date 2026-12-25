@@ -38,12 +38,17 @@ type studyHarness struct {
 	bandCalls        [][]string
 	failCompute      bool
 	wordFail         bool
+	failSetBook      bool
 	nextIntervalDays int
 	newStability     float64
 	newDifficulty    float64
 
-	wordDetails map[string]map[string]any
-	missingWord map[string]bool
+	settingsCalls  int
+	setBookCalls   int
+	wordBatchCalls int
+	wordBandCalls  int
+	wordDetails    map[string]map[string]any
+	missingWord    map[string]bool
 }
 
 func writeStudyEnvelope(w http.ResponseWriter, data any) {
@@ -71,8 +76,29 @@ func newStudyHarness(t *testing.T, now time.Time) *studyHarness {
 		switch {
 		case req.URL.Path == "/auth/token":
 			writeStudyEnvelope(w, map[string]any{"access_token": "test-token", "expires_in": 900, "scope": "test"})
+		case req.URL.Path == "/users/me/settings" && req.Method == http.MethodPut:
+			var body struct {
+				CurrentBookUID string `json:"current_book_uid"`
+			}
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+			h.mu.Lock()
+			h.setBookCalls++
+			fail := h.failSetBook
+			if !fail {
+				h.bookUID = body.CurrentBookUID
+			}
+			h.mu.Unlock()
+			if fail {
+				http.Error(w, "settings unavailable", 503)
+				return
+			}
+			writeStudyEnvelope(w, nil)
 		case strings.HasPrefix(req.URL.Path, "/users/internal/settings/"):
 			h.mu.Lock()
+			h.settingsCalls++
 			limit, book := h.dailyLimit, h.bookUID
 			h.mu.Unlock()
 			data := map[string]any{"daily_remember_limit": limit, "hint_enabled": true, "fsrs_model_kind": "universal"}
@@ -89,6 +115,7 @@ func newStudyHarness(t *testing.T, now time.Time) *studyHarness {
 				return
 			}
 			h.mu.Lock()
+			h.wordBatchCalls++
 			if h.wordFail {
 				h.mu.Unlock()
 				http.Error(w, "word unavailable", 503)
@@ -118,6 +145,7 @@ func newStudyHarness(t *testing.T, now time.Time) *studyHarness {
 			}
 			h.mu.Lock()
 			h.bandCalls = append(h.bandCalls, append([]string(nil), body.WordIDs...))
+			h.wordBandCalls++
 			if h.wordFail {
 				h.mu.Unlock()
 				http.Error(w, "word unavailable", 503)

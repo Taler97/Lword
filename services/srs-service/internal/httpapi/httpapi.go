@@ -169,11 +169,18 @@ func New(svc *service.Service, verifier *auth.Verifier, log *slog.Logger) http.H
 			r.Get("/books", a.listBooks)
 			r.Get("/books/{book_id}", a.bookDetail)
 			r.Post("/books/{book_id}/join", a.joinBook)
+			if svc != nil && svc.Cfg.BookSwitchResetEnabled {
+				r.Post("/books/{book_id}/switch", a.switchBook)
+			}
 			r.Get("/today", a.today)
 			r.Post("/study/enter", a.studyEnter)
 			r.Post("/study/answer", a.studyAnswer)
 			r.Post("/study/next", a.studyNext)
 			r.Get("/quick-known", a.quickKnownList)
+			r.Post("/quick-known/{word_id}/restore", a.quickKnownRestore)
+			r.Get("/word-checklist", a.wordChecklist)
+			r.Post("/word-checklist/complete", a.wordChecklistComplete)
+			r.Post("/word-checklist/skip", a.wordChecklistSkip)
 			r.Get("/state/{word_id}", a.state)
 			r.Get("/streak", a.streak)
 			r.Get("/notebook", a.notebookList)

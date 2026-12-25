@@ -164,18 +164,31 @@
 
 ## 4. srs-service（前缀 `/srs`）
 
-> **2026-12-19 起采用统一学习流程 v3**（[26 · 统一学习流程设计稿](26-统一学习流程设计稿.md)）。所有词走同一条流程，不再分新词与复习阶段；核心是「三选一 + 10 秒倒计时 → 单词详细页 → 下一个」，秒了是永久退出旁路并进入秒杀名单。2026-12-18 的 v2 五态 / learn-complete / grade / quick-known 旧接口已退役，不双写、不灰度。旧 `/draw`、`/session/*`、`/skip/{word_id}` 也已退役；服务端没有 `session_id`、`cursor`、`expires_at`。
+> **2026-12-19 起采用统一学习流程 v3**（[26 · 统一学习流程设计稿](26-统一学习流程设计稿.md)）。所有词走同一条流程，不再分新词与复习阶段；核心是「三选一 + 10 秒倒计时 → 单词详细页 → 下一个」，秒了是跳过旁路并进入秒杀名单，可在名单里逐词恢复（§4「秒杀名单与恢复」）。2026-12-18 的 v2 五态 / learn-complete / grade / quick-known 旧接口已退役，不双写、不灰度。旧 `/draw`、`/session/*`、`/skip/{word_id}` 也已退役；服务端没有 `session_id`、`cursor`、`expires_at`。
 
 ### 词书与今日计划
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/books`、`/books/{book_id}` | 词书列表/详情；`id` 为 `b_…`；详情含三层剩余分布 `band_remaining`，进度按已学/总数读时计算 |
-| POST | `/books/{book_id}/join` | 加入 / 设为当前书；幂等设当前书，写 user-service 的 `current_book_uid` |
+| POST | `/books/{book_id}/join` | 加入 / 设为当前书；幂等设当前书，写 user-service 的 `current_book_uid`；不建计划、不重置今日计划 |
+| POST | `/books/{book_id}/switch` | 设当前书并按当天计划状态决定是否重开一轮（见下）；成功统一 `200`，含四个 `today_plan_action` |
 | GET | `/today` | **只读**当前 `X-User-TZ` 当地日的计划；没有计划返 `has_plan:false`，不创建、不重抽、不改表 |
-| POST | `/study/enter` | 建/恢复当天固定计划；先同步补结到期旧 pending（失败 503 且不建新计划），成功才按当前书与 `daily_remember_limit` 建/恢复计划。改 N、换书、换时区都不改当天已建计划 |
+| POST | `/study/enter` | 建/恢复当天当前计划；先同步补结到期旧 pending（失败 503 且不建新计划），成功才按当前书与 `daily_remember_limit` 建/恢复计划。改 N、普通换书、换时区都不改当天已建计划；换书重开只走 `/switch` |
 
-`GET /today`、`POST /study/enter`、`POST /study/answer`、`POST /study/next` 的 `data` 同为 `StudyView`：
+`POST /books/{book_id}/switch`（2026-12-24 增补，[设计稿](../services/srs-service/design/srs-book-switch-reset-设计稿.md)）无业务请求体（空 body 或 `{}`），鉴权、词书校验和错误沿用 `join`。它先设 `current_book_uid` 并读回确认，再按计划快照判定；`same_book` 看目标与当前计划的 `book_uid` 是否相同，不看可能已被旧 `join` 改过的设置。动作矩阵：
+
+| 有效当天当前计划 | 目标书 | 结果（写入） | `today_plan_action` |
+|---|---|---|---|
+| 无 | 任意合法书 | 只设当前书，不建计划；之后 `study/enter` 将建第 1 轮 | `no_plan` |
+| 第 1 轮 | 与计划 `book_uid` 相同 | 只设当前书，不改计划、不耗机会 | `same_book` |
+| 第 1 轮 | 与计划 `book_uid` 不同 | 归档第 1 轮，原子创建第 2 轮 | `reset_created` |
+| 第 2 轮 | 与计划 `book_uid` 相同 | 只设当前书，不改计划 | `same_book` |
+| 第 2 轮 | 与计划 `book_uid` 不同 | 只设当前书，今天仍用第 2 轮；次日生效 | `already_reset` |
+
+“有效当天计划”要求当前计划（`superseded_at IS NULL`）的时区下 `local_date` 等于今天；请求的 `X-User-TZ` 只用于定位，不能把已跨日的计划复活来重置。成功 `data` 保持 `join` 的词书字段，另加 `today_plan_action` 与 `study`（调用后的当前 `StudyView`，与 `GET /today` 同形）。`reset_created` 只在本次确实插入第 2 轮时为真；第 2 轮可另选 `planned_n`（当前设置 N 的 clamp 值，5–50），复制旧轮的 `local_date/timezone`，旧轮、items、attempts 和历史 FSRS 全部保留。重置事务失败会回滚到旧轮仍为当前计划；事务提交后响应丢失，安全重试会得到 `already_reset` 与已提交的 `study`，不会再建轮次。`no_plan`、`same_book`、`already_reset` 不访问 word-service 抽词、不写计划、不调用 train compute。
+
+所有返回学习视图的接口（`GET /today`、`POST /study/enter`、`POST /books/{book_id}/switch`、`POST /study/answer`、`POST /study/next`）的 `data` 同为 `StudyView`：
 
 ~~~json
 {
@@ -183,6 +196,8 @@
   "plan_uid": "4f5d2b8e-06dc-4bc2-a3c0-0a3d7f6e9b11",
   "local_date": "2026-12-19",
   "timezone": "Asia/Shanghai",
+  "book_uid": "b_cet4",
+  "round_no": 1,
   "planned_n": 20,
   "total_items": 18,
   "answered_count": 3,
@@ -192,8 +207,9 @@
 }
 ~~~
 
-- 无计划时 `has_plan:false`、`plan_uid:null`、`current_head:null`，`planned_n`/`total_items`/`answered_count` 为 0，`closed:false`，`local_date`/`timezone` 仍按请求的当地日与时区返回；`timing` 每次（含无计划）都返回。
-- `planned_n` 是建计划时的 N 快照（5–50）；`total_items` 是实际项数，候选不足时可小于 N，不补抽。到期候选仍是已学、未 skipped 且 `next_review_at &lt; 下一当地日 00:00` 的词，按到期升序取最多 N 个；剩余新词名额先取有效 active 生词本收藏（按 `added_at ASC, word_uid ASC`，最多 `floor(N/2)`，见 §4.2），不足才按当前书 `word_uids` 的 5:3:2 分层确定性补未学新词（剔除已选生词本词）。不再保存 kind 或 initial counts，所有项一开始都是 `waiting_answer`，`queue_rank` 固定 1..total_items，不回队尾。
+- `book_uid` 是当前计划快照的词书 ID，`round_no` 为 `1` 或 `2`。前端必须用它标明“今日计划来自哪本”，不能用 `current_book_uid` 推断（第 2 轮后再换书时两者可以不同）。无计划时 `has_plan:false`、`plan_uid:null`、`book_uid:null`、`round_no:null`、`current_head:null`，`planned_n`/`total_items`/`answered_count` 为 0，`closed:false`，`local_date`/`timezone` 仍按请求的当地日与时区返回；`timing` 每次（含无计划）都返回。
+- `planned_n` 是建计划时的 N 快照（5–50）；`total_items` 是实际项数，候选不足时可小于 N，不补抽。到期候选仍是已学、未 skipped 且 `next_review_at &lt; 下一当地日 00:00` 的词，按到期升序取最多 N 个；剩余新词名额先取有效 active 生词本收藏（按 `added_at ASC, word_uid ASC`，最多 `floor(N/2)`，见 §4.2），不足才按当前书 `word_uids` 的 5:3:2 分层确定性补未学新词（剔除已选生词本词）；不再保存 kind 或 initial counts，所有项一开始都是 `waiting_answer`，`queue_rank` 固定 1..total_items，不回队尾。
+- 一个当地日最多两轮：第 1 轮由 `study/enter` 正常建立，换书重开仅第 1 轮可经 `/switch` 建第 2 轮；`round_no=2` 已代表重置机会已用，无需另存标记。`study/enter`、`today`、`answer`、`next` 取 `superseded_at IS NULL` 的当前计划；到期结算则覆盖该用户所有轮次（包括被归档的第 1 轮）的未结 pending，成功后只写原计划/attempt 的结算字段，不改当前计划。次日 `study/enter` 正常建新当地日的第 1 轮。发布开关与旧二进制兼容窗口见设计稿 §2.10：`SRS_BOOK_SWITCH_RESET_ENABLED` 默认 off 只关闭路由/第 2 轮写入，不能替代停旧进程或 expand/contract 顺序。
 - `answered_count` 是已接受 answer 的项数（`showing_detail` 或 `done`），包括停详情页的当前项和秒了的项；`closed` 当且仅当所有项都 `done`（`current_head:null`）。`current_head` 是未完成项中 `queue_rank` 最小者，`phase` 只有 `answer`（`waiting_answer`）与 `detail`（`showing_detail`）两值；不再返回 `remembered_count`、`initial_review_count`、`initial_new_count`、`stage`、`state`、`queue_rank`。
 - `answer` 只接受 `phase=answer` 的当前队首，成功后同一项转 `showing_detail`（仍同队首）；`next` 只接受 `phase=detail` 的队首，把该项置 `done` 并推进到下一项或 `closed:true`。不存在未看详情直接跳下一词。
 - `timing` 是阈值唯一事实来源：`answer_limit_ms=10000`；`known` 且 `elapsed_ms &lt; known_easy_before_ms` → easy，`&lt; known_good_before_ms` → good，否则到 `answer_limit_ms` 前 → hard；恰为 10000 的 known 是 easy；`unknown` 恒 again。
@@ -202,9 +218,13 @@
 
 | 方法 | 路径 | 请求 / 行为 |
 |---|---|---|
-| POST | `/study/answer` | `{word_uid, choice: "instant"|"unknown"|"known", elapsed_ms, operation_id}`；只接受当前队首 `phase=answer`。普通选择写 pending attempt 并转 `showing_detail`，不逐词调 compute；若使 `answered_count == total_items`，同一事务结算本计划全部 pending，可能 `503/90002` 并整条回滚。`instant` 立即永久退出并计完成，不写 record、不进 compute 批。成功 `data` 为最新 `StudyView`（同词仍为队首，`phase=detail`） |
+| POST | `/study/answer` | `{word_uid, choice: "instant"|"unknown"|"known", elapsed_ms, operation_id}`；只接受当前队首 `phase=answer`。普通选择写 pending attempt 并转 `showing_detail`，不逐词调 compute；若使 `answered_count == total_items`，同一事务结算本计划全部 pending，可能 `503/90002` 并整条回滚。`instant` 立即跳过并计完成，不写 record、不进 compute 批（词可在秒杀名单恢复）。成功 `data` 为最新 `StudyView`（同词仍为队首，`phase=detail`） |
 | POST | `/study/next` | `{word_uid}`，无 `operation_id`；只接受当前 `phase=detail` 队首，置 `done` 并推进；末项 next 后 `closed:true`、`current_head:null`。**永不调 compute、不写 attempt/review**，没有 compute 503 |
 | GET | `/quick-known` | 秒杀名单，查询 `page`（默认 1）、`page_size`（默认 20，1–100）；只读当前用户的 `user_words.skipped_at IS NOT NULL` |
+| POST | `/quick-known/{word_id}/restore` | 无请求体、无 `operation_id`；只删除当前用户该词 `skipped_at IS NOT NULL` 的 `user_words` 行，`data:{word_id,restored}`。见「秒杀名单与恢复」 |
+| GET | `/word-checklist` | 新用户词汇清单状态 / 题单 / 结果；只读，不落库。完整规则见 [30 · 新用户词汇清单设计稿](30-新用户词汇清单测试设计稿.md)，字段见下文「新用户词汇清单」 |
+| POST | `/word-checklist/complete` | 提交勾选词；同一事务写清单 completed 快照与跳过 `user_words`；幂等以版本 + 书 + 勾选集合判定 |
+| POST | `/word-checklist/skip` | 记一次「先不测试」（`state=skipped`）；不写任何词；同版本同书幂等 |
 | GET | `/state/{word_id}` | 无记录/仅跳过也返 200（`mastery:new` 可带 `skipped_at`）；已学带 `fsrs_state` 等状态 |
 | GET | `/streak` | 当前/最长连续天数、今日是否活跃；按已接受 `study_attempts.created_at` 的用户本地日去重（含 pending answer 与 instant） |
 | GET / POST / DELETE | `/notebook`、`/notebook/add`、`/notebook/{word_id}` | 生词本；2026-12-16 已实现并部署，见 §4.2 与 [生词本设计稿](../services/srs-service/design/srs-notebook-设计稿.md) |
@@ -213,7 +233,7 @@
 
 | 用户选择 | `choice` | `elapsed_ms` | 有效 `rating` | 行为 |
 |---|---|---|---|---|
-| 秒了 | `instant` | 0–10000 整数 | NULL | 永久退出旁路，`stage=quick_known`，不进 compute/record |
+| 秒了 | `instant` | 0–10000 整数 | NULL | 跳过旁路，`stage=quick_known`，不进 compute/record；可在秒杀名单恢复 |
 | 不认识 | `unknown` | 0–10000 整数 | `again` | 正常 FSRS 待结 |
 | 认识，2 秒前 | `known` | 0–1999 | `easy` | 正常 FSRS 待结 |
 | 认识，2–<5 秒 | `known` | 2000–4999 | `good` | 正常 FSRS 待结 |
@@ -224,11 +244,38 @@
 - **普通 answer 只先写 pending**：同一事务把当前项置 `showing_detail`，写一条 `study_attempts`（`choice`、`elapsed_ms`、派生 `rating`、`stage`：答前有 FSRS 状态为 `review`，无则 `first_recall`；`review_record_id=null`）。不写 `review_records`、不改 `user_words`、不调 train。批成功前不落 FSRS；`next` 只确认详情，不会结算。
 - **一次批结算**：pending 也是「本计划全部 `choice IN ('unknown','known') AND review_record_id IS NULL` 的 attempts，按 `created_at,id`」；一个 plan 正常最多一次成功 `POST /train/fsrs/compute-batch`（≤50，一次加载同用户参数）。使 `answered_count == total_items` 的最后一条 answer（包含该条为 instant、但之前仍有 pending 的情形）在同一事务发这一批；若全是 instant/没有 pending 不调空批。成功才为每条 pending 写一条 `review_records`、回填 `review_record_id`、更新 `user_words` 并返回 200。`reviewed_at` 用 attempt 的 `created_at`（UTC），不是结算时刻；`first_recall` 的 `next_review_at` 固定为 plan 时区 `local_date` 的下一 00:00（忽略首评返回间隔），`review` 按既有 ApplyInterval；`first_recall` 允许全部四档（含 easy），`review again` 也进 compute、写记录、不回队尾；新写 `hint_level` 恒 none。`review_records` 的 `state_before=null` 仅首评；`fsrs_version` 暂为 null。
 - **部分完成**：未全完成当天不调用；srs 常驻午夜结算器在计划时区 `(local_date + 1)::timestamp AT TIME ZONE timezone &lt;= now()` 且存在 pending 时，对到期每个 plan 发一次 compute-batch，结清已完成正常子批；启动扫描、周期扫描与 `enter` 到期补结兜底（仍不依赖用户 enter）。0 完成、全秒了、无 pending 的 plan 不调用。结算不替用户 next、不把未答 `waiting_answer` 标 done、不强行关闭旧计划；未答项下一当地日按正常候选重新抽。若 enter 时补结失败→`503/90002`，旧计划不动、不建今日计划，重试 enter 即可。
-- **instant（秒了）permanent exit**：任何词都可选；同一事务写 `user_words.skipped_at=now` 并把 `fsrs_state/stability/difficulty/next_review_at/last_review_at/last_rating/mastery/initial_self_eval` 置 NULL，`review_count/lapse_count/consecutive_correct_no_hint/total_hints` 置 0（没有 user_words 行则按该 plan 的 `book_uid` 插入；已有行保留 `book_uid/created_at`），写一条 `study_attempts(stage=quick_known, rating=NULL, choice=instant, elapsed_ms, review_record_id=NULL)`。不调 compute、不写 `review_records`，仍 `answered_count+1`、计划项 `showing_detail`、之后 `next→done`。历史 `review_records/study_attempts` 不删；该词不再进任何未来候选。
-- **秒杀名单**：`GET /srs/quick-known` 的 `data` 为 `{items:[{word_id,skipped_at,word:{word_id,lemma,phonetic_uk,phonetic_us,pos,gloss_zh}|null}],page,page_size,total}`，包含当前用户所有 `skipped_at IS NOT NULL` 的词（含旧 quick-known 历史），按 `skipped_at DESC, word_uid DESC`，页码越界 200 + `items:[]` 且 total 不变。page &lt;1 / page_size 越界 → `400/10001`。word 简版用 word-service 既有 `/words/internal/batch` 补，查不到则 `word:null`；word-service 不可达→`503/90002`。只读，无移出/恢复/删除接口，不借 `/notebook`。
+- **instant（秒了）skip**：任何词都可选；同一事务写 `user_words.skipped_at=now` 并把 `fsrs_state/stability/difficulty/next_review_at/last_review_at/last_rating/mastery/initial_self_eval` 置 NULL，`review_count/lapse_count/consecutive_correct_no_hint/total_hints` 置 0（没有 user_words 行则按该 plan 的 `book_uid` 插入；已有行保留 `book_uid/created_at`），写一条 `study_attempts(stage=quick_known, rating=NULL, choice=instant, elapsed_ms, review_record_id=NULL)`。不调 compute、不写 `review_records`，仍 `answered_count+1`、计划项 `showing_detail`、之后 `next→done`。历史 `review_records/study_attempts` 不删；该词在 skipped 期间不进未来候选；可在秒杀名单逐词恢复（见下）。
+- **秒杀名单与恢复**：`GET /srs/quick-known` 的 `data` 为 `{items:[{word_id,skipped_at,word:{word_id,lemma,phonetic_uk,phonetic_us,pos,gloss_zh}|null}],page,page_size,total}`，包含当前用户所有 `skipped_at IS NOT NULL` 的词（含旧 quick-known 历史与词汇清单批量跳过的词），按 `skipped_at DESC, word_uid DESC`，页码越界 200 + `items:[]` 且 total 不变。page &lt;1 / page_size 越界 → `400/10001`。word 简版用 word-service 既有 `/words/internal/batch` 补，查不到则 `word:null`；word-service 不可达→`503/90002`。列表响应形状与分页语义不变，没有删除/移出接口，不借 `/notebook`。
+  - **逐词恢复**：`POST /srs/quick-known/{word_id}/restore`，无请求体、无 `operation_id`，word-service 不可用也可用。`word_id` 必须匹配 `w_[0-9]{8}`，否则 `400/10001`；用户只从 token 取。同一事务按 `(user_id, word_uid)` 锁定并**仅当当前用户该行 `skipped_at IS NOT NULL` 时 DELETE**，成功后 `200`，`data` 为 `{"word_id":"w_00000001","restored":true}`；重复点、该词当前没跳过或合法但从未存在的 `word_id` → `200` + `restored:false`，不写任何东西、不 404；不能删别的用户的行。只删这一条 skipped `user_words` 行，不恢复旧 FSRS / mastery / 计数（这些在跳过时已清空），不写或改 `study_plans` / `study_plan_items` / `study_attempts` / `review_records`；不改 `vocab_checklist_states` 的 completed 快照。恢复后该词回到未学候选（`GET /state/{word_id}` 为 `mastery:"new"`、`skipped_at:null`），下一次**新建**计划按当时当前书、5:3:2、每日 N 与未结清 attempt 排除等正常规则决定是否抽到；已有今日计划不变、不插不重算、不自动 `study/enter`。若该词曾学过再被跳过，恢复后首次结算仍是 `first_recall`；之后可再次被秒了并以新的 `skipped_at` 回到名单。
+  - 与 `study/enter`、`study/answer`、`study/next`、清单 `complete` / `skip`、`restore` 共用同一 per-user 事务锁（`pg_advisory_xact_lock`）；恢复先提交则随后新建的当日计划可正常抽到它，`enter` 先提交则已建当日计划不变。失败整条回滚。
 - **answer 幂等与错误**：`operation_id` 在用户内唯一。同 op 且 `word_uid/choice/elapsed_ms` 全同→200 返回**当前最新** `StudyView`（即使已 next、跨日也不改状态）；同 op 异载荷→`409/10002`。无计划、`closed=true`、旧当地日、当前不是该词、`phase=detail`、数据状态不一致→`409/10002`。最后一条触发批 compute 失败（超时、非 2xx、缺项、顺序或 `item_id` 不符、空 S/D）→`503/90002`，**整条 answer 的事务回滚**（该项仍 `waiting_answer`、`answered_count` 回退，不新增 pending；此前已提交的 pending 保留），同 op 同载荷可重试。非最后 answer 与 instant 自身不调 compute；`next` 永不 503。
 - **next 幂等**：同一计划该词已经 `done`，重复 `word_uid` →200 当前最新 `StudyView`，不推进；当前是另一词、非本计划词、旧当地日、`phase=answer`（没答）→`409/10002`。next 不写 attempt，不需要 `operation_id`。
 - 旧 `POST /srs/study/learn-complete`、`POST /srs/study/grade`、`POST /srs/study/quick-known` **同版不再注册**（旧 POST 秒了由 answer 的 `choice=instant` 替代，名单是新 GET），不保留别名、不双写。其它错误：缺鉴权 `401/20001`、无权 `403/30001`、通用参数/格式 `400/10001`、依赖不可用 `503/90002`；错误信封同 §0.2，不泄露内部 URL/凭据。
+
+### 新用户词汇清单（feature flag `SRS_WORD_CHECKLIST_ENABLED`，默认关闭）
+
+完整产品语义、题面文案、可访问性与恢复交互见 [docs/30 · 新用户词汇清单测试设计稿](30-新用户词汇清单测试设计稿.md)。服务端 flag 关闭时 `GET` 返回 `state:"unavailable"`，`complete` / `skip` 返回 `409/10002`。三条接口都要用户登录，用户从 token 取，不接收 `user_id`，不需要 `operation_id`。
+
+`GET /srs/word-checklist` 只读，不落库；flag 关闭始终 `unavailable`（即使有终态行；重启前已存在的终态行在 flag 关闭时也读为 `unavailable`）。`data` 形状：
+
+```json
+{"state":"available","checklist_version":"word-checklist-v1","book_id":"b_cet4","items":[{"word_id":"w_00000001","lemma":"abandon"}],"result":null}
+```
+
+- `state` 只有 `available | completed | skipped | unavailable`。`book_id` 为当前书，无当前书时 `null`；`available` 时 `items` 非空（最多 30，按展示顺序）且按当前书 / 当前用户重算；其他状态 `items:[]`，保留提交时的 `checklist_version` 与 `book_id`。`result` 只有 `completed` 非空：`{"checked_word_ids":[...],"checked_count":<len>,"completed_at":"<UTC ISO-8601>"}`（`checked_word_ids` 为完成时快照，恢复不修改）；`available` / `skipped` / `unavailable` 为 `null`。
+- **取样**：仅 `available` 时读当前用户设置与 `books`，调用 word-service 内部 `/words/internal/freq-bands` 与 `/words/internal/batch`。按当前书去重后，仅保留 word-service 能查到 lemma 与非空 `freq_band` 的词（`null`/缺省/非法 band 或 lemma 为空的词不参与，不归入任何层），再按词频层（band 1 / 2 / 3）分入高频 / 中频 / 低频三层；每层按 `sha256("word-checklist-v1|<user_id>|<book_uid>|<band>|<word_id>")` 升序取最多 10 个（不跨层补位，每层不足 10 就取实际数量）；入选词再按 `sha256("word-checklist-v1|<user_id>|<book_uid>|<word_id>")` 升序作为展示顺序；空则 `unavailable`。`checklist_version` 当前固定 `word-checklist-v1`。word-service 依赖不可用 → `503/90002`，但若该用户已有终态快照或 flag 关闭，则直接读状态、不依赖 word-service。
+- **`available` 资格**：flag 开、无终态行、有合法当前书、当前书存在且 `kind=static` 且有词、用户没有任何 `user_words` 行、没有 `study_plans` 行、没有 `study_attempts` 行，且样本非空。否则 `unavailable`（无当前书 `book_id:null`）。老用户（含只有 skipped 行、只有旧计划或旧 attempt）不邀请。
+
+`POST /srs/word-checklist/complete` 请求体 `{"checklist_version":"word-checklist-v1","book_id":"b_cet4","checked_word_ids":["w_00000001"]}`，三字段必填（`checked_word_ids` 可为空数组 `[]`，不可为 `null` 或省略），未知字段 / 类型非法 → `400/10001`。`checked_word_ids` 最多 30、不重复、全部匹配 `w_[0-9]{8}` 且必须都在服务端重算的当前样本内，否则 `400/10001`，且不写任何东西。
+
+- 新提交（无终态行）：必须在同一事务内先持 per-user 锁，再按 §2.5 重算资格与样本；已无资格、`book_id` 已不是当前书、`checklist_version` 不是当前版本 → `409/10002`；若样本已变化导致勾选词不在重算后的当前样本 → `400/10001`。两种失败都不写任何东西、不改计划。
+- 成功：同一事务写 `vocab_checklist_states`（`state=completed`、原样版本 / 书、`checked_word_ids` 快照、`completed_at=now`）并对每个勾选词按既有 instant 跳过写形态写 `user_words`（`skipped_at=now`、`book_uid` 为该当前书、FSRS / mastery / 计数清空或清零，不存在则插入；与 `study/answer choice=instant` 共用同一 helper）。任一写入失败整条回滚（状态与 `user_words` 都不落）。返回 `200` + completed 形态。
+- 已是 `completed`：同 `checklist_version` + 同 `book_id` + 同一勾选集合（顺序无关）重试 → `200` 返回原结果与原 `completed_at`，**只读，不重写任何 `user_words`**（已恢复的词不会被重放写回 skipped）；换任何勾选、版本或书 → `409/10002`，不覆盖旧结果。已是 `skipped` → `409/10002`（任何 complete）。终态幂等比较不要求已换成当前书。
+- 写完后该用户立即是「老用户」：`GET` 返回 completed 快照（不依赖 word-service），之后换书不改快照。
+
+`POST /srs/word-checklist/skip` 请求体 `{"checklist_version":"word-checklist-v1","book_id":"b_cet4"}`（未知字段 / 缺失或非法 → `400/10001`）。当前 `available` → `200` 返回 skipped 形态（`state=skipped`、`result:null`、`items:[]`）；同版本同书已是 `skipped` 再调 → `200` 原样（幂等，不改时间）；`completed`、版本或书不符、已无资格 → `409/10002`，不抹结果。skip 只写状态行，不写 `user_words`、不建计划，不依赖 word-service；flag 关闭 → `409/10002`。
+
+错误码：缺鉴权 `401/20001`，参数 / 格式非法 `400/10001`，状态或版本冲突 `409/10002`，依赖不可用 `503/90002`；错误信封同 §0.2，`data:null`，不回显内部 URL 或凭据。`complete` / `skip` 与 `study/enter` 共用 per-user 锁；与 `enter` 的竞争只允许一方先完成，另一方按上述 409 / 计划语义返回（不会既建计划又写跳过词）。
 
 ### 内部接口
 
@@ -977,7 +1024,7 @@ P0 不实现；无 query，鉴权/时区同 §7.1。由当前 SRS states 的 `ne
   srs → user-service 取设置（daily_remember_limit = 每日任务上限 N，计划抽取上限）
   srs → word-service 取卡片内容 / 频段
 前端单词卡三选一：秒了 / 不认识 / 认识 → POST /srs/study/answer（choice, elapsed_ms, operation_id）
-  instant → 永久退出 + 秒杀名单，计完成一项，不调 compute，不写 review_records
+  instant → 跳过 + 秒杀名单（可 POST /srs/quick-known/{word_id}/restore 逐词恢复），计完成一项，不调 compute，不写 review_records
   unknown / known → again / easy / good / hard，只写 pending attempt；同词进入详情
   最后一条 answer（answered_count == total_items）→ 同一事务一次 POST /train/fsrs/compute-batch 结算该计划全部 pending 正常 attempts
     compute 失败 → 503/90002 且整条 answer 回滚；同 operation_id 重试（fail-closed）
@@ -1004,7 +1051,7 @@ P0 不实现；无 query，鉴权/时区同 §7.1。由当前 SRS states 的 `ne
 - auth: register, login, refresh, logout, logout-all, change-password, `/auth/me`, service-token, JWKS（introspect 可选）
 - user: settings 读写、fsrs-model-status、internal settings
 - word: `/{id}`, internal by-lemma, internal normalize, internal relations, internal batch
-- srs: today, study enter/answer/next, quick-known list, state, notebook add/list, internal states, internal reviews export（导出可先空实现）, internal study-attempts export
+- srs: today, study enter/answer/next, quick-known list/restore, word-checklist get/complete/skip（flag `SRS_WORD_CHECKLIST_ENABLED` 默认关）, state, notebook add/list, internal states, internal reviews export（导出可先空实现）, internal study-attempts export
 - train: fsrs params（从 `fsrs_params_universal` 读，已由 seeds 灌入）, fsrs compute-batch（统一 v3 批量，按 [06](06-fsrs.md)）, fsrs compute（旧单条兼容）
 - read: articles, article detail, report, canvas get/put, lookup, notebook, new-word-rate
 - stats: today, learning/curve
@@ -1016,6 +1063,7 @@ P0 不实现；无 query，鉴权/时区同 §7.1。由当前 SRS states 的 `ne
 | mastery | new, learning, familiar, mastered |
 | rating | again, hard, good, easy |
 | self_eval（已退役） | 旧 v1 自评；统一 v3 输入是 `choice`（instant/unknown/known）+ `elapsed_ms`，不接受 `self_eval`/`rating`/`hint_level`；`rating` 由服务端按用时派生 |
+| word-checklist state | available, completed, skipped, unavailable |
 | hint_level | none, l1, l2, l3 |
 | relation_type | synonym, antonym, lookalike, derivative |
 | readability | easy, moderate, challenging, hard |

@@ -40,6 +40,8 @@ type StudyView struct {
 	PlanUID       *string     `json:"plan_uid"`
 	LocalDate     string      `json:"local_date"`
 	Timezone      string      `json:"timezone"`
+	BookUID       *string     `json:"book_uid"`
+	RoundNo       *int        `json:"round_no"`
 	PlannedN      int         `json:"planned_n"`
 	TotalItems    int         `json:"total_items"`
 	AnsweredCount int         `json:"answered_count"`
@@ -67,11 +69,15 @@ func presentStudyView(p repo.StudyPlan, items []repo.StudyItem) StudyView {
 		}
 	}
 	uid := p.PlanUID
+	bookUID := p.BookUID
+	roundNo := p.RoundNo
 	v := StudyView{
 		HasPlan:       true,
 		PlanUID:       &uid,
 		LocalDate:     p.LocalDate,
 		Timezone:      p.Timezone,
+		BookUID:       &bookUID,
+		RoundNo:       &roundNo,
 		PlannedN:      p.PlannedN,
 		TotalItems:    len(items),
 		AnsweredCount: answered,
@@ -195,6 +201,23 @@ func (s *Service) StudyEnter(ctx context.Context, userID int64) (StudyView, erro
 		return StudyView{}, err
 	}
 
+	// Serialize first-plan creation with word-checklist complete/skip and
+	// quick-known restore for the same user. The lock is held until the plan
+	// transaction commits (or rolls back).
+	tx, err := s.Repo.Begin(ctx)
+	if err != nil {
+		return StudyView{}, err
+	}
+	defer tx.Rollback(ctx)
+	if err := s.Repo.LockUser(ctx, tx, userID); err != nil {
+		return StudyView{}, err
+	}
+	if p, ok, err := s.Repo.GetStudyPlan(ctx, s.Repo.Pool, userID, date); err != nil {
+		return StudyView{}, err
+	} else if ok {
+		return s.loadStudyView(ctx, s.Repo.Pool, userID, p)
+	}
+
 	settings, err := s.settings(ctx, userID)
 	if err != nil {
 		return StudyView{}, err
@@ -203,84 +226,9 @@ func (s *Service) StudyEnter(ctx context.Context, userID int64) (StudyView, erro
 	if err != nil {
 		return StudyView{}, err
 	}
-	n := settings.DailyRememberLimit
-	if n < 5 {
-		n = 5
-	}
-	if n > 50 {
-		n = 50
-	}
-
-	cutoff := domain.TomorrowStartUTC(now, loc)
-	plan := repo.StudyPlan{UserID: userID, LocalDate: date, Timezone: loc.String(), BookUID: b.BookUID, PlannedN: n}
-	plan.PlanUID, err = newUUID()
+	plan, items, err := s.buildStudyPlan(ctx, tx, userID, date, loc.String(), loc, b, settings, 1, now)
 	if err != nil {
 		return StudyView{}, err
-	}
-
-	// Candidate reads, the book draw, and plan/item inserts share one
-	// transaction. The per-user advisory lock serializes new-plan creation with
-	// notebook add/remove; the plan row recheck below returns an already
-	// committed today plan untouched.
-	tx, err := s.Repo.Begin(ctx)
-	if err != nil {
-		return StudyView{}, err
-	}
-	defer tx.Rollback(ctx)
-	if err := s.Repo.AcquireStudyUserLock(ctx, tx, userID); err != nil {
-		return StudyView{}, err
-	}
-	if existing, ok, err := s.Repo.LockStudyPlan(ctx, tx, userID, date); err != nil {
-		return StudyView{}, err
-	} else if ok {
-		return s.loadStudyView(ctx, tx, userID, existing)
-	}
-
-	reviewIDs, err := s.Repo.StudyReviewCandidates(ctx, tx, userID, cutoff, n)
-	if err != nil {
-		return StudyView{}, err
-	}
-	unavailable, err := s.Repo.StudyUnavailableWordUIDs(ctx, tx, userID)
-	if err != nil {
-		return StudyView{}, err
-	}
-	needNew := n - len(reviewIDs)
-	if needNew < 0 {
-		needNew = 0
-	}
-	var notebookIDs []string
-	if needNew > 0 {
-		activeNotebook, err := s.Repo.NotebookCandidateWordUIDs(ctx, tx, userID)
-		if err != nil {
-			return StudyView{}, err
-		}
-		notebookIDs = filterNotebookStudyCandidates(activeNotebook, unavailable, needNew, n)
-	}
-	notebookSelected := make(map[string]bool, len(notebookIDs))
-	for _, id := range notebookIDs {
-		notebookSelected[id] = true
-	}
-	newIDs := append([]string{}, notebookIDs...)
-	if remaining := needNew - len(notebookIDs); remaining > 0 {
-		candidates := bookStudyCandidates(b.WordUIDs, unavailable, notebookSelected)
-		if len(candidates) > 0 {
-			bands, err := s.bandsFor(ctx, candidates)
-			if err != nil {
-				return StudyView{}, err
-			}
-			pools := map[int][]string{1: {}, 2: {}, 3: {}}
-			for _, id := range candidates {
-				band := domain.PickBand(bands[id])
-				pools[band] = append(pools[band], id)
-			}
-			seed := fmt.Sprintf("%d|%s|%s|study-v2", userID, date, b.BookUID)
-			newIDs = append(newIDs, domain.Draw(pools, remaining, seed).WordIDs...)
-		}
-	}
-	built := domain.BuildStudyPlanItems(reviewIDs, newIDs)
-	items := make([]repo.StudyItem, 0, len(built))
-	for _, it := range built {
-		items = append(items, repo.StudyItem{WordUID: it.WordUID, State: it.State, QueueRank: it.QueueRank})
 	}
 
 	insertedPlan, inserted, err := s.Repo.InsertStudyPlan(ctx, tx, plan)
@@ -308,6 +256,72 @@ func (s *Service) StudyEnter(ctx context.Context, userID int64) (StudyView, erro
 		return StudyView{}, err
 	}
 	return presentStudyView(insertedPlan, items), nil
+}
+
+// buildStudyPlan is the single plan-building algorithm shared by enter
+// (round 1) and switch (round 2). Callers decide the date, timezone snapshot,
+// book and round; the new round never rewrites an existing plan or item.
+func (s *Service) buildStudyPlan(ctx context.Context, q repo.DBTX, userID int64, localDate, timezone string, loc *time.Location, b repo.Book, settings settingsView, roundNo int, now time.Time) (repo.StudyPlan, []repo.StudyItem, error) {
+	n := settings.DailyRememberLimit
+	if n < 5 {
+		n = 5
+	}
+	if n > 50 {
+		n = 50
+	}
+	cutoff := domain.TomorrowStartUTC(now, loc)
+	reviewIDs, err := s.Repo.StudyReviewCandidates(ctx, q, userID, cutoff, n)
+	if err != nil {
+		return repo.StudyPlan{}, nil, err
+	}
+	unavailable, err := s.Repo.StudyUnavailableWordUIDs(ctx, q, userID)
+	if err != nil {
+		return repo.StudyPlan{}, nil, err
+	}
+	needNew := n - len(reviewIDs)
+	if needNew < 0 {
+		needNew = 0
+	}
+	newIDs := []string{}
+	if needNew > 0 {
+		activeNotebook, err := s.Repo.NotebookCandidateWordUIDs(ctx, q, userID)
+		if err != nil {
+			return repo.StudyPlan{}, nil, err
+		}
+		notebookIDs := filterNotebookStudyCandidates(activeNotebook, unavailable, needNew, n)
+		notebookSelected := make(map[string]bool, len(notebookIDs))
+		for _, id := range notebookIDs {
+			notebookSelected[id] = true
+		}
+		newIDs = append(newIDs, notebookIDs...)
+		if remaining := needNew - len(notebookIDs); remaining > 0 {
+			candidates := bookStudyCandidates(b.WordUIDs, unavailable, notebookSelected)
+			if len(candidates) > 0 {
+				bands, err := s.bandsFor(ctx, candidates)
+				if err != nil {
+					return repo.StudyPlan{}, nil, err
+				}
+				pools := map[int][]string{1: {}, 2: {}, 3: {}}
+				for _, id := range candidates {
+					band := domain.PickBand(bands[id])
+					pools[band] = append(pools[band], id)
+				}
+				seed := fmt.Sprintf("%d|%s|%s|study-v2", userID, localDate, b.BookUID)
+				newIDs = append(newIDs, domain.Draw(pools, remaining, seed).WordIDs...)
+			}
+		}
+	}
+	plan := repo.StudyPlan{UserID: userID, LocalDate: localDate, Timezone: timezone, BookUID: b.BookUID, PlannedN: n, RoundNo: roundNo}
+	plan.PlanUID, err = newUUID()
+	if err != nil {
+		return repo.StudyPlan{}, nil, err
+	}
+	built := domain.BuildStudyPlanItems(reviewIDs, newIDs)
+	items := make([]repo.StudyItem, 0, len(built))
+	for _, it := range built {
+		items = append(items, repo.StudyItem{WordUID: it.WordUID, State: it.State, QueueRank: it.QueueRank})
+	}
+	return plan, items, nil
 }
 
 func headIndex(items []repo.StudyItem) int {
@@ -374,6 +388,9 @@ func (s *Service) StudyAnswer(ctx context.Context, userID int64, wordUID, choice
 		return StudyView{}, err
 	}
 	defer tx.Rollback(ctx)
+	if err := s.Repo.LockUser(ctx, tx, userID); err != nil {
+		return StudyView{}, err
+	}
 
 	p, hasPlan, err := s.Repo.LockStudyPlan(ctx, tx, userID, date)
 	if err != nil {
@@ -472,6 +489,9 @@ func (s *Service) StudyNext(ctx context.Context, userID int64, wordUID string) (
 		return StudyView{}, err
 	}
 	defer tx.Rollback(ctx)
+	if err := s.Repo.LockUser(ctx, tx, userID); err != nil {
+		return StudyView{}, err
+	}
 	p, ok, err := s.Repo.LockStudyPlan(ctx, tx, userID, date)
 	if err != nil {
 		return StudyView{}, err
