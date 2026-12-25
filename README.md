@@ -5,7 +5,7 @@
 每天按自己的节奏学一组新词，在合适的时候复习，再到真实文章里把词读见、查过、收藏起来。
 
 > 写给学习者的产品功能介绍。产品仍在持续打磨，部分功能会分阶段开放，实际以产品内为准。
-
+在线网站www.lword.online
 ## 看一遍怎么用
 
 <a href="docs/img/demo/retain-the-word-tour.mp4"><img src="docs/img/demo/retain-word-cover.png" alt="Retain the Word 产品演示：读到的，留下来的。点击观看完整视频" width="100%"></a>
