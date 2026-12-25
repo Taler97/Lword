@@ -142,6 +142,63 @@ func (a *API) quickKnownList(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, out)
 }
 
+func (a *API) wordChecklist(w http.ResponseWriter, r *http.Request) {
+	out, err := a.Svc.WordChecklist(r.Context(), currentUserID(r))
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeOK(w, out)
+}
+
+func (a *API) wordChecklistComplete(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ChecklistVersion string    `json:"checklist_version"`
+		BookID           string    `json:"book_id"`
+		CheckedWordIDs   *[]string `json:"checked_word_ids"`
+	}
+	if err := decodeJSONStrict(w, r, &req); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	if req.CheckedWordIDs == nil {
+		a.fail(w, r, errs.Paramf("checked_word_ids 必须是字符串数组，可为空数组"))
+		return
+	}
+	out, err := a.Svc.WordChecklistComplete(r.Context(), currentUserID(r), req.ChecklistVersion, req.BookID, *req.CheckedWordIDs)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeOK(w, out)
+}
+
+func (a *API) wordChecklistSkip(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ChecklistVersion string `json:"checklist_version"`
+		BookID           string `json:"book_id"`
+	}
+	if err := decodeJSONStrict(w, r, &req); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	out, err := a.Svc.WordChecklistSkip(r.Context(), currentUserID(r), req.ChecklistVersion, req.BookID)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeOK(w, out)
+}
+
+func (a *API) quickKnownRestore(w http.ResponseWriter, r *http.Request) {
+	out, err := a.Svc.QuickKnownRestore(r.Context(), currentUserID(r), chi.URLParam(r, "word_id"))
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeOK(w, out)
+}
+
 func (a *API) state(w http.ResponseWriter, r *http.Request) {
 	out, err := a.Svc.State(r.Context(), currentUserID(r), chi.URLParam(r, "word_id"))
 	if err != nil {

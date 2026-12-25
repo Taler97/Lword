@@ -18,7 +18,7 @@
 | 离线 trainer 集成与部署 | A | PR #115 已合并，仅完成开发机合成验证；真实 SRS / train-service 联调、模型导入与部署未做，B 机不跑训练；公式镜像路线见 B-26。 |
 | 迁移工具 | 双方 | 🟡 仍以手写 SQL + 定期 squash 为主；Alembic / goose / node-pg-migrate 尚未接入。 |
 | 邮箱验证码注册上线 | A | PR #116 已合并，未部署（auth_email_codes migration、网关限流、后端配置）；前端另仓 PR #3 待评审；真实 Resend 收件与生产验收未做。 |
-| 新用户词汇清单测试 | A | PR #111 设计已合并，未实现；拟新增 srs 表与路由，实现前须登记并获 owner 明确同意。 |
+| 新用户词汇清单测试 | A | 后端 PR #120 已实现待评审（owner 2026-12-24 明确批准数据层；新增 `vocab_checklist_states` 迁移 `202612242330__srs__vocab_checklist_states.sql`，提供 `/srs/word-checklist*` 与 `/srs/quick-known/{word_id}/restore`；`SRS_WORD_CHECKLIST_ENABLED` 默认关；迁移未部署）；前端配套在独立仓库另提 PR，待评审。 |
 | 手机端 Reader 纯阅读与手势 | B | PR #110 设计已合并（docs/29 §2.7），未实现。 |
 | 对外品牌改名 Lword | 双方 | owner 已定方向；[设计稿](32-对外品牌改名-Lword.md) 待评审，未实施；前端不动，GitHub 仓库名由 owner 改。 |
 
@@ -29,6 +29,7 @@
 | PR | 内容 | 状态 |
 |---|---|---|
 | #109 | 换书后同日重置今日计划（设计） | OPEN，待评审 |
+| #120 | 新用户词汇清单与秒杀名单逐词恢复（后端，含 srs 迁移/基线） | OPEN，待评审 |
 | 前端 #2 | Reader SPA 迁入独立前端仓库 `reader/` | OPEN，待评审 |
 | 前端 #3 | 接入 Resend 邮箱验证码注册 | OPEN，待评审 |
 

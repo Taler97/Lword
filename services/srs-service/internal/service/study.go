@@ -153,6 +153,23 @@ func (s *Service) StudyEnter(ctx context.Context, userID int64) (StudyView, erro
 		return StudyView{}, err
 	}
 
+	// Serialize first-plan creation with word-checklist complete/skip and
+	// quick-known restore for the same user. The lock is held until the plan
+	// transaction commits (or rolls back).
+	tx, err := s.Repo.Begin(ctx)
+	if err != nil {
+		return StudyView{}, err
+	}
+	defer tx.Rollback(ctx)
+	if err := s.Repo.LockUser(ctx, tx, userID); err != nil {
+		return StudyView{}, err
+	}
+	if p, ok, err := s.Repo.GetStudyPlan(ctx, s.Repo.Pool, userID, date); err != nil {
+		return StudyView{}, err
+	} else if ok {
+		return s.loadStudyView(ctx, s.Repo.Pool, userID, p)
+	}
+
 	settings, err := s.settings(ctx, userID)
 	if err != nil {
 		return StudyView{}, err
@@ -210,13 +227,8 @@ func (s *Service) StudyEnter(ctx context.Context, userID int64) (StudyView, erro
 		items = append(items, repo.StudyItem{WordUID: it.WordUID, State: it.State, QueueRank: it.QueueRank})
 	}
 
-	tx, err := s.Repo.Begin(ctx)
-	if err != nil {
-		return StudyView{}, err
-	}
 	insertedPlan, inserted, err := s.Repo.InsertStudyPlan(ctx, tx, plan)
 	if err != nil {
-		_ = tx.Rollback(ctx)
 		return StudyView{}, err
 	}
 	if !inserted {
@@ -234,7 +246,6 @@ func (s *Service) StudyEnter(ctx context.Context, userID int64) (StudyView, erro
 		items[i].PlanID = insertedPlan.ID
 	}
 	if err := s.Repo.InsertStudyItems(ctx, tx, items); err != nil {
-		_ = tx.Rollback(ctx)
 		return StudyView{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -307,6 +318,9 @@ func (s *Service) StudyAnswer(ctx context.Context, userID int64, wordUID, choice
 		return StudyView{}, err
 	}
 	defer tx.Rollback(ctx)
+	if err := s.Repo.LockUser(ctx, tx, userID); err != nil {
+		return StudyView{}, err
+	}
 
 	p, hasPlan, err := s.Repo.LockStudyPlan(ctx, tx, userID, date)
 	if err != nil {
@@ -405,6 +419,9 @@ func (s *Service) StudyNext(ctx context.Context, userID int64, wordUID string) (
 		return StudyView{}, err
 	}
 	defer tx.Rollback(ctx)
+	if err := s.Repo.LockUser(ctx, tx, userID); err != nil {
+		return StudyView{}, err
+	}
 	p, ok, err := s.Repo.LockStudyPlan(ctx, tx, userID, date)
 	if err != nil {
 		return StudyView{}, err

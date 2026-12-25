@@ -93,7 +93,7 @@
 **旧约定**（04-dev-handbook §4）："train 挂了 srs 用默认参数兜底"。
 **问题**：兜底要求 srs 自己实现公式，等于公式有两份，而且兜底会用**通用参数**悄悄绕过用户的专属模型，污染 `model_kind`。
 
-**新约定（统一流程 v3）**：正常 `answer` 只写 pending `study_attempts`（`choice=unknown|known`，`review_record_id=NULL`）并返回详情，不调 compute。使计划 `answered_count == total_items` 的最后一条 answer 在同一事务里，用一次 `POST /train/fsrs/compute-batch` 提交该 plan 的全部 pending attempts；部分完成由 srs 午夜 sweeper 在 plan 时区的下一当地日 00:00 提交已完成子批（`enter` 到期补结）。compute 超时、失败、缺结果或返回空/非法 `new_stability`/`new_difficulty` → srs **fail-closed，不在本地计算**：整批不写 `review_records`、不更新 `user_words`、不回填 `review_record_id`，返回 `503/90002`。若失败发生在最后一条 answer 的事务内，整条 answer（attempt/计划项等）回滚，客户端以**同一 `operation_id`** 同载荷重试（失败不占幂等键）；sweeper 失败则保留 pending 下轮重试。`choice=instant`（秒了）永久退出，永不调 compute。
+**新约定（统一流程 v3）**：正常 `answer` 只写 pending `study_attempts`（`choice=unknown|known`，`review_record_id=NULL`）并返回详情，不调 compute。使计划 `answered_count == total_items` 的最后一条 answer 在同一事务里，用一次 `POST /train/fsrs/compute-batch` 提交该 plan 的全部 pending attempts；部分完成由 srs 午夜 sweeper 在 plan 时区的下一当地日 00:00 提交已完成子批（`enter` 到期补结）。compute 超时、失败、缺结果或返回空/非法 `new_stability`/`new_difficulty` → srs **fail-closed，不在本地计算**：整批不写 `review_records`、不更新 `user_words`、不回填 `review_record_id`，返回 `503/90002`。若失败发生在最后一条 answer 的事务内，整条 answer（attempt/计划项等）回滚，客户端以**同一 `operation_id`** 同载荷重试（失败不占幂等键）；sweeper 失败则保留 pending 下轮重试。`choice=instant`（秒了）跳过并进入秒杀名单（可逐词恢复），永不调 compute。
 
 | 项 | compute 不可用时 |
 |---|---|

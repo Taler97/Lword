@@ -36,8 +36,8 @@ type QuickKnownListResponse struct {
 	Total    int              `json:"total"`
 }
 
-// QuickKnownList powers the read-only 秒杀名单. It includes every skipped row,
-// old quick-known rows included, and has no restore or removal path.
+// QuickKnownList powers the 秒杀名单. It includes every skipped row, old
+// quick-known rows included; per-word removal goes through QuickKnownRestore.
 func (s *Service) QuickKnownList(ctx context.Context, userID int64, page, pageSize int) (QuickKnownListResponse, error) {
 	if userID <= 0 {
 		return QuickKnownListResponse{}, errs.Unauthorizedf(errs.Unauthorized, "用户身份无效")
