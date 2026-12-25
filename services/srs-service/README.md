@@ -30,7 +30,7 @@
 | `SRS_AUTH_JWKS_URL` | 可省；默认 `{SRS_AUTH_BASE_URL}/auth/.well-known/jwks.json` |
 | `SRS_SERVICE_CLIENT_ID` / `SRS_SERVICE_CLIENT_SECRET` | auth-service 分配给 srs 的 service client |
 
-常用可选变量：`SRS_LISTEN_ADDR`（默认 `:8003`）、`SRS_AUTH_ISSUER`（`auth-service`）、`SRS_AUTH_AUDIENCE`（`retain-the-word`）、`SRS_USER_SERVICE_URL`（默认 `http://127.0.0.1:8002`）、`SRS_WORD_SERVICE_URL`（默认 `http://127.0.0.1:3002`）、`SRS_TRAIN_SERVICE_URL`（默认 `http://127.0.0.1:8005`）、`SRS_TRAIN_TIMEOUT_MS`（300）、`SRS_TRAIN_RETRIES`（1）、`SRS_DEFAULT_TZ`（`Asia/Shanghai`）、`SRS_DEFAULT_DAILY_REMEMBER_LIMIT`（20，每日任务上限 N：计划项上限，不是已记住数）、`SRS_DEFAULT_HINT_ENABLED`（`true`）、`SRS_DEFAULT_MODEL_KIND`（`universal`）、`SRS_WORD_CHECKLIST_ENABLED`（`false`，新用户词汇清单开关；关闭时 GET 返回 `unavailable`，完成/跳过返回 409）。端口按 2026-12-16 对齐：auth 8001、user 8002、srs 8003。
+常用可选变量：`SRS_LISTEN_ADDR`（默认 `:8003`）、`SRS_AUTH_ISSUER`（`auth-service`）、`SRS_AUTH_AUDIENCE`（`retain-the-word`）、`SRS_USER_SERVICE_URL`（默认 `http://127.0.0.1:8002`）、`SRS_WORD_SERVICE_URL`（默认 `http://127.0.0.1:3002`）、`SRS_TRAIN_SERVICE_URL`（默认 `http://127.0.0.1:8005`）、`SRS_TRAIN_TIMEOUT_MS`（300）、`SRS_TRAIN_RETRIES`（1）、`SRS_DEFAULT_TZ`（`Asia/Shanghai`）、`SRS_DEFAULT_DAILY_REMEMBER_LIMIT`（20，每轮任务上限 N：计划项上限，不是已记住数）、`SRS_DEFAULT_HINT_ENABLED`（`true`）、`SRS_DEFAULT_MODEL_KIND`（`universal`）、`SRS_BOOK_SWITCH_RESET_ENABLED`（布尔，默认 `false`；仅控制 `/books/{book_id}/switch` 路由注册和第 2 轮写入，轮次感知的读取/结算始终启用）、`SRS_WORD_CHECKLIST_ENABLED`（`false`，新用户词汇清单开关；关闭时 GET 返回 `unavailable`，完成/跳过返回 409）。端口按 2026-12-16 对齐：auth 8001、user 8002、srs 8003。
 
 ```powershell
 cd services/srs-service
@@ -67,9 +67,10 @@ go run ./cmd/srsd
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/books`、`/books/{book_id}` | 词书列表/详情（含学习进度与频段剩余） |
-| POST | `/books/{book_id}/join` | 加入并设为当前书（写 user-service） |
+| POST | `/books/{book_id}/join` | 加入并设为当前书（写 user-service）；不建计划、不重置今日计划 |
+| POST | `/books/{book_id}/switch` | 换书并判定是否重开今日计划；仅 `SRS_BOOK_SWITCH_RESET_ENABLED=true` 时注册；默认关闭时该路由 404 |
 | GET | `/today` | 只读今日 `StudyView`；不建计划、不抽词、不改任何表 |
-| POST | `/study/enter` | 建/恢复今日固定计划并返回 `StudyView`；已有计划原样返回 |
+| POST | `/study/enter` | 建/恢复今日当前计划并返回 `StudyView`；已有当前计划原样返回 |
 | POST | `/study/answer` | 三选一提交：`{word_uid,choice:instant/unknown/known,elapsed_ms,operation_id}`；成功返回最新 `StudyView`，成功即进同词 detail，计完成；正常选择写 pending，最后一条可能触发同事务 compute-batch；`instant` 直接跳过并进入秒杀名单（可在名单逐词恢复），不调 compute |
 | POST | `/study/next` | 详情页「下一个」：`{word_uid}`；只接受当前 `phase=detail` 队首，置 done 并前进/closed；永不调 compute |
 | GET | `/quick-known` | 秒杀名单：`page/page_size` 默认 1/20（1–100），返回 `items[{word_id,skipped_at,word:WordRef|null}],page,page_size,total`；word-service 不可用 503/90002 |
@@ -80,6 +81,13 @@ go run ./cmd/srsd
 | GET | `/state/{word_id}` | 学习状态；无记录或仅秒了返回 mastery=new（可带 skipped_at） |
 | GET | `/streak` | 当前/最长连续天数与今日是否活跃 |
 | GET/POST/DELETE | `/notebook`、`/notebook/add`、`/notebook/{word_id}` | 生词本：列表+分页/source 过滤、添加/重加（upsert）、软删（幂等），已实现，见 [API.md §6](API.md) |
+
+换书重开（2026-12-24，[设计稿](design/srs-book-switch-reset-设计稿.md)）：
+
+- `POST /books/{book_id}/switch` 无业务请求体，返回原 `join` 的书信息，另加 `today_plan_action`（`no_plan | same_book | reset_created | already_reset`）和当前 `study`。它先写并读回 `current_book_uid`，再只按当前计划的 `book_uid/round_no` 判定；`no_plan`、`same_book`、`already_reset` 只设当前书，不改计划、不抽词、不调 word/train。
+- 仅有效当天当前计划为第 1 轮且目标书不同才在用户事务内归档旧轮（`superseded_at`）并建 `round_no=2`。同一当地日最多一轮重置、最多两行计划；并发由用户级 advisory lock（与后续 `study/enter`/生词本共用）、当前计划行锁和新唯一约束兜底，后到请求返回 `already_reset`/`same_book`，不建第 3 轮、不冒 500。旧轮、items、attempts、review_records 与 FSRS 状态保留；新轮 `planned_n` 用触发时设置 clamp(5..50)，复制旧轮日期/时区；不调 compute，到期结算跨全部轮次。
+- `StudyView` 新增 `book_uid` 与 `round_no`（无计划均 `null`），前端据此标明今日计划书，不能拿 `current_book_uid` 推断。确认文案与失败后 `GET /today` 恢复、可安全重试要求见设计稿 §2.2。
+- 发布兼容：`SRS_BOOK_SWITCH_RESET_ENABLED=false` 不能替代停机/expand-contract，因为新 migration 删掉的旧唯一约束是旧二进制 `ON CONFLICT(user_id, local_date)` 所依赖的。按设计稿 §2.10 停止旧写进程→DDL→部署 round-aware（flag off）→冒烟→前端上线→开 flag；或加列/CHECK（expand）→部署 round-aware flag off→确认旧实例退出后删旧约束/建新约束（contract）。DDL 见 [202612242220](../../db/migrations/202612242220__srs__book_switch_rounds.sql)，baseline 已同步。**开 flag 前还须单独落设计稿 §2.9 的已认证用户级限流**（阈值/归属另评）；本 PR 不改网关，现有 `/srs` 仍没有服务级限流，不能把开关当防滥用措施。
 
 service token：
 

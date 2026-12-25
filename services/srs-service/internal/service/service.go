@@ -217,30 +217,54 @@ func (s *Service) JoinBook(ctx context.Context, userID int64, bookUID, userToken
 	if userToken == "" {
 		return JoinResponse{}, errs.Unauthorizedf(errs.Unauthorized, "缺少用户 access token")
 	}
-	b, ok, err := s.Repo.GetBook(ctx, userID, bookUID)
+	b, err := s.availableBook(ctx, userID, bookUID)
 	if err != nil {
 		return JoinResponse{}, err
 	}
+	if err := s.setCurrentBookChecked(ctx, userID, bookUID, userToken); err != nil {
+		return JoinResponse{}, err
+	}
+	return joinResponseFor(b, bookUID), nil
+}
+
+// availableBook applies the join/switch book validation without changing any
+// state. Dynamic books remain unsupported for these entry points.
+func (s *Service) availableBook(ctx context.Context, userID int64, bookUID string) (repo.Book, error) {
+	b, ok, err := s.Repo.GetBook(ctx, userID, bookUID)
+	if err != nil {
+		return repo.Book{}, err
+	}
 	if !ok {
-		return JoinResponse{}, errs.BookNotFoundf("词书不存在：%s", bookUID)
+		return repo.Book{}, errs.BookNotFoundf("词书不存在：%s", bookUID)
 	}
 	if unsupportedBook(b) {
-		return JoinResponse{}, errs.Paramf("动态词书暂不支持：%s", bookUID)
+		return repo.Book{}, errs.Paramf("动态词书暂不支持：%s", bookUID)
 	}
+	return b, nil
+}
+
+// setCurrentBookChecked writes the preference through user-service with the
+// caller's token, then confirms the read-back. A false 200 must not report
+// success or proceed to temporary study-plan changes.
+func (s *Service) setCurrentBookChecked(ctx context.Context, userID int64, bookUID, userToken string) error {
 	if err := s.Clients.SetCurrentBook(ctx, userToken, bookUID); err != nil {
-		return JoinResponse{}, err
+		return err
 	}
 	// A v1 user-service may answer 200 while ignoring current_book_uid. Do not
 	// report a false success: read it back before answering.
 	readBack, err := s.Clients.Settings(ctx, userID)
 	if err != nil {
-		return JoinResponse{}, err
+		return err
 	}
 	if readBack.CurrentBookUID == nil || *readBack.CurrentBookUID != bookUID {
-		return JoinResponse{}, &clients.DependencyError{Service: "user-service", Message: "current_book_uid 未生效"}
+		return &clients.DependencyError{Service: "user-service", Message: "current_book_uid 未生效"}
 	}
+	return nil
+}
+
+func joinResponseFor(b repo.Book, bookUID string) JoinResponse {
 	p := percentage(b.LearnedCount, b.TotalCount)
-	return JoinResponse{BookID: bookUID, IsCurrent: true, Progress: p, TotalCount: b.TotalCount, LearnedCount: b.LearnedCount, Completed: p >= 98}, nil
+	return JoinResponse{BookID: bookUID, IsCurrent: true, Progress: p, TotalCount: b.TotalCount, LearnedCount: b.LearnedCount, Completed: p >= 98}
 }
 
 func (s *Service) resolveBook(ctx context.Context, userID int64, explicit string, settings settingsView) (repo.Book, error) {

@@ -54,3 +54,23 @@ func TestAddressOverrides(t *testing.T) {
 		t.Fatalf("overrides not applied: %+v", c)
 	}
 }
+
+func TestBookSwitchResetFlagDefaultsOffAndReadsBoolean(t *testing.T) {
+	requiredEnv(t)
+	t.Setenv("SRS_BOOK_SWITCH_RESET_ENABLED", "")
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if c.BookSwitchResetEnabled {
+		t.Fatal("SRS_BOOK_SWITCH_RESET_ENABLED must default to false")
+	}
+	t.Setenv("SRS_BOOK_SWITCH_RESET_ENABLED", "true")
+	c, err = Load()
+	if err != nil {
+		t.Fatalf("Load() with flag error = %v", err)
+	}
+	if !c.BookSwitchResetEnabled {
+		t.Fatal("SRS_BOOK_SWITCH_RESET_ENABLED=true did not enable the feature")
+	}
+}

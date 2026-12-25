@@ -54,6 +54,15 @@ func (a *API) joinBook(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, out)
 }
 
+func (a *API) switchBook(w http.ResponseWriter, r *http.Request) {
+	out, err := a.Svc.SwitchBook(r.Context(), currentUserID(r), chi.URLParam(r, "book_id"), bearerToken(r))
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeOK(w, out)
+}
+
 func queryInt(r *http.Request, key string, def int) (int, error) {
 	s := strings.TrimSpace(r.URL.Query().Get(key))
 	if s == "" {

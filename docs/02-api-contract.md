@@ -171,11 +171,24 @@
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/books`、`/books/{book_id}` | 词书列表/详情；`id` 为 `b_…`；详情含三层剩余分布 `band_remaining`，进度按已学/总数读时计算 |
-| POST | `/books/{book_id}/join` | 加入 / 设为当前书；幂等设当前书，写 user-service 的 `current_book_uid` |
+| POST | `/books/{book_id}/join` | 加入 / 设为当前书；幂等设当前书，写 user-service 的 `current_book_uid`；不建计划、不重置今日计划 |
+| POST | `/books/{book_id}/switch` | 设当前书并按当天计划状态决定是否重开一轮（见下）；成功统一 `200`，含四个 `today_plan_action` |
 | GET | `/today` | **只读**当前 `X-User-TZ` 当地日的计划；没有计划返 `has_plan:false`，不创建、不重抽、不改表 |
-| POST | `/study/enter` | 建/恢复当天固定计划；先同步补结到期旧 pending（失败 503 且不建新计划），成功才按当前书与 `daily_remember_limit` 建/恢复计划。改 N、换书、换时区都不改当天已建计划 |
+| POST | `/study/enter` | 建/恢复当天当前计划；先同步补结到期旧 pending（失败 503 且不建新计划），成功才按当前书与 `daily_remember_limit` 建/恢复计划。改 N、普通换书、换时区都不改当天已建计划；换书重开只走 `/switch` |
 
-`GET /today`、`POST /study/enter`、`POST /study/answer`、`POST /study/next` 的 `data` 同为 `StudyView`：
+`POST /books/{book_id}/switch`（2026-12-24 增补，[设计稿](../services/srs-service/design/srs-book-switch-reset-设计稿.md)）无业务请求体（空 body 或 `{}`），鉴权、词书校验和错误沿用 `join`。它先设 `current_book_uid` 并读回确认，再按计划快照判定；`same_book` 看目标与当前计划的 `book_uid` 是否相同，不看可能已被旧 `join` 改过的设置。动作矩阵：
+
+| 有效当天当前计划 | 目标书 | 结果（写入） | `today_plan_action` |
+|---|---|---|---|
+| 无 | 任意合法书 | 只设当前书，不建计划；之后 `study/enter` 将建第 1 轮 | `no_plan` |
+| 第 1 轮 | 与计划 `book_uid` 相同 | 只设当前书，不改计划、不耗机会 | `same_book` |
+| 第 1 轮 | 与计划 `book_uid` 不同 | 归档第 1 轮，原子创建第 2 轮 | `reset_created` |
+| 第 2 轮 | 与计划 `book_uid` 相同 | 只设当前书，不改计划 | `same_book` |
+| 第 2 轮 | 与计划 `book_uid` 不同 | 只设当前书，今天仍用第 2 轮；次日生效 | `already_reset` |
+
+“有效当天计划”要求当前计划（`superseded_at IS NULL`）的时区下 `local_date` 等于今天；请求的 `X-User-TZ` 只用于定位，不能把已跨日的计划复活来重置。成功 `data` 保持 `join` 的词书字段，另加 `today_plan_action` 与 `study`（调用后的当前 `StudyView`，与 `GET /today` 同形）。`reset_created` 只在本次确实插入第 2 轮时为真；第 2 轮可另选 `planned_n`（当前设置 N 的 clamp 值，5–50），复制旧轮的 `local_date/timezone`，旧轮、items、attempts 和历史 FSRS 全部保留。重置事务失败会回滚到旧轮仍为当前计划；事务提交后响应丢失，安全重试会得到 `already_reset` 与已提交的 `study`，不会再建轮次。`no_plan`、`same_book`、`already_reset` 不访问 word-service 抽词、不写计划、不调用 train compute。
+
+所有返回学习视图的接口（`GET /today`、`POST /study/enter`、`POST /books/{book_id}/switch`、`POST /study/answer`、`POST /study/next`）的 `data` 同为 `StudyView`：
 
 ~~~json
 {
@@ -183,6 +196,8 @@
   "plan_uid": "4f5d2b8e-06dc-4bc2-a3c0-0a3d7f6e9b11",
   "local_date": "2026-12-19",
   "timezone": "Asia/Shanghai",
+  "book_uid": "b_cet4",
+  "round_no": 1,
   "planned_n": 20,
   "total_items": 18,
   "answered_count": 3,
@@ -192,8 +207,9 @@
 }
 ~~~
 
-- 无计划时 `has_plan:false`、`plan_uid:null`、`current_head:null`，`planned_n`/`total_items`/`answered_count` 为 0，`closed:false`，`local_date`/`timezone` 仍按请求的当地日与时区返回；`timing` 每次（含无计划）都返回。
+- `book_uid` 是当前计划快照的词书 ID，`round_no` 为 `1` 或 `2`。前端必须用它标明“今日计划来自哪本”，不能用 `current_book_uid` 推断（第 2 轮后再换书时两者可以不同）。无计划时 `has_plan:false`、`plan_uid:null`、`book_uid:null`、`round_no:null`、`current_head:null`，`planned_n`/`total_items`/`answered_count` 为 0，`closed:false`，`local_date`/`timezone` 仍按请求的当地日与时区返回；`timing` 每次（含无计划）都返回。
 - `planned_n` 是建计划时的 N 快照（5–50）；`total_items` 是实际项数，候选不足时可小于 N，不补抽。到期候选仍是已学、未 skipped 且 `next_review_at &lt; 下一当地日 00:00` 的词，按到期升序取最多 N 个，余量按 5:3:2 分层确定性补未学新词；不再保存 kind 或 initial counts，所有项一开始都是 `waiting_answer`，`queue_rank` 固定 1..total_items，不回队尾。
+- 一个当地日最多两轮：第 1 轮由 `study/enter` 正常建立，换书重开仅第 1 轮可经 `/switch` 建第 2 轮；`round_no=2` 已代表重置机会已用，无需另存标记。`study/enter`、`today`、`answer`、`next` 取 `superseded_at IS NULL` 的当前计划；到期结算则覆盖该用户所有轮次（包括被归档的第 1 轮）的未结 pending，成功后只写原计划/attempt 的结算字段，不改当前计划。次日 `study/enter` 正常建新当地日的第 1 轮。发布开关与旧二进制兼容窗口见设计稿 §2.10：`SRS_BOOK_SWITCH_RESET_ENABLED` 默认 off 只关闭路由/第 2 轮写入，不能替代停旧进程或 expand/contract 顺序。
 - `answered_count` 是已接受 answer 的项数（`showing_detail` 或 `done`），包括停详情页的当前项和秒了的项；`closed` 当且仅当所有项都 `done`（`current_head:null`）。`current_head` 是未完成项中 `queue_rank` 最小者，`phase` 只有 `answer`（`waiting_answer`）与 `detail`（`showing_detail`）两值；不再返回 `remembered_count`、`initial_review_count`、`initial_new_count`、`stage`、`state`、`queue_rank`。
 - `answer` 只接受 `phase=answer` 的当前队首，成功后同一项转 `showing_detail`（仍同队首）；`next` 只接受 `phase=detail` 的队首，把该项置 `done` 并推进到下一项或 `closed:true`。不存在未看详情直接跳下一词。
 - `timing` 是阈值唯一事实来源：`answer_limit_ms=10000`；`known` 且 `elapsed_ms &lt; known_easy_before_ms` → easy，`&lt; known_good_before_ms` → good，否则到 `answer_limit_ms` 前 → hard；恰为 10000 的 known 是 easy；`unknown` 恒 again。
