@@ -121,7 +121,7 @@ FSRS 的评分仍是四档 `again / hard / good / easy`（G=1..4）；统一流�
 
 | 用户选择 | `choice` | `elapsed_ms`（整数 ms） | FSRS 评分 / G | 说明 |
 |---|---|---|---|---|
-| 秒了 | `instant` | 0–10000 | **无 rating**，不进 compute | `stage=quick_known`、`rating=NULL`；永久退出、秒杀名单，计当天一项完成 |
+| 秒了 | `instant` | 0–10000 | **无 rating**，不进 compute | `stage=quick_known`、`rating=NULL`；跳过并进入秒杀名单（可逐词恢复），计当天一项完成 |
 | 不认识 | `unknown` | 0–10000 | `again` / 1 | 正常待结批 |
 | 认识 | `known` | 0–1999 | `easy` / 4 | 2 秒前 |
 | 认识 | `known` | 2000–4999 | `good` / 3 | 2 秒到 &lt;5 秒 |

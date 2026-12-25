@@ -2,7 +2,7 @@
 
 间隔复习服务。v2 实现为 Go（chi + pgx），只访问本服务的 `books` / `user_words` / `review_records` / `notebook_entries` 与 `study_plans` / `study_plan_items` / `study_attempts`，并向 user / word / train-service 发 HTTP 请求。设计依据：[srs-service v2 重写设计稿](design/srs-service-v2重写设计稿.md)（[PR #57](https://github.com/Taler97/retain-the-word/pull/57) 已合并）；当前学习流程按 [docs/26 统一学习流程设计稿 v3](../../docs/26-统一学习流程设计稿.md)（PR #91 已合并），旧的 [docs/22 v2 落地](../../docs/22-v2学习流程-后端落地设计稿.md) 与 [docs/25 秒了](../../docs/25-秒了-设计稿.md) 只作历史记录。调用方接口见 [API.md](API.md)。
 
-> 状态：v2 Go 已通过 [PR #58](https://github.com/Taler97/retain-the-word/pull/58) 合并，并在 B 机部署（2026-12-16，systemd `srs-service.service`，`/opt/srs-service/srsd`，回环 `127.0.0.1:8003`，网关 `/srs/*`）。旧 Python 实现已删除；`cmd/`、`internal/` 是唯一实现。已按 [docs/26 v3](../../docs/26-统一学习流程设计稿.md) 实现统一学习流程（三选一、answer→detail→next、秒了名单、compute-batch 按批结算、午夜 sweeper），PR #92 已合并（47b0233）并于 2026-12-19 在 B 机上线（见 [docs/05 §1.24](../../docs/05-progress.md)）；线上为 v3 的 `study/answer`、`study/next` 与 GET `quick-known`（旧 `learn-complete`/`grade`/旧 `quick-known` POST 已退役）。当前契约以 [docs/02 §4–5](../../docs/02-api-contract.md) 与 [API.md](API.md) 为准。此前 v2 的真实验收与生词本 69/69 见 [docs/05 §1.19](../../docs/05-progress.md)、[§1.13](../../docs/05-progress.md)；按 D2/D6，生词本只做收藏，不会自动进入复习队列。
+> 状态：v2 Go 已通过 [PR #58](https://github.com/Taler97/retain-the-word/pull/58) 合并，并在 B 机部署（2026-12-16，systemd `srs-service.service`，`/opt/srs-service/srsd`，回环 `127.0.0.1:8003`，网关 `/srs/*`）。旧 Python 实现已删除；`cmd/`、`internal/` 是唯一实现。已按 [docs/26 v3](../../docs/26-统一学习流程设计稿.md) 实现统一学习流程（三选一、answer→detail→next、秒了名单、compute-batch 按批结算、午夜 sweeper），PR #92 已合并（47b0233）并于 2026-12-19 在 B 机上线（见 [docs/05 §1.24](../../docs/05-progress.md)）；线上为 v3 的 `study/answer`、`study/next` 与 GET `quick-known`（旧 `learn-complete`/`grade`/旧 `quick-known` POST 已退役）。当前契约以 [docs/02 §4–5](../../docs/02-api-contract.md) 与 [API.md](API.md) 为准。新用户词汇清单已按 [docs/30 设计稿](../../docs/30-新用户词汇清单测试设计稿.md) 实现（PR #111，见 docs/05 §1），功能开关 `SRS_WORD_CHECKLIST_ENABLED` 默认关闭；上线需先应用迁移、配置开关并重新构建。此前 v2 的真实验收与生词本 69/69 见 [docs/05 §1.19](../../docs/05-progress.md)、[§1.13](../../docs/05-progress.md)；按 D2/D6，生词本只做收藏，不会自动进入复习队列。
 
 ## 结构
 
@@ -11,9 +11,9 @@
 | `cmd/srsd/main.go` | 唯一入口：配置、连接池、HTTP server、优雅退出 |
 | `internal/config` | 环境变量配置，启动时校验必填项 |
 | `internal/httpapi` | 路由、用户/服务鉴权、统一信封与错误映射 |
-| `internal/service` | 词书、today 只读、固定计划建/恢复、三选一 answer、详情 next、批次结算（最后 answer 同事务 + 午夜 sweeper/enter 兜底）、GET 秒杀名单、状态、连续天数、内部读写 |
+| `internal/service` | 词书、today 只读、固定计划建/恢复、三选一 answer、详情 next、批次结算（最后 answer 同事务 + 午夜 sweeper/enter 兜底）、GET 秒杀名单与逐词恢复、新用户词汇清单（GET/complete/skip）、状态、连续天数、内部读写 |
 | `internal/domain` | 纯规则：waiting_answer→showing_detail→done 状态机、按 choice+elapsed_ms 的评分映射（2s/5s/10s 边界）、确定性抽词、时间边界、连续天数；有单测 |
-| `internal/repo` | 只用 `pgx` 访问 `books` / `user_words` / `review_records` / `notebook_entries` / `study_plans` / `study_plan_items` / `study_attempts`；`daily_draws` 仅保留历史数据 |
+| `internal/repo` | 只用 `pgx` 访问 `books` / `user_words` / `review_records` / `notebook_entries` / `study_plans` / `study_plan_items` / `study_attempts` / `vocab_checklist_states`；`daily_draws` 仅保留历史数据 |
 | `internal/clients` | user / word / train 的真实 HTTP 适配器 |
 | `internal/auth` | auth-service JWKS 本地验签（EdDSA）、service token 客户端缓存 |
 
@@ -30,7 +30,7 @@
 | `SRS_AUTH_JWKS_URL` | 可省；默认 `{SRS_AUTH_BASE_URL}/auth/.well-known/jwks.json` |
 | `SRS_SERVICE_CLIENT_ID` / `SRS_SERVICE_CLIENT_SECRET` | auth-service 分配给 srs 的 service client |
 
-常用可选变量：`SRS_LISTEN_ADDR`（默认 `:8003`）、`SRS_AUTH_ISSUER`（`auth-service`）、`SRS_AUTH_AUDIENCE`（`retain-the-word`）、`SRS_USER_SERVICE_URL`（默认 `http://127.0.0.1:8002`）、`SRS_WORD_SERVICE_URL`（默认 `http://127.0.0.1:3002`）、`SRS_TRAIN_SERVICE_URL`（默认 `http://127.0.0.1:8005`）、`SRS_TRAIN_TIMEOUT_MS`（300）、`SRS_TRAIN_RETRIES`（1）、`SRS_DEFAULT_TZ`（`Asia/Shanghai`）、`SRS_DEFAULT_DAILY_REMEMBER_LIMIT`（20，每轮任务上限 N：计划项上限，不是已记住数）、`SRS_DEFAULT_HINT_ENABLED`（`true`）、`SRS_DEFAULT_MODEL_KIND`（`universal`）、`SRS_BOOK_SWITCH_RESET_ENABLED`（布尔，默认 `false`；仅控制 `/books/{book_id}/switch` 路由注册和第 2 轮写入，轮次感知的读取/结算始终启用）。端口按 2026-12-16 对齐：auth 8001、user 8002、srs 8003。
+常用可选变量：`SRS_LISTEN_ADDR`（默认 `:8003`）、`SRS_AUTH_ISSUER`（`auth-service`）、`SRS_AUTH_AUDIENCE`（`retain-the-word`）、`SRS_USER_SERVICE_URL`（默认 `http://127.0.0.1:8002`）、`SRS_WORD_SERVICE_URL`（默认 `http://127.0.0.1:3002`）、`SRS_TRAIN_SERVICE_URL`（默认 `http://127.0.0.1:8005`）、`SRS_TRAIN_TIMEOUT_MS`（300）、`SRS_TRAIN_RETRIES`（1）、`SRS_DEFAULT_TZ`（`Asia/Shanghai`）、`SRS_DEFAULT_DAILY_REMEMBER_LIMIT`（20，每轮任务上限 N：计划项上限，不是已记住数）、`SRS_DEFAULT_HINT_ENABLED`（`true`）、`SRS_DEFAULT_MODEL_KIND`（`universal`）、`SRS_BOOK_SWITCH_RESET_ENABLED`（布尔，默认 `false`；仅控制 `/books/{book_id}/switch` 路由注册和第 2 轮写入，轮次感知的读取/结算始终启用）、`SRS_WORD_CHECKLIST_ENABLED`（`false`，新用户词汇清单开关；关闭时 GET 返回 `unavailable`，完成/跳过返回 409）。端口按 2026-12-16 对齐：auth 8001、user 8002、srs 8003。
 
 ```powershell
 cd services/srs-service
@@ -55,6 +55,8 @@ go run ./cmd/srsd
 
 ## 已知边界与未决项
 
+- **新用户词汇清单（PR #120，待评审）默认关闭**：`SRS_WORD_CHECKLIST_ENABLED=false` 时 GET 返回 `state=unavailable`；完成/跳过 409。开启后只对 `user_words`/`study_plans`/`study_attempts` 均无记录的当前书用户开放；样本只读，complete 同事务写 completed 快照与已勾词的 skipped `user_words`（复用秒了 helper），skip 只写 skipped 快照。已完成后精确重放的同一提交返回原快照，不重写之后被逐词恢复的行。恢复接口只删当前用户的 skipped 行，不动 attempts/review_records/计划/清单快照，不依赖 word-service 可用。上线前须按 `db/README.md` 应用 `202612242330__srs__vocab_checklist_states.sql` 并重放 baseline；学习/enter/answer/next/清单/恢复共用同一 per-user advisory 锁。
+
 - **生词本已实现，但不进入复习队列**：`notebook_entries` 已获 owner 批准并建表；公开 list/add/delete 与内部 add 已上线，read 已改走 service token，2026-12-16 网关真实验收 69/69 通过（[docs/05 §1.13](../../docs/05-progress.md)）。按已批准设计 D2/D6，生词本只做收藏，不创建 `user_words` / `review_records` / `daily_draws`，也不调用 train；因此 docs/04 原 P0 判定第 2 条的“加入生词本→次日复习队列”后半段仍未实现、不能算整条通过，需要另行设计验收。
 - **历史降级样本**：旧版本曾在 compute 不可用时写过 S/D 为空的 `review_records`；baseline 没有 `degraded` 列，不能靠 interval 是否相等猜测。统一流程 v3 的 pending 不写 FSRS，结算严格 fail-closed，新写入的记录都是 compute 成功样本。
 
@@ -69,9 +71,13 @@ go run ./cmd/srsd
 | POST | `/books/{book_id}/switch` | 换书并判定是否重开今日计划；仅 `SRS_BOOK_SWITCH_RESET_ENABLED=true` 时注册；默认关闭时该路由 404 |
 | GET | `/today` | 只读今日 `StudyView`；不建计划、不抽词、不改任何表 |
 | POST | `/study/enter` | 建/恢复今日当前计划并返回 `StudyView`；已有当前计划原样返回 |
-| POST | `/study/answer` | 三选一提交：`{word_uid,choice:instant/unknown/known,elapsed_ms,operation_id}`；成功返回最新 `StudyView`，成功即进同词 detail，计完成；正常选择写 pending，最后一条可能触发同事务 compute-batch；`instant` 永久退出不调 compute |
+| POST | `/study/answer` | 三选一提交：`{word_uid,choice:instant/unknown/known,elapsed_ms,operation_id}`；成功返回最新 `StudyView`，成功即进同词 detail，计完成；正常选择写 pending，最后一条可能触发同事务 compute-batch；`instant` 直接跳过并进入秒杀名单（可在名单逐词恢复），不调 compute |
 | POST | `/study/next` | 详情页「下一个」：`{word_uid}`；只接受当前 `phase=detail` 队首，置 done 并前进/closed；永不调 compute |
 | GET | `/quick-known` | 秒杀名单：`page/page_size` 默认 1/20（1–100），返回 `items[{word_id,skipped_at,word:WordRef|null}],page,page_size,total`；word-service 不可用 503/90002 |
+| POST | `/quick-known/{word_id}/restore` | 逐词恢复：无 body；只删除当前用户该词的 skipped `user_words` 行，返回 `{word_id,restored}`；幂等，未跳过/无记录 `restored:false`，不要求 word-service 可用 |
+| GET | `/word-checklist` | 新用户词汇清单（flag 默认关）：`data={state,checklist_version,book_id,items:[{word_id,lemma}],result}`；`state=available|completed|skipped|unavailable`；`available` 为当前书/当前用户重算的非空样本（最多 30）；`completed` 时 `result={checked_word_ids,checked_count,completed_at}`、`items:[]` 且保留提交时的版本/书，`skipped`/`unavailable` 时 `result:null`、`items:[]`；只读；word-service 不可用 503/90002 |
+| POST | `/word-checklist/complete` | 提交 `{checklist_version,book_id,checked_word_ids}`（三字段必填，`checked_word_ids` 可为 `[]`，不可缺失/`null`）；同事务重算样本、写 `completed` 快照与已勾词的秒了行；完全相同的幂等重放返回原快照且不重写之后已被恢复的词；冲突/过期 409/10002，勾选词不在当前样本 400/10001 |
+| POST | `/word-checklist/skip` | `{checklist_version,book_id}`；幂等写 `skipped` 状态、不写 `user_words`；不调用 word-service；完成后/版本或书不符/不满足资格 409/10002 |
 | GET | `/state/{word_id}` | 学习状态；无记录或仅秒了返回 mastery=new（可带 skipped_at） |
 | GET | `/streak` | 当前/最长连续天数与今日是否活跃 |
 | GET/POST/DELETE | `/notebook`、`/notebook/add`、`/notebook/{word_id}` | 生词本：列表+分页/source 过滤、添加/重加（upsert）、软删（幂等），已实现，见 [API.md §6](API.md) |
@@ -97,7 +103,7 @@ service token：
 
 - 没有服务端 `session_id` / `cursor` / `expires_at`；断点就是服务端计划项状态，`current_head` 始终只有一个。
 - 旧 `/draw`、`/session/*`、`/skip/{word_id}` 已退役；`GET /today` 只读，`POST /study/enter` 才建计划。提交带 `operation_id`，重试幂等；状态/幂等冲突返 409/10002，compute 不可用返 503/90002。
-- 统一流程的「秒了」是 `POST /srs/study/answer` 的 `choice=instant`（任何词可用；永久退出、计完成一项、入秒杀名单），不再有旧的新词专属 `POST /study/quick-known`。旧 `/skip/{word_id}` 路由仍旧 404，不复活。旧 `learn-complete` / `grade` / `POST quick-known` 同版退役；新的 `GET /quick-known` 是只读名单。
+- 统一流程的「秒了」是 `POST /srs/study/answer` 的 `choice=instant`（任何词可用；跳过、计完成一项、入秒杀名单，可在名单逐词恢复），不再有旧的新词专属 `POST /study/quick-known`。旧 `/skip/{word_id}` 路由仍旧 404，不复活。旧 `learn-complete` / `grade` / `POST quick-known` 同版退役；新的 `GET /quick-known` 是秒杀名单（只读查询），逐词恢复走 `POST /quick-known/{word_id}/restore`。
 - `/internal/states/{user_id}` 不再是旧的「批量按 ID」端点；批量用 `POST /internal/states/batch`，旧端点仅为兼容保留分页并响应 `deprecated:true`。
 - `/internal/reviews/export` 在旧字段外追加 `state_before/state_after/difficulty_before/difficulty_after/elapsed_days/scheduled_days/model_kind/fsrs_version`；`fsrs_version` 暂为 null（train 返回字符串 `params_version`，映射待定）。
 
@@ -115,5 +121,6 @@ $env:SRS_TEST_DATABASE_URL='postgres://…/svc_srs?sslmode=disable'
 go test ./internal/repo -run TestRepoAgainstRealPostgres -v
 ```
 
-统一学习流程 v3 上线前验证（2026-12-19，本地/临时库；上线后真实网关 E2E 见 [docs/05 §1.24](../../docs/05-progress.md)）：以旧 baseline → `202612190800__srs__unified_study_flow.sql` 回放出的临时 PostgreSQL 库，并另用更新后的 `db/baseline/03-svc_srs.sql` 回放对照；在迁移库上 `go test -json ./... -count=1` → **54 个顶层测试 PASS / 0 SKIP / 0 FAIL**（含子测试共 137 个 pass）。真实库用例覆盖：全计划一批结算（三选一评分与边界）、`instant` 永久退出/名单/计完成/不调 compute、末答结算失败整条回滚与同 op 重试、午夜 sweeper 只结已完成子批与零完成不调、按 plan 时区到期、跨日 enter 先结算并建新计划、review 批送入已存 FSRS、跨时区切日不重抽 pending、状态/streak/导出/生词本回归。它不验证 JWT/JWKS 或 user/word 的跨服务部署连通性。
+统一学习流程 v3 上线前验证（2026-12-19，本地/临时库；上线后真实网关 E2E 见 [docs/05 §1.24](../../docs/05-progress.md)）：以旧 baseline → `202612190800__srs__unified_study_flow.sql` 回放出的临时 PostgreSQL 库，并另用更新后的 `db/baseline/03-svc_srs.sql` 回放对照；在迁移库上 `go test -json ./... -count=1` → **54 个顶层测试 PASS / 0 SKIP / 0 FAIL**（含子测试共 137 个 pass）。真实库用例覆盖：全计划一批结算（三选一评分与边界）、`instant` 跳过/入秒杀名单（可逐词恢复）/计完成/不调 compute、末答结算失败整条回滚与同 op 重试、午夜 sweeper 只结已完成子批与零完成不调、按 plan 时区到期、跨日 enter 先结算并建新计划、review 批送入已存 FSRS、跨时区切日不重抽 pending、状态/streak/导出/生词本回归。它不验证 JWT/JWKS 或 user/word 的跨服务部署连通性。
+新用户词汇清单与逐词恢复验证（2026-12-24，临时 PostgreSQL 19 集群）：以当前 `db/baseline/03-svc_srs.sql` 回放 → 11 张表、owner `svc_srs`；以旧 baseline 回放后应用 `db/migrations/202612242330__srs__vocab_checklist_states.sql` → 11 张表；两库 `vocab_checklist_states` 的列/约束查询结果一致。以 baseline 库为 `SRS_TEST_DATABASE_URL` 运行 `go test -json ./... -count=1`：**77 个顶层测试 PASS / 0 SKIP / 0 FAIL（含子测试共 211 pass）**、6 个测试包 ok，`go vet ./...` 与 `go build ./...` 通过。新增用例覆盖：分池确定性/不补位/空 lemma、缺 band 与越界 band（0/4/-1，只接受 1..3）剔除；available/unavailable 矩阵与老用户；complete/skip/恢复幂等与 409；版本/换书/样本外校验；故障注入整事务回滚；跨用户隔离；恢复不依赖 word-service、恢复后重放原 complete 不重写；complete 与 enter 的并发竞争、restore 使用同一 per-user advisory 锁的阻塞验证。
 历史验证：v2 学习流程（2026-12-17）无测试库 **40 PASS / 4 SKIP / 0 FAIL**，迁移临时库 **44 PASS / 0 SKIP / 0 FAIL**；秒了增量（2026-12-18，未部署）无测试库 **40 PASS / 8 SKIP / 0 FAIL**，迁移临时库 **48 PASS / 0 SKIP / 0 FAIL**（所有历史数字均来自当时的旧流程代码与测试；v3 已退役旧三 POST）。

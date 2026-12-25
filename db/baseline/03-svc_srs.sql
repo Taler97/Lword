@@ -4,6 +4,7 @@
 -- 说明：v2 重建后的空库；5 张表（books / daily_draws / notebook_entries / review_records / user_words），无 fsrs_params，无数据
 -- 2026-12-16：按迁移 202612161540__srs__add_notebook_entries.sql 追加 notebook_entries（owner 批准，B-19）
 -- 2026-12-19：按迁移 202612190800__srs__unified_study_flow.sql 统一学习流程 v3（owner 批准，B-23）
+-- 2026-12-24：按迁移 202612242330__srs__vocab_checklist_states.sql 追加 vocab_checklist_states（owner 2026-12-24 批准，#111）
 -- 用法：psql -d svc_srs -f 03-svc_srs.sql
 -- 规则：本文件是基线快照。任何 DDL 变更都要同时新增 db/migrations/ 脚本，
 --       不允许只改库不同步本文件。
@@ -515,3 +516,18 @@ CREATE TRIGGER trg_study_plans_updated BEFORE UPDATE ON public.study_plans
     FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 CREATE TRIGGER trg_study_plan_items_updated BEFORE UPDATE ON public.study_plan_items
     FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+CREATE TABLE public.vocab_checklist_states (
+    user_id bigint NOT NULL,
+    checklist_version character varying(32) NOT NULL,
+    state character varying(12) NOT NULL,
+    book_uid character varying(32) NOT NULL,
+    checked_word_ids text[] DEFAULT '{}'::text[] NOT NULL,
+    completed_at timestamp with time zone,
+    skipped_at timestamp with time zone,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT vocab_checklist_states_pkey PRIMARY KEY (user_id),
+    CONSTRAINT vocab_checklist_states_state_check CHECK (((state)::text = ANY ((ARRAY['completed'::character varying, 'skipped'::character varying])::text[]))),
+    CONSTRAINT vocab_checklist_states_state_timestamps_check CHECK ((((state)::text = 'completed'::text) AND (completed_at IS NOT NULL) AND (skipped_at IS NULL)) OR (((state)::text = 'skipped'::text) AND (completed_at IS NULL) AND (skipped_at IS NOT NULL) AND (cardinality(checked_word_ids) = 0)))
+);
+ALTER TABLE public.vocab_checklist_states OWNER TO svc_srs;
