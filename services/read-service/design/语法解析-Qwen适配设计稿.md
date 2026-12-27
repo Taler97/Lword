@@ -1,6 +1,6 @@
 # read-service 语法解析 Qwen 适配设计稿
 
-> 状态：已合并（PR #99），并已实现、部署与真实千问验收（PR #100；见[进度 §1.29](../../../docs/05-progress.md)）。本文保留设计时点内容。
+> 状态：已合并（PR #99），并已实现、部署与真实千问验收（PR #100；见[进度 §1.29](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#129-阅读语法-parse-qwen38-flash-上线与真实千问验收2026-12-21已部署)）。本文保留设计时点内容。
 >
 > 依据：[02 API 契约](../../../docs/02-api-contract.md)、[22 阅读画布与语法拆分实施设计稿](../../../docs/22-阅读画布与语法拆分实施设计稿.md)、2026-12-21 B 机对真实千问接口的探测。代码基线：`origin/main` `121446c`。
 

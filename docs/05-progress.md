@@ -1,6 +1,6 @@
 # 进度看板
 
-> 最后更新：2026-12-24 ｜ 维护：A / B 两人共同
+> 最后更新：2026-12-27 ｜ 维护：A / B 两人共同
 >
 > **只记未完成的事。** 完成或上线后就从这里删掉；结果和验收证据留在对应的 PR、README 和 Git 历史。接口字段以 [02-api-contract.md](02-api-contract.md) 为准。
 >
@@ -10,29 +10,29 @@
 
 | 事项 | 线 | 状态 / 下一步 |
 |---|---|---|
-| 生词本接入学习闭环 | A | 设计 PR #113 已合并（[设计稿](31-生词本接入学习闭环设计稿.md)）；后端实现 PR #122 已提交待评审，前端文案另仓 PR #4 已提交待评审，均未合并/部署；收藏自动进入后续新计划的新词优先候选（到期复习先排，单次最多 N/2；今天已生成计划不改，不保证次日），无 DDL。 |
-| 换书后同日重置今日计划 | A | PR #109 设计已合并；实现 PR #121 已合并（`study_plans.round_no/superseded_at`、单当前计划约束、轮次感知读取/跨轮结算、`POST /books/{book_id}/switch` 默认关的开关、测试与文档）；migration 未应用，待按设计稿 §2.10 维护窗口或 expand/contract 发布；开 flag 前还须单独完成设计稿 §2.9 的已认证用户级限流。 |
+| 生词本接入学习闭环 | A | 设计 PR #113 已合并（[设计稿](31-生词本接入学习闭环设计稿.md)）；后端实现 PR #122 已合并（2026-12-25），尚未部署；前端文案另仓 PR #4 待评审。部署后，收藏自动进入后续新建计划的新词优先候选（到期复习先排，单次最多 N/2；今天已生成计划不改，不保证次日），无 DDL。 |
+| 换书后同日重置今日计划 | A | PR #109 设计已合并；实现 PR #121 已合并（`study_plans.round_no/superseded_at`、单当前计划约束、轮次感知读取/跨轮结算、`POST /books/{book_id}/switch` 默认关的开关、测试与文档）；migration 未应用，待按设计稿 §2.10 维护窗口或 expand/contract 发布；开 flag 前还须单独完成设计稿 §2.9 的已认证用户级限流；前端另仓 PR #6 待评审。 |
 | read-service grammar-v3 后端 | B | PR #103 已合并，未部署；线上仍是 grammar-v2。 |
 | word-service 学习入口频段轻量读取 | B | PR #94/#95 已合并，未见部署记录，不视为已上线。 |
 | monitor-service | A | 设计 PR #108 已合并；代码和 DDL 未开始，DDL 须 owner 明确同意（B-24）。 |
 | stats-service P1/P2 | A | P1 forecast 未实现；reading / model effect 缺可信数据源（B-16）。 |
 | 离线 trainer 集成与部署 | A | PR #115 已合并，仅完成开发机合成验证；真实 SRS / train-service 联调、模型导入与部署未做，B 机不跑训练；公式镜像路线见 B-26。 |
 | 迁移工具 | 双方 | 🟡 仍以手写 SQL + 定期 squash 为主；Alembic / goose / node-pg-migrate 尚未接入。 |
-| 邮箱验证码注册上线 | A | PR #116 已合并，未部署（auth_email_codes migration、网关限流、后端配置）；前端另仓 PR #3 待评审；真实 Resend 收件与生产验收未做。 |
-| 新用户词汇清单测试 | A | 后端 PR #120 已实现待评审（owner 2026-12-24 明确批准数据层；新增 `vocab_checklist_states` 迁移 `202612242330__srs__vocab_checklist_states.sql`，提供 `/srs/word-checklist*` 与 `/srs/quick-known/{word_id}/restore`；`SRS_WORD_CHECKLIST_ENABLED` 默认关；迁移未部署）；前端配套在独立仓库另提 PR，待评审。 |
-| 手机端 Reader 纯阅读与手势 | B | PR #110 设计已合并（docs/29 §2.7），未实现。 |
-| 对外品牌改名 Lword | 双方 | owner 已定方向；[设计稿](32-对外品牌改名-Lword.md) 待评审，未实施；前端不动，GitHub 仓库名由 owner 改。 |
+| 邮箱验证码注册上线 | A | PR #116 已合并，未部署（auth_email_codes migration、网关限流、后端配置）；前端另仓 PR #3 已合并；真实 Resend 收件与生产验收未做。 |
+| 新用户词汇清单测试 | A | 设计 PR #111 已合并；后端实现 PR #120 已合并（2026-12-25），尚未部署（owner 2026-12-24 明确批准数据层；新增 `vocab_checklist_states` 迁移 `202612242330__srs__vocab_checklist_states.sql`，提供 `/srs/word-checklist*` 与 `/srs/quick-known/{word_id}/restore`；`SRS_WORD_CHECKLIST_ENABLED` 默认关；迁移未部署）；前端配套另仓 PR #5 待评审。 |
+| 手机端 Reader 纯阅读与手势 | B | PR #110 设计已合并（docs/29 §2.7），未实现；相关今日学习首页与手机端阅读/词汇体验重做见前端另仓 PR #7（待评审）。 |
+| 对外品牌改名 Lword | 双方 | owner 已定方向；[设计稿](32-对外品牌改名-Lword.md) 已随设计 PR #119 合并（2026-12-24），尚未实施；前端不动，GitHub 仓库已改名为 Lword。 |
 
-## 2. 待评审 PR
+## 2. 未合并 PR
 
-截至 2026-12-24，均未合入 main：
+截至 2026-12-27，后端无待评审 PR；以下为独立前端仓库待评审 PR：
 
 | PR | 内容 | 状态 |
 |---|---|---|
-| #122 | 生词本自动进入后续新建计划的新词优先候选（后端实现） | OPEN，待评审 |
 | 前端 #4 | 生词本收藏优先新计划文案与提示 | OPEN，待评审 |
-| 前端 #2 | Reader SPA 迁入独立前端仓库 `reader/` | OPEN，待评审 |
-| 前端 #3 | 接入 Resend 邮箱验证码注册 | OPEN，待评审 |
+| 前端 #5 | 接入新用户词汇清单与秒杀逐词恢复 | OPEN，待评审 |
+| 前端 #6 | 接入换书重置与今日一轮确认 UI | OPEN，待评审 |
+| 前端 #7 | 重做今日学习首页和手机端阅读与词汇体验 | OPEN，待评审 |
 
 ## 3. 阻塞项
 

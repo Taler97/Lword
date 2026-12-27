@@ -1,12 +1,12 @@
 # srs-service v2 重写设计稿
 
-> 状态：**设计已合并；Go 实现 PR #58 已合并并于 2026-12-16 在 B 机部署**。本文保留设计时的依据与提案；实际实现、最终契约与已知限制以 [README](../README.md)、[API](../API.md)、[进度看板 §1.8](../../../docs/05-progress.md) 为准。文中“草案/待评审/尚未落地/双读”等是设计时状态；user-service 已按 owner 决定直接切换并清理旧列（[user-service v2 设计稿](../../user-service/design/user-service-v2重写设计稿.md)）。
+> 状态：**设计已合并；Go 实现 PR #58 已合并并于 2026-12-16 在 B 机部署**。本文保留设计时的依据与提案；实际实现、最终契约与已知限制以 [README](../README.md)、[API](../API.md)、[进度看板 §1.8](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#18-user-service--srs-service-v2-部署与上线验证2026-12-16) 为准。文中“草案/待评审/尚未落地/双读”等是设计时状态；user-service 已按 owner 决定直接切换并清理旧列（[user-service v2 设计稿](../../user-service/design/user-service-v2重写设计稿.md)）。
 >
 > 依据：[服务重写设计稿模板](../../../docs/_模板-服务重写设计稿.md)、[v2 跨库改造](../../../docs/15-v2-跨库改造.md)、[数据库设计 v2](../../../docs/14-数据库设计v2.md)、[API 契约](../../../docs/02-api-contract.md)、[SRS 决策与接口增补](../../../docs/08-srs-决策与接口增补.md)、[前端接口冻结清单](../../../docs/09-前端接口冻结清单.md)。文中的新表、新路径、新字段是设计时提案；已生效口径以 [docs/02](../../../docs/02-api-contract.md) 和 [SRS API](../API.md) 为准。
 >
 > **本轮实现口径（2026-12-16）**：测试不用 mock，跨服务直接连真实运行的服务；当前没有用户学习数据，先不验证数据迁移和真实学习数据。优先保证各服务间连通、让前端可联调；完整行为与故障矩阵仍按 §6 后续补齐。
 >
-> **2026-12-16 生词本增量（已获批准并实现）**：本文关于生词本扩展表/Q3/Q4 的提案已收敛为独立 [srs-notebook-设计稿](srs-notebook-设计稿.md)（D1–D9、DDL、公开/内部接口、验收、rollback）。owner 已批准，`notebook_entries` 已建表，4 条路由上线，read 已改 service-token internal add；真实网关验收 69/69 见 [docs/05 §1.13](../../../docs/05-progress.md)。本段之前的设计时提案和“待评审/未批/未定”等状态均作历史；现行边界（D2/D6：只收藏、不进入复习队列）以独立设计稿/README/API 为准。
+> **2026-12-16 生词本增量（已获批准并实现）**：本文关于生词本扩展表/Q3/Q4 的提案已收敛为独立 [srs-notebook-设计稿](srs-notebook-设计稿.md)（D1–D9、DDL、公开/内部接口、验收、rollback）。owner 已批准，`notebook_entries` 已建表，4 条路由上线，read 已改 service-token internal add；真实网关验收 69/69 见 [docs/05 §1.13](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)。本段之前的设计时提案和“待评审/未批/未定”等状态均作历史；现行边界（D2/D6：只收藏、不进入复习队列）以独立设计稿/README/API 为准。
 
 ## 0. 元信息
 
@@ -197,7 +197,7 @@
   2. user-service 能读/写 `current_book_uid`（已于 2026-12-16 实现并直接切换，旧列已删除），并通过用户 token 接受 `/users/me/settings`；srs 内部读设置的路径按当前完整前缀 `/users/internal/settings/{user_id}` 对齐，不能直读其库。
   3. word-service 内部批量接口返回频段（及可选 rank）；在它落地前新词 draw 不能宣称完成。read-service 改调新的内部生词本入口并去掉旧头/用户模拟。
   4. train-service 的管理/服务鉴权已可用，compute 契约与数值版本是否提供确定。
-- **切换步骤（2026-12-16 已部署）**：设计时的前置要求是 word/train 就绪且迁移审批完成；owner 当日要求先部署已合并的 user/srs v2 做真实链路，因此实际顺序为：真库/真 auth 测试 → 部署 Go `srsd` 并启动 systemd `srs-service.service`（回环 8003）→ 网关把 `/srs/*` 指向新服务 → 经网关跑真实 auth token 选书/设置回读 smoke → 删除旧 Python。只有 Go 是写者，**不双写、不双读用户请求**。后续 word-service / train-service 已上线，主链路真实验收入 [docs/05 §1.9](../../../docs/05-progress.md)（除生词本 501 外通过）；生词本扩展表未获批未建。回滚窗口内保留上一 Go 版本或备份，不接受旧 Python 再写 v2。
+- **切换步骤（2026-12-16 已部署）**：设计时的前置要求是 word/train 就绪且迁移审批完成；owner 当日要求先部署已合并的 user/srs v2 做真实链路，因此实际顺序为：真库/真 auth 测试 → 部署 Go `srsd` 并启动 systemd `srs-service.service`（回环 8003）→ 网关把 `/srs/*` 指向新服务 → 经网关跑真实 auth token 选书/设置回读 smoke → 删除旧 Python。只有 Go 是写者，**不双写、不双读用户请求**。后续 word-service / train-service 已上线，主链路真实验收入 [docs/05 §1.9](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#19-wordreadtrain-上线与四服务真实链路验收2026-12-16)（除生词本 501 外通过）；生词本扩展表未获批未建。回滚窗口内保留上一 Go 版本或备份，不接受旧 Python 再写 v2。
 - **旧表/旧列**：v2 基线已不含 v1 六类表；新代码不得重建或引用。实现 PR 要删旧 repo/SQL 与 fixtures 中的旧表引用；旧 Python 实现已于 2026-12-16 部署切换后删除；旧会话的兼容层不保留“兼容 v1 表”的分支。旧 `current_book_id` 已由 user-service 直接切换的 migration 删除（2026-12-16），不归 srs。
 - **回滚**：见下节。任何数据快照/导出不得提交到仓库；执行环境凭据不写进文档/日志。
 
@@ -244,7 +244,7 @@
 | 已存数据 | v2 库目前无旧学习数据迁移（执行前复核）；已有新数据不回填、不覆盖；新增表从空开始；旧 Python 已删除，不可作为回滚写者 |
 | 文档 | §3.8 全部；进度看板 B-10/B-11/B-12 关闭证据 |
 | 依赖 / 配置 | 保留 Go/chi/pgx/sqlc；移除自签/旁路/fake env；新增 JWKS/issuer/aud/service client secret 等 env；服务账户/scope 运维配置 |
-| 部署 | 2026-12-16 已部署 B 机 systemd `srs-service.service`：回环 `127.0.0.1:8003`，网关 `/srs/*`，内部路径网关 403/30001；只保留 Go 一个写入者。word/train 后续已上线；当时全链路验收除生词本 501 之外通过（[docs/05 §1.9](../../../docs/05-progress.md)）；生词本现已按独立设计实现并经真实网关验收 69/69（[docs/05 §1.13](../../../docs/05-progress.md)） |
+| 部署 | 2026-12-16 已部署 B 机 systemd `srs-service.service`：回环 `127.0.0.1:8003`，网关 `/srs/*`，内部路径网关 403/30001；只保留 Go 一个写入者。word/train 后续已上线；当时全链路验收除生词本 501 之外通过（[docs/05 §1.9](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#19-wordreadtrain-上线与四服务真实链路验收2026-12-16)）；生词本现已按独立设计实现并经真实网关验收 69/69（[docs/05 §1.13](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)） |
 
 ## 5. 回滚方式
 

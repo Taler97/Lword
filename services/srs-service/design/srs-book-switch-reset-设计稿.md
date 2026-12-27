@@ -1,6 +1,6 @@
 # srs-service 换书重置今日计划设计稿
 
-> 状态：待评审。方向已由 owner 于 2026-12-23 同意；本 PR 只提交设计稿，不写代码、migration、baseline 或 seed。
+> 状态：设计 PR #109 已合并（2026-12-24）；实现 PR #121 已合并（2026-12-25）；migration 尚未应用、尚未部署。方向已由 owner 于 2026-12-23 同意；正文中的“待评审”为设计期表述。
 >
 > 依据：[PRD](../../../docs/00-PRD.md)、[API 契约](../../../docs/02-api-contract.md)、[数据库 schema](../../../docs/03-db-schema.md)、[统一学习流程设计稿](../../../docs/26-统一学习流程设计稿.md)、[srs-service API](../API.md)、[进度看板](../../../docs/05-progress.md)。
 
@@ -12,7 +12,7 @@
 | 作者 | lead |
 | 日期 | 2026-12-23 |
 | 范围 | `srs-service`（`study_plans`、学习入口/动作及公开契约）；沿用 user-service 现有 `current_book_uid` 写入，不改 user-service；前端需接新入口并加确认 |
-| 状态 | 待评审；owner 已同意产品方向，具体设计等待评审 |
+| 状态 | 设计 PR #109 已合并；实现 PR #121 已合并（2026-12-25）；migration 未应用、未部署 |
 | 依据基线 | `origin/main` `cf8224d` |
 
 ## 1. 要解决什么问题

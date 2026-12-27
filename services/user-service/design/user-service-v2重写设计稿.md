@@ -26,7 +26,7 @@
 - **清理已执行**：经临时库回放后，[202612160930__user__drop_v1_legacy.sql](../../../db/migrations/202612160930__user__drop_v1_legacy.sql) 与 [01-svc_user.sql](../../../db/baseline/01-svc_user.sql) 已落盘并在 B 机应用。`svc_user` 仅余 0 行 `user_settings`；旧 `users`、`current_book_id`、旧 FK 已删除。
 - **验证**：`go vet ./...`、`go test ./... -count=1` 通过（12 个无外部依赖测试 + 2 个 opt-in 真 PostgreSQL 集成测试；其中 HTTP 集成用真实 auth-service token）。SRS 用真实用户 token 改 `current_book_uid` 后，用 service token 内部读回；SRS 默认端口/URL 已修正并有 config 单测。临时库与测试进程已清理。
 - **清理旧实现**：Python `app/`、`tests/`、`pyproject.toml` 已删除；旧引用改为历史说明或删除。
-- **已部署（2026-12-16）**：v2 Go 以 systemd `user-service.service` 运行在 B 机回环 `127.0.0.1:8002`，网关 `/users/*` 已切换；真实 auth-service 用户 token smoke 与清理见 [docs/05 §1.8](../../../docs/05-progress.md)。后续 word-service / train-service 已上线，主链路真实链路验收见 [docs/05 §1.9](../../../docs/05-progress.md)（当时生词本 501 仍阻断；其后已于 2026-12-16 实现并通过 69/69 真实网关验收，见 [docs/05 §1.13](../../../docs/05-progress.md)）。
+- **已部署（2026-12-16）**：v2 Go 以 systemd `user-service.service` 运行在 B 机回环 `127.0.0.1:8002`，网关 `/users/*` 已切换；真实 auth-service 用户 token smoke 与清理见 [docs/05 §1.8](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#18-user-service--srs-service-v2-部署与上线验证2026-12-16)。后续 word-service / train-service 已上线，主链路真实链路验收见 [docs/05 §1.9](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#19-wordreadtrain-上线与四服务真实链路验收2026-12-16)（当时生词本 501 仍阻断；其后已于 2026-12-16 实现并通过 69/69 真实网关验收，见 [docs/05 §1.13](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)）。
 
 ## RFC 摘要
 
@@ -86,7 +86,7 @@ services/user-service/
 - **配置（已落地）**：`USER_DATABASE_URL`（必填，只通过环境注入）；`USER_AUTH_JWKS_URL`（必填，指向 auth-service 的 `/auth/.well-known/jwks.json`，裸 JWKS）；`USER_LISTEN_ADDR`（默认 `:8002`，保留旧端口）；`USER_AUTH_ISSUER`（默认 `auth-service`）、`USER_AUTH_AUDIENCE`（默认 `retain-the-word`）。测试专用 `USER_TEST_DATABASE_URL` 只读测试配置。生产不提供默认数据库或签名密钥。
 - **删除的旧配置**：`USER_JWT_SECRET`、`USER_TOKEN_TTL_HOURS`、`USER_INTERNAL_TOKEN`、`USER_INSECURE_DEV_AUTH`、`USER_DEFAULT_DAILY_NEW_WORDS` 都不进入新实现；默认每日新词数由表默认值/初始插入值决定（20），不再用可漂移的进程默认覆盖。日志级别可继续用运行配置，但不是接口契约。
 - **端口/地址统一（已修正）**：auth-service 8001，user-service 8002，SRS 默认 8003。本实现已把 SRS 的 `SRS_LISTEN_ADDR` 由 `:8002` 改为 `:8003`、`SRS_USER_SERVICE_URL` 改为 `http://127.0.0.1:8002`，并将 `SRS_WORD_SERVICE_URL` 对齐 3002、`SRS_TRAIN_SERVICE_URL` 对齐 8005；`internal/config/config_test.go` 覆盖默认值与覆盖值。没有把内网主机名写进仓库。
-- **迁移与部署**：DDL 走仓库 `db/migrations` + `db/baseline`，不在启动时自动改库。2026-12-16 已完成临时库回放、备份并在只读审计后将清理 migration 应用到现库；同日已部署 B 机 systemd `user-service.service`（回环 `127.0.0.1:8002`），网关 `/users/*` 流量已切换，Go 是唯一写者。真实 PostgreSQL/auth/SRS smoke 已通过，见 [docs/05 §1.8](../../../docs/05-progress.md)。
+- **迁移与部署**：DDL 走仓库 `db/migrations` + `db/baseline`，不在启动时自动改库。2026-12-16 已完成临时库回放、备份并在只读审计后将清理 migration 应用到现库；同日已部署 B 机 systemd `user-service.service`（回环 `127.0.0.1:8002`），网关 `/users/*` 流量已切换，Go 是唯一写者。真实 PostgreSQL/auth/SRS smoke 已通过，见 [docs/05 §1.8](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#18-user-service--srs-service-v2-部署与上线验证2026-12-16)。
 
 **鉴权与错误约定（按 auth 契约细化）**
 
@@ -194,7 +194,7 @@ services/user-service/
 - **owner 已确认（2026-12-16）：当前没有真实用户，不做迁移/稳定等待，直接切换到 Go，切完清理旧结构。** 设计合并后按批准流程执行：不迁移 `svc_user.users → svc_auth.accounts`，不做双读，不保留旧 Python 兼容窗口；现有装载数据视为可丢弃的本地测试占位。清理 migration 与 baseline 已落盘并在临时库回放、备份后应用于现库，证据见 §0.1。
 - **只读审计（2026-12-16）**：`svc_user.users=1`（`id=1`、`user_uid=u_local` 占位）、`user_settings=1`（`user_id=1`；`current_book_id=NULL`；`current_book_uid=b_cet4`；`daily_new_words=20`；其余默认；`created_at=updated_at=2026-12-14 17:01:22.685466`）、`svc_auth.accounts=0`；`b_cet4` 在 `svc_srs.books` 存在；`needs_remap=0`。`docs/15-v2-跨库改造.md:69` 的“用户/设置 0 行”过期，实际与 [docs/16](../../../docs/16-数据装载决策.md) 的 1/1 一致。
 - **目标终态**：`svc_user` 只保留 `user_settings` 一张表，列为 `id,user_id,daily_new_words,auto_popup_discern,hint_enabled,fsrs_model_kind,created_at,updated_at,current_book_uid`，保留 `user_settings_pkey`、`uk_user_settings_user`、两个 CHECK、identity 序列和 `trg_user_settings_updated`；**删除** `user_settings_user_id_fkey`、`current_book_id`、旧 `users` 表（其 `users_id_seq`、`users_pkey`、`uk_email`、`uk_user_uid`、`trg_users_updated` 随表删除）。清空占位 `user_settings` 行并把 `user_settings_id_seq` 重置为 1，使切换后为 0 行空表，由新用户首次读写懒建；`current_book_uid` 的注释删去“稳定后再删”字样。
-- **一个获批的切换 migration（已执行，2026-12-16）**：[202612160930__user__drop_v1_legacy.sql](../../../db/migrations/202612160930__user__drop_v1_legacy.sql) 在同一 PR 配套更新 [db/baseline/01-svc_user.sql](../../../db/baseline/01-svc_user.sql)。先做空库 baseline → 旧 baseline + migration → 最终 baseline 回放与快照恢复验证，再停旧写流量、可恢复快照并核对审计值，应用迁移：删 FK、清占位 `user_settings` 行并重置 identity、删 `current_book_id`、`DROP TABLE public.users`、更新 `current_book_uid` 注释。在 [docs/05 §1.7/§3](../../../docs/05-progress.md) 已登记 owner 2026-12-16 的明确同意与执行证据。迁移正文如下（已执行，保留为记录）：
+- **一个获批的切换 migration（已执行，2026-12-16）**：[202612160930__user__drop_v1_legacy.sql](../../../db/migrations/202612160930__user__drop_v1_legacy.sql) 在同一 PR 配套更新 [db/baseline/01-svc_user.sql](../../../db/baseline/01-svc_user.sql)。先做空库 baseline → 旧 baseline + migration → 最终 baseline 回放与快照恢复验证，再停旧写流量、可恢复快照并核对审计值，应用迁移：删 FK、清占位 `user_settings` 行并重置 identity、删 `current_book_id`、`DROP TABLE public.users`、更新 `current_book_uid` 注释。在 [docs/05 §1.7](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#17-user-service-v2-对齐与旧结构清理2026-12-16)/[§3](../../../docs/05-progress.md#3-阻塞项) 已登记 owner 2026-12-16 的明确同意与执行证据。迁移正文如下（已执行，保留为记录）：
 
 ```sql
 ALTER TABLE public.user_settings
@@ -206,8 +206,8 @@ DROP TABLE public.users;
 COMMENT ON COLUMN public.user_settings.current_book_uid IS '当前词书对外 ID；对应 svc_srs.books.book_uid';
 ```
 
-- **切换顺序与当前状态**：设计合并 → 2026-12-16 Go 实现、真库/真 auth 测试 → owner 批准 → migration + baseline + 临时库回放 → 备份并应用清理 → 临时环境以真实 auth token/SRS 做选书/内部读回 smoke → owner 指示部署 → B 机 systemd `user-service.service` 上线、网关 `/users/*` 切换 → 经网关验证真实用户 token 读写/400/401/403 负例与 `/readyz`，然后清理临时数据。旧 Python 代码（`app/`、`tests/`、`pyproject.toml`）已删除并不再作为回退。后续 word-service / train-service 已上线，四服务真实链路验收见 [docs/05 §1.9](../../../docs/05-progress.md)（当时 7/8，生词本 501 阻断；其后生词本已实现并另行验收，见 [docs/05 §1.13](../../../docs/05-progress.md)）。**不双写**；无账号迁移、无旧数据 ETL、无稳定等待。部署证据见 [docs/05 §1.8](../../../docs/05-progress.md)。
-- **上线门槛**：清理 migration 已回放并应用；SRS 默认端口/URL 已修正并有单测；真实 auth-service 签发/验签与 SRS 客户端 `users:settings:read` 已在临时环境 smoke 中验过。部署已完成；真实链路验收见 [docs/05 §1.9](../../../docs/05-progress.md)（当时生词本 501 仍阻断；其后已于 2026-12-16 实现并通过 69/69 真实网关验收，见 [docs/05 §1.13](../../../docs/05-progress.md)）；旧 `current_book_id` 审计已通过（needs_remap=0），不再把账号迁移或稳定期当门槛。
+- **切换顺序与当前状态**：设计合并 → 2026-12-16 Go 实现、真库/真 auth 测试 → owner 批准 → migration + baseline + 临时库回放 → 备份并应用清理 → 临时环境以真实 auth token/SRS 做选书/内部读回 smoke → owner 指示部署 → B 机 systemd `user-service.service` 上线、网关 `/users/*` 切换 → 经网关验证真实用户 token 读写/400/401/403 负例与 `/readyz`，然后清理临时数据。旧 Python 代码（`app/`、`tests/`、`pyproject.toml`）已删除并不再作为回退。后续 word-service / train-service 已上线，四服务真实链路验收见 [docs/05 §1.9](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#19-wordreadtrain-上线与四服务真实链路验收2026-12-16)（当时 7/8，生词本 501 阻断；其后生词本已实现并另行验收，见 [docs/05 §1.13](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)）。**不双写**；无账号迁移、无旧数据 ETL、无稳定等待。部署证据见 [docs/05 §1.8](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#18-user-service--srs-service-v2-部署与上线验证2026-12-16)。
+- **上线门槛**：清理 migration 已回放并应用；SRS 默认端口/URL 已修正并有单测；真实 auth-service 签发/验签与 SRS 客户端 `users:settings:read` 已在临时环境 smoke 中验过。部署已完成；真实链路验收见 [docs/05 §1.9](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#19-wordreadtrain-上线与四服务真实链路验收2026-12-16)（当时生词本 501 仍阻断；其后已于 2026-12-16 实现并通过 69/69 真实网关验收，见 [docs/05 §1.13](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)）；旧 `current_book_id` 审计已通过（needs_remap=0），不再把账号迁移或稳定期当门槛。
 
 ### 3.7 测试迁移
 
@@ -252,7 +252,7 @@ COMMENT ON COLUMN public.user_settings.current_book_uid IS '当前词书对外 I
 | 已存数据 | 只读审计只有可丢弃占位（`users=1`、`user_settings=1`、`accounts=0`；`current_book_id` 全 NULL，唯一 `current_book_uid=b_cet4` 有效）；不迁移账号、不 ETL、不双写；清理后 `user_settings` 为 0 行，`b_cet4` 仍属 `svc_srs.books`，不在此清理范围。 |
 | 文档 | 见 §3.8 全清单，重点是 02/03/05/09 与 OpenAPI；discovery/reference 里旧的 endpoint 示例要同步。 |
 | 依赖 / 配置 | 新加 JWKS URL/issuer/audience 与 DB URL；删 JWT 密钥、旧内部 token/env 默认；SRS 错默认地址/端口要修，auth 需要已分配 users:settings:read scope。 |
-| 部署 | 2026-12-16 已 backup + 获批 migration + B 机 systemd `user-service.service`（回环 8002，网关 `/users/*`），Go 是唯一写者；`/readyz` 实际检查 DB，EdDSA JWKS 来自 auth-service。word/train 后续已上线；主链路真实链路验收除当时生词本 501 阻断外通过（[docs/05 §1.9](../../../docs/05-progress.md)）；生词本后续已实现并验收（[docs/05 §1.13](../../../docs/05-progress.md)）。 |
+| 部署 | 2026-12-16 已 backup + 获批 migration + B 机 systemd `user-service.service`（回环 8002，网关 `/users/*`），Go 是唯一写者；`/readyz` 实际检查 DB，EdDSA JWKS 来自 auth-service。word/train 后续已上线；主链路真实链路验收除当时生词本 501 阻断外通过（[docs/05 §1.9](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#19-wordreadtrain-上线与四服务真实链路验收2026-12-16)）；生词本后续已实现并验收（[docs/05 §1.13](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)）。 |
 
 ---
 
@@ -299,4 +299,4 @@ COMMENT ON COLUMN public.user_settings.current_book_uid IS '当前词书对外 I
 - [x] 0–7 节齐全，回滚路径不空；旧→新映射、兼容矩阵、行为差异、测试迁移、数据读写矩阵齐全。
 - [x] 影响面覆盖 auth、SRS、前端、数据、部署和文档；所有 DDL 均已按 owner 确认、登记、回放、备份后执行。
 - [x] 未复制口令/密钥/公网 IP/主机名；只写环境变量名与 gitignored 路径示例。
-- [x] 相对链接已检查；owner 2026-12-16 的 Q1–Q5 决定均已记录；user-service v2 已部署（[docs/05 §1.8](../../../docs/05-progress.md)），没有把四服务完整验收写成已完成。
+- [x] 相对链接已检查；owner 2026-12-16 的 Q1–Q5 决定均已记录；user-service v2 已部署（[docs/05 §1.8](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#18-user-service--srs-service-v2-部署与上线验证2026-12-16)），没有把四服务完整验收写成已完成。

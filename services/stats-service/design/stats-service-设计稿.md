@@ -1,6 +1,6 @@
 # stats-service 设计稿：只读统计与契约对齐
 
-> 状态：**已实现并部署**（2026-12-16；作者 lead；设计稿由 PR #63 合入，随后按稿另起实现 PR）。本设计阶段的文档 PR 未写实现、migration 或基线；实现、部署与真实验收记录见 [进度看板 §1.10](../../../docs/05-progress.md) 与 [服务 README](../README.md)。
+> 状态：**已实现并部署**（2026-12-16；作者 lead；设计稿由 PR #63 合入，随后按稿另起实现 PR）。本设计阶段的文档 PR 未写实现、migration 或基线；实现、部署与真实验收记录见 [进度看板 §1.10](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#110-stats-service-p0-实现上线与真实数据验收2026-12-16) 与 [服务 README](../README.md)。
 > 以下 §0–§5 是设计依据与实施边界。文中「当前事实／待评审／未实现／未来」是设计时点（基线 `0875a00`）的叙述；后续以本状态和 §1.10 为准。
 >
 > 依据：[API 契约](../../../docs/02-api-contract.md)、[数据库 schema](../../../docs/03-db-schema.md)、[进度看板](../../../docs/05-progress.md)、[PRD](../../../docs/00-PRD.md)、[SRS 决策与接口增补](../../../docs/08-srs-决策与接口增补.md)、[v2 跨库改造](../../../docs/15-v2-跨库改造.md)、[服务 README](../README.md)、[SRS API](../../srs-service/API.md)。
@@ -31,7 +31,7 @@
 
 | 项 | 现状 | 后果 |
 |---|---|---|
-| 代码 | 设计时点 `services/stats-service` 只有 [README](../README.md)，未开工；2026-12-16 已实现并部署 P0（[§1.10](../../../docs/05-progress.md)） | 设计时点没有可替换的现有口径 |
+| 代码 | 设计时点 `services/stats-service` 只有 [README](../README.md)，未开工；2026-12-16 已实现并部署 P0（[§1.10](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#110-stats-service-p0-实现上线与真实数据验收2026-12-16)） | 设计时点没有可替换的现有口径 |
 | API | [docs/02 §7](../../../docs/02-api-contract.md) 只有路径表，没有字段；`/today` 是 P0 最低清单唯一统计项 | 路径能写进客户端，具体 JSON 无法联调 |
 | DB | [06-svc_stats.sql](../../../db/baseline/06-svc_stats.sql) 只有 `daily_snapshots`，B 机 `svc_stats` 0 行；`review_forecast`/`model_effect_comparison` 只有标题，从未建表 | 不能假定有现成可读表 |
 | 上游 | SRS 已部署，`reviews/export` 与 `states/batch` 可用；`states/{user_id}` 是 deprecated | 只能用非废弃内部接口取数 |
@@ -185,7 +185,7 @@ Query：`days` 可选整数，默认 30，范围 1–365；非整数、0、负�
 | 表 / 列 | **P0：无 DDL**。不改 `db/baseline/06-svc_stats.sql`，不新增 migration。已存在的 `daily_snapshots` 保持 0 行：本 P0 不读不写、不把它当缓存。`review_forecast` / `model_effect_comparison` 仍不建表（无列、无索引、无约束）。 |
 | 账号键 | stats 只用 access token 数字 `sub`（auth 账户 id）作过滤键；不是 `svc_user.users.id`（该表已在 PR #60 删除），没有跨库 FK；下游一样传数字 user_id。修正 [docs/15 §6](../../../docs/15-v2-跨库改造.md) 的过时说明。 |
 | 接口 | 新增 [docs/02 §7](../../../docs/02-api-contract.md) 的字段级契约：2 个 P0 GET、1 个 P1 forecast 保留；reading/model effect 明确不冻结字段、不交付。客户端现在只有 `/srs/today`、`/srs/books` 临时汇总；stats 上线前不要切换。既有其他服务契约不变。 |
-| stats-service 内部 | 已实现并部署（Python 3.12 + FastAPI + asyncpg）；P0 仅读 SRS；client `stats-service` 的 scope 为 `srs:reviews:export`、`srs:states:read`，不引入新 scope；监听 `127.0.0.1:8004`、网关 `/stats/*`。部署与验收见 [§1.10](../../../docs/05-progress.md)。 |
+| stats-service 内部 | 已实现并部署（Python 3.12 + FastAPI + asyncpg）；P0 仅读 SRS；client `stats-service` 的 scope 为 `srs:reviews:export`、`srs:states:read`，不引入新 scope；监听 `127.0.0.1:8004`、网关 `/stats/*`。部署与验收见 [§1.10](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#110-stats-service-p0-实现上线与真实数据验收2026-12-16)。 |
 | 上游 SRS / read / train | **不改**现有接口和行为、不加 scope/列。read 需要额外埋点和内部聚合属于后续独立设计，不在本稿。 |
 | 已存数据 | 0 行可迁移；不迁移、不回填、无需备份操作。`daily_snapshots` 的旧列不是权威口径。 |
 | 文档 | 本设计稿、stats README、docs02 §7、docs03 §6、docs15 §6、docs05 对应状态/待决策项；其他服务文档不改。 |
@@ -218,7 +218,7 @@ Query：`days` 可选整数，默认 30，范围 1–365；非整数、0、负�
 
 ### 5.2 已实现 P0（2026-12-16 验证）
 
-状态：已实现并部署；自动化测试 109 passed，真实链路证据见 [docs/05 §1.10](../../../docs/05-progress.md)。下表是本稿的验收边界，实现按此验证。
+状态：已实现并部署；自动化测试 109 passed，真实链路证据见 [docs/05 §1.10](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#110-stats-service-p0-实现上线与真实数据验收2026-12-16)。下表是本稿的验收边界，实现按此验证。
 
 | 检查项 | 标准 | 怎么验 |
 |---|---|---|
