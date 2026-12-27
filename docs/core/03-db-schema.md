@@ -2,11 +2,11 @@
 
 > 7 个服务 = 7 个独立库。无跨库外键、无跨库 JOIN。服务间数据关联靠 `user_id` / `word_id` 等业务 ID，通过接口传递。
 >
-> 身份域以本文 §1 为准（`svc_auth` + `svc_user`）；词/学习/阅读/统计域以本文对应各节、[db/baseline/](../db/baseline/) 与 [db/migrations/](../db/migrations/) 为准。[14-数据库设计v2.md](historyDesign/14-数据库设计v2.md)、[15-v2-跨库改造.md](historyDesign/15-v2-跨库改造.md) 已标为历史设计稿，仅供追溯；冲突时以本文和实际 baseline/migration 为准。
+> 身份域以本文 §1 为准（`svc_auth` + `svc_user`）；词/学习/阅读/统计域以本文对应各节、[db/baseline/](../../db/baseline/) 与 [db/migrations/](../../db/migrations/) 为准。[14-数据库设计v2.md](../historyDesign/14-数据库设计v2.md)、[15-v2-跨库改造.md](../historyDesign/15-v2-跨库改造.md) 已标为历史设计稿，仅供追溯；冲突时以本文和实际 baseline/migration 为准。
 
 ## 0. 全局约定
 
-- 以下为通用设计约定，**不是对现有每张表的逐列断言**；具体列、主键与索引以各节 DDL 和 [db/baseline/](../db/baseline/) 为准。
+- 以下为通用设计约定，**不是对现有每张表的逐列断言**；具体列、主键与索引以各节 DDL 和 [db/baseline/](../../db/baseline/) 为准。
 - 内部主键以各节为准（多为 `bigint` identity）；对外只暴露带前缀的字符串 ID（如 `w_00000042`、`b_…`、`u_…`），防枚举。
 - 并非所有表都有 `created_at`/`updated_at`（例如 `svc_srs.notebook_entries` 用 `added_at`/`removed_at`）；新表在各自小节列明。
 - 软删除只在显式声明处使用（通常是可空 `removed_at`/`deleted_at`）；不要假定所有表都有软删列。
@@ -39,7 +39,7 @@
 
 ### 1.2 svc_auth.auth_email_codes（邮箱验证码注册，2026-12-24）
 
-每个归一化邮箱一行，保存最近一次验证码的哈希与发送限流状态；消费或作废后保留该行，以维持小时窗口计数。见 [邮箱验证码注册设计](../services/auth-service/design/邮箱验证码注册设计.md) 与 [migration](../db/migrations/202612241630__auth__email_codes.sql)。
+每个归一化邮箱一行，保存最近一次验证码的哈希与发送限流状态；消费或作废后保留该行，以维持小时窗口计数。见 [邮箱验证码注册设计](../../services/auth-service/design/邮箱验证码注册设计.md) 与 [migration](../../db/migrations/202612241630__auth__email_codes.sql)。
 
 | 列 | 类型 | 说明 |
 |---|---|---|
@@ -203,14 +203,14 @@ CHECK：跳过时 `fsrs_state` 与 `next_review_at` 必为空；有 `fsrs_state`
 - `study_plans`：`id`、`plan_uid uuid` 唯一、`user_id`、`local_date`、`timezone text`、`book_uid`、`planned_n CHECK 5–50`、`round_no smallint NOT NULL DEFAULT 1 CHECK 1–2`、`superseded_at timestamptz NULL`、`created_at/updated_at`（UTC 语义）；唯一 `(user_id, local_date, round_no)`，部分唯一索引 `study_plans_one_active_user_date_idx (user_id, local_date) WHERE superseded_at IS NULL` 保证每个用户每个当地日只有一个当前计划；CHECK `round_no = 1 OR superseded_at IS NULL` 禁止归档第 2 轮。`round_no=1` 由 `study/enter` 正常建立，换书重开只能由 `/switch` 建一个 `round_no=2` 并在同一事务设置旧轮 `superseded_at`；同一 `local_date` 最多两轮，旧轮及其 items/attempts/FSRS 记录不删。当前计划=当天 `superseded_at IS NULL` 的行；到期结算按用户跨全部轮次查 pending。`planned_n` 是该轮建立时的 N 快照（第 2 轮用当前设置 clamp 值），候选不足时 `total_items` 可小于 N。**统一流程起已删除 `initial_review_count`/`initial_new_count` 两列及其 CHECK**；计划是否完成由全部 items 的 `state=done` 推导，无 `closed` 列。
 - `study_plan_items`：`id`、`plan_id FK study_plans`、`word_uid`、`state`（仅 `waiting_answer` / `showing_detail` / `done`）、`queue_rank &gt;0`、`created_at/updated_at`；唯一 `(plan_id, word_uid)`、`(plan_id, queue_rank)`；`study_plan_items_state_check` 只许三值，**`kind` 列已删，两个 kind 约束不复存在**。索引 `idx_spi_plan_queue (plan_id, queue_rank)`、`idx_spi_plan_state (plan_id, state)`。队首是未完成项里 `queue_rank` 最小者；`answer` 置 `showing_detail`（仍同队首），`next` 置 `done` 并推进，`queue_rank` 固定不回队尾。旧五态经 migration 映射：waiting_review/waiting_learn/waiting_recall→waiting_answer，done_remembered/done_not_remembered→done；旧行不删，没有旧 `showing_detail`。
 - `study_attempts`：`id`、`user_id`、`plan_id FK`、`word_uid`、`stage`（review/first_recall/learn/quick_known）、`rating` 可空、`choice varchar(8) 可空`（instant/unknown/known）、`elapsed_ms integer 可空`（0..10000）、`operation_id uuid`、`created_at`、`review_record_id bigint FK review_records` 可空；唯一 `(user_id, operation_id)`；索引 `idx_sa_user_time (user_id, created_at, id)`、`idx_sa_plan (plan_id, id)`、`idx_sa_pending (plan_id, created_at, id) WHERE choice IN ('unknown','known') AND review_record_id IS NULL`。每个已接受 answer 一条：instant → stage quick_known/rating NULL/choice instant/review_record_id NULL；普通 → stage review 或 first_recall 的 `choice/elapsed` 派生 rating（unknown=again；known &lt;2000 easy、2000–4999 good、5000–9999 hard、10000 easy），先 pending（review_record_id NULL），批成功后才回填。旧 attempts 的 `choice/elapsed_ms` 都为 NULL（不回溯）。
-- `study_attempts_stage_check` 含四个 stage；`study_attempts_stage_rating_check` 现为 learn/quick_known 只准 NULL、review 四档、**first_recall 四档含 easy**。`study_attempts_choice_check`：NULL 或 instant/unknown/known；`study_attempts_choice_elapsed_check`：choice 与 elapsed_ms 同 NULL 或同非 NULL；`study_attempts_elapsed_ms_check`：NULL 或 0..10000；`study_attempts_choice_rating_check` 强制 instant→quick_known+rating NULL、unknown→again、known 的时间阈值映射（见 [docs/26 D2/D3](26-统一学习流程设计稿.md)）。`idx_sa_pending` 只索引统一流程正常待结 attempt，排除 instant 与旧 review again 空 record 行。旧 `skipped_at`/quick_known 历史保留；`user_words.skipped_at` 非 NULL 的词不进入候选，只有用户调用 `POST /srs/quick-known/{word_id}/restore` 删除该 skipped 行后才回到未学候选（历史 attempts 保留，不复活旧 FSRS）。
-migration 链：[202612172230__srs__study_plans.sql](../db/migrations/202612172230__srs__study_plans.sql)（v2 三表）→ [202612182115__srs__quick_known.sql](../db/migrations/202612182115__srs__quick_known.sql)（quick_known stage）→ **[202612190800__srs__unified_study_flow.sql](../db/migrations/202612190800__srs__unified_study_flow.sql)**（统一流程 v3，2026-12-19 已上线，PR #92 / 47b0233，见 [05 §1.24](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#124-统一学习流程-v3-上线与验收2026-12-19已部署)）→ [202612191330__srs__quick_known_stage_check.sql](../db/migrations/202612191330__srs__quick_known_stage_check.sql)（2026-12-19 上线后回补：v2→v3 直切漏了 #89 的 stage_check，生产 13:21 热修四值 CHECK，此文件待 PR 合并，无数据列改动）→ [202612242220__srs__book_switch_rounds.sql](../db/migrations/202612242220__srs__book_switch_rounds.sql)（2026-12-24，换书重开：给 `study_plans` 加 `round_no/superseded_at`、删旧 `(user_id, local_date)` 唯一约束、换为 `(user_id, local_date, round_no)` 唯一 + 单当前计划部分唯一索引与两个 CHECK；见 [srs 换书设计稿 §2.6/§2.10](../services/srs-service/design/srs-book-switch-reset-设计稿.md)）→ [202612242330__srs__vocab_checklist_states.sql](../db/migrations/202612242330__srs__vocab_checklist_states.sql)（新用户词汇清单状态表，2026-12-24，见 §3.8）。202612190800 在同一个事务中先建两张回滚快照表再改表：`public.srs_unified_20261219_item_backup(id, state, kind)`（旧 item 五态/kind）与 `public.srs_unified_20261219_plan_backup(id, initial_review_count, initial_new_count)`（旧 plan 计数），都是同库同属主 `svc_srs`，无 FK，**只供 [docs/26 §4](26-统一学习流程设计稿.md) 场景 A 回滚恢复，运行时绝不读写**。基线 [03-svc_srs.sql](../db/baseline/03-svc_srs.sql) 同步为 **11 张表 = 9 张业务表 + 2 张回滚快照表**（2026-12-24 加入 `vocab_checklist_states`）；旧表/行都不删。上线前验证了“旧 baseline → 202612190800 → 新 baseline”与临时库回放，B 机已应用（见 [05 §1.24](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#124-统一学习流程-v3-上线与验收2026-12-19已部署)）。
+- `study_attempts_stage_check` 含四个 stage；`study_attempts_stage_rating_check` 现为 learn/quick_known 只准 NULL、review 四档、**first_recall 四档含 easy**。`study_attempts_choice_check`：NULL 或 instant/unknown/known；`study_attempts_choice_elapsed_check`：choice 与 elapsed_ms 同 NULL 或同非 NULL；`study_attempts_elapsed_ms_check`：NULL 或 0..10000；`study_attempts_choice_rating_check` 强制 instant→quick_known+rating NULL、unknown→again、known 的时间阈值映射（见 [docs/design/26 D2/D3](../design/26-统一学习流程设计稿.md)）。`idx_sa_pending` 只索引统一流程正常待结 attempt，排除 instant 与旧 review again 空 record 行。旧 `skipped_at`/quick_known 历史保留；`user_words.skipped_at` 非 NULL 的词不进入候选，只有用户调用 `POST /srs/quick-known/{word_id}/restore` 删除该 skipped 行后才回到未学候选（历史 attempts 保留，不复活旧 FSRS）。
+migration 链：[202612172230__srs__study_plans.sql](../../db/migrations/202612172230__srs__study_plans.sql)（v2 三表）→ [202612182115__srs__quick_known.sql](../../db/migrations/202612182115__srs__quick_known.sql)（quick_known stage）→ **[202612190800__srs__unified_study_flow.sql](../../db/migrations/202612190800__srs__unified_study_flow.sql)**（统一流程 v3，2026-12-19 已上线，PR #92 / 47b0233，见 [05 §1.24](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#124-统一学习流程-v3-上线与验收2026-12-19已部署)）→ [202612191330__srs__quick_known_stage_check.sql](../../db/migrations/202612191330__srs__quick_known_stage_check.sql)（2026-12-19 上线后回补：v2→v3 直切漏了 #89 的 stage_check，生产 13:21 热修四值 CHECK，此文件待 PR 合并，无数据列改动）→ [202612242220__srs__book_switch_rounds.sql](../../db/migrations/202612242220__srs__book_switch_rounds.sql)（2026-12-24，换书重开：给 `study_plans` 加 `round_no/superseded_at`、删旧 `(user_id, local_date)` 唯一约束、换为 `(user_id, local_date, round_no)` 唯一 + 单当前计划部分唯一索引与两个 CHECK；见 [srs 换书设计稿 §2.6/§2.10](../../services/srs-service/design/srs-book-switch-reset-设计稿.md)）→ [202612242330__srs__vocab_checklist_states.sql](../../db/migrations/202612242330__srs__vocab_checklist_states.sql)（新用户词汇清单状态表，2026-12-24，见 §3.8）。202612190800 在同一个事务中先建两张回滚快照表再改表：`public.srs_unified_20261219_item_backup(id, state, kind)`（旧 item 五态/kind）与 `public.srs_unified_20261219_plan_backup(id, initial_review_count, initial_new_count)`（旧 plan 计数），都是同库同属主 `svc_srs`，无 FK，**只供 [docs/design/26 §4](../design/26-统一学习流程设计稿.md) 场景 A 回滚恢复，运行时绝不读写**。基线 [03-svc_srs.sql](../../db/baseline/03-svc_srs.sql) 同步为 **11 张表 = 9 张业务表 + 2 张回滚快照表**（2026-12-24 加入 `vocab_checklist_states`）；旧表/行都不删。上线前验证了“旧 baseline → 202612190800 → 新 baseline”与临时库回放，B 机已应用（见 [05 §1.24](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#124-统一学习流程-v3-上线与验收2026-12-19已部署)）。
 
 > `202612242220` 删除旧唯一约束会让仍依赖 `ON CONFLICT(user_id, local_date)` 的旧 srs 二进制建计划失败；`SRS_BOOK_SWITCH_RESET_ENABLED=off` 只关闭 `/switch` 和新轮写入，**不能**替代发布兼容。必须按设计稿 §2.10：维护窗口停止旧写进程→执行 DDL→部署 round-aware 服务（flag off）→冒烟 `join`/`today`/`study/enter`→前端上线后开 flag；或按 expand（只加列/CHECK、部署 round-aware flag off）→ contract（确认旧实例退出后才删旧约束/建新约束）分两步。开关关闭时当前计划的轮次感知读取仍工作。
 
 ### 3.7 notebook_entries（v2 生词本扩展表，已建表并部署）
 
-> **当前状态（2026-12-16）**：owner 批准 [srs 生词本设计稿](historyDesign/services/srs-service/design/srs-notebook-设计稿.md) §2.2 后已实现。migration [202612161540__srs__add_notebook_entries.sql](../db/migrations/202612161540__srs__add_notebook_entries.sql) 与 [svc_srs baseline](../db/baseline/03-svc_srs.sql) 同步（2026-12-17 学习流程三表加入后为 8 张表；2026-12-19 统一流程加入 2 张回滚快照后为 10 张表；2026-12-24 加入 `vocab_checklist_states` 后为 11 张表，见 §3.5、§3.8；统一流程 v3 已于 2026-12-19 上线，见 [docs/05 §1.24](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#124-统一学习流程-v3-上线与验收2026-12-19已部署)）。B 机已迁移生词本，4 条生词本路由可用（[docs/05 §1.13](https://github.com/Taler97/retain-the-word/blob/cf8224d0c2447faf5354a6f0fc1cde70eb62062a/docs/05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)）。原 §3.7 的 v1 `word_id bigint` / `uk_user_word_active` 已作废。
+> **当前状态（2026-12-16）**：owner 批准 [srs 生词本设计稿](../historyDesign/services/srs-service/design/srs-notebook-设计稿.md) §2.2 后已实现。migration [202612161540__srs__add_notebook_entries.sql](../../db/migrations/202612161540__srs__add_notebook_entries.sql) 与 [svc_srs baseline](../../db/baseline/03-svc_srs.sql) 同步（2026-12-17 学习流程三表加入后为 8 张表；2026-12-19 统一流程加入 2 张回滚快照后为 10 张表；2026-12-24 加入 `vocab_checklist_states` 后为 11 张表，见 §3.5、§3.8；统一流程 v3 已于 2026-12-19 上线，见 [docs/core/05 §1.24](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#124-统一学习流程-v3-上线与验收2026-12-19已部署)）。B 机已迁移生词本，4 条生词本路由可用（[docs/core/05 §1.13](https://github.com/Taler97/retain-the-word/blob/cf8224d0c2447faf5354a6f0fc1cde70eb62062a/docs/05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)）。原 §3.7 的 v1 `word_id bigint` / `uk_user_word_active` 已作废。
 
 | 列 | 类型 | 说明 |
 |---|---|---|
@@ -227,7 +227,7 @@ migration 链：[202612172230__srs__study_plans.sql](../db/migrations/2026121722
 
 ### 3.8 vocab_checklist_states（新用户词汇清单，每用户至多一行，2026-12-24）
 
-[设计稿 §2.4](30-新用户词汇清单测试设计稿.md) 批准的表；owner 2026-12-24 明确同意数据层改动并授权实现。migration [202612242330__srs__vocab_checklist_states.sql](../db/migrations/202612242330__srs__vocab_checklist_states.sql) 与 [svc_srs baseline](../db/baseline/03-svc_srs.sql) 同步；不改任何旧表结构，恢复复用 `user_words`，无额外表。属主 `svc_srs`，无跨库 FK。
+[设计稿 §2.4](../design/30-新用户词汇清单测试设计稿.md) 批准的表；owner 2026-12-24 明确同意数据层改动并授权实现。migration [202612242330__srs__vocab_checklist_states.sql](../../db/migrations/202612242330__srs__vocab_checklist_states.sql) 与 [svc_srs baseline](../../db/baseline/03-svc_srs.sql) 同步；不改任何旧表结构，恢复复用 `user_words`，无额外表。属主 `svc_srs`，无跨库 FK。
 
 | 列 | 类型 | 说明 |
 |---|---|---|
@@ -249,7 +249,7 @@ migration 链：[202612172230__srs__study_plans.sql](../db/migrations/2026121722
 ## 4. svc_train（训练中心库）
 
 ### 4.1 fsrs_params_universal（P0，预置一套通用参数）
-配置表：`param_set jsonb`（FSRS 权重数组 + desired_retention 等，见 [seeds/01](../seeds/01_fsrs_params_universal.sql)）、`version`、`enabled_at`。
+配置表：`param_set jsonb`（FSRS 权重数组 + desired_retention 等，见 [seeds/01](../../seeds/01_fsrs_params_universal.sql)）、`version`、`enabled_at`。
 
 **参数是数据，不是代码常量**。换参数集 = 插入 `version + 1` 的新行，不覆盖旧行；`enabled_at` 即生效时间。
 权威源与写者规则见 [07-fsrs-architecture.md](07-fsrs-architecture.md) §4。
@@ -277,7 +277,7 @@ migration 链：[202612172230__srs__study_plans.sql](../db/migrations/2026121722
 | created_at / updated_at | timestamp | |
 
 > **已知缺口（B-9）**：缺 `training_task_id` 和 `algorithm_version`。当前只能靠 `trained_at` 与 `training_tasks` 的时间近似匹配，无法精确回答"这版模型来自哪次训练"。
-> 补列需要一次 migration，见 [db/README.md](../db/README.md)。
+> 补列需要一次 migration，见 [db/README.md](../../db/README.md)。
 
 ---
 
@@ -351,23 +351,23 @@ article_id, user_id, started_at, finished_at, lookup_count, new_word_rate_snapsh
 
 ## 6. svc_stats（统计服务库）
 
-> 2026-12-16 设计已合并（[stats-service 设计稿](historyDesign/services/stats-service/design/stats-service-设计稿.md)）并已实现部署 P0。**P0 仅实时聚合，不读写 `svc_stats` 表，无 DDL/migration/baseline 变更**。下面 §6.1 是现存 baseline 的真实字段，不支撑当前 P0 API 口径，不得按旧注释写入。
+> 2026-12-16 设计已合并（[stats-service 设计稿](../historyDesign/services/stats-service/design/stats-service-设计稿.md)）并已实现部署 P0。**P0 仅实时聚合，不读写 `svc_stats` 表，无 DDL/migration/baseline 变更**。下面 §6.1 是现存 baseline 的真实字段，不支撑当前 P0 API 口径，不得按旧注释写入。
 
 ### 6.1 daily_snapshots（已建，预留；P0 不读不写）
 
-实际存在（[06-svc_stats.sql](../db/baseline/06-svc_stats.sql)）：`id bigint identity PK`、`user_id bigint NOT NULL`、`snapshot_date date NOT NULL`、`new_learned integer NOT NULL DEFAULT 0`、`reviewed_count integer NOT NULL DEFAULT 0`、`correct_rate numeric(5,4) NULL`（CHECK 0..1）、`study_minutes integer NOT NULL DEFAULT 0`、`streak_days integer NOT NULL DEFAULT 0`、`reading_count integer NOT NULL DEFAULT 0`、`avg_new_word_rate numeric(6,4) NULL`（CHECK 0..1）、`created_at timestamp without time zone NOT NULL DEFAULT now()`。唯一索引 `uk_user_date (user_id, snapshot_date)`；无 `timezone`、无 `updated_at`。
+实际存在（[06-svc_stats.sql](../../db/baseline/06-svc_stats.sql)）：`id bigint identity PK`、`user_id bigint NOT NULL`、`snapshot_date date NOT NULL`、`new_learned integer NOT NULL DEFAULT 0`、`reviewed_count integer NOT NULL DEFAULT 0`、`correct_rate numeric(5,4) NULL`（CHECK 0..1）、`study_minutes integer NOT NULL DEFAULT 0`、`streak_days integer NOT NULL DEFAULT 0`、`reading_count integer NOT NULL DEFAULT 0`、`avg_new_word_rate numeric(6,4) NULL`（CHECK 0..1）、`created_at timestamp without time zone NOT NULL DEFAULT now()`。唯一索引 `uk_user_date (user_id, snapshot_date)`；无 `timezone`、无 `updated_at`。
 
-- **P0 决定**：stats 只按 [docs/02 §7](02-api-contract.md#7-stats-service前缀-stats) 实时从 SRS 内部接口聚合，既不 SELECT 也不 INSERT/UPDATE `daily_snapshots`；B 机该表保持 0 行。自有 DB 仅用于 `/readyz` 的 `SELECT 1`。
+- **P0 决定**：stats 只按 [docs/core/02 §7](02-api-contract.md#7-stats-service前缀-stats) 实时从 SRS 内部接口聚合，既不 SELECT 也不 INSERT/UPDATE `daily_snapshots`；B 机该表保持 0 行。自有 DB 仅用于 `/readyz` 的 `SELECT 1`。
 - **为什么不能直接写**：`(user_id,snapshot_date)` 没有时区键，和前端 `X-User-TZ` 的本地日界矛盾；`study_minutes`、`reading_count`、`avg_new_word_rate` 无可信数据源，`DEFAULT 0 NOT NULL` 会把未测量写成 0；`correct_rate` 原注释没定义分母且与 API 已定口径未绑定；`created_at` 也不是重算时间。
 - **将来**：真的有缓存需求且有数据源时，另写数据层 design（明确是否加 `timezone`/`updated_at`、改唯一键、如何淘汰/回填），附 migration 与可执行回滚并经 owner 同意与临时库回放后才动。不要先写这张空表再说。
 
 ### 6.2 review_forecast（P1，不建表）
 
-P1 `/stats/review/forecast` 从 SRS `states/batch` 当前 `next_review_at` 实时分 7 个本地日桶；不落表，无列、索引、migration。字段契约见 docs/02 §7.4。
+P1 `/stats/review/forecast` 从 SRS `states/batch` 当前 `next_review_at` 实时分 7 个本地日桶；不落表，无列、索引、migration。字段契约见 docs/core/02 §7.4。
 
 ### 6.3 model_effect_comparison（P2，无表无契约）
 
-原 docs/02 只留路径，当前 baseline 不建。SRS export 缺 `degraded` 标识、`fsrs_version` 恒 null、个性化模型未启用；等上游补齐后再设计，先不写空聚合。
+原 docs/core/02 只留路径，当前 baseline 不建。SRS export 缺 `degraded` 标识、`fsrs_version` 恒 null、个性化模型未启用；等上游补齐后再设计，先不写空聚合。
 
 **库边界**：`svc_stats.user_id` 语义是 auth 账户访问 token 中的数字 `sub`，只是其内部 bigint 键，不是 `svc_user.users.id`（该表已删除），不建跨库 FK。stats 不跨库直连其他服务，取数只经 HTTP。
 
@@ -376,7 +376,7 @@ P1 `/stats/review/forecast` 从 SRS `states/batch` 当前 `next_review_at` 实�
 ## 7. P0 表清单
 
 - 身份域：`svc_auth`：`accounts`、`auth_email_codes`、`auth_sessions`、`service_clients`；`svc_user`：`user_settings`
-- 其余服务：以 v2 设计（[14-数据库设计v2.md](historyDesign/14-数据库设计v2.md)、[15-v2-跨库改造.md](historyDesign/15-v2-跨库改造.md)）与各服务 baseline 为准
+- 其余服务：以 v2 设计（[14-数据库设计v2.md](../historyDesign/14-数据库设计v2.md)、[15-v2-跨库改造.md](../historyDesign/15-v2-跨库改造.md)）与各服务 baseline 为准
 
 ## 8. 索引性能注意事项
 

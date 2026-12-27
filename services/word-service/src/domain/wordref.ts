@@ -12,7 +12,7 @@ export type WordRef = {
 
 /**
  * pos / gloss_zh 由 senses[0]（已按 no 升序）派生：
- * words 表没有 pos / gloss_zh 列（v2 决策，见 docs/14 §5），不能另外存一份。
+ * words 表没有 pos / gloss_zh 列（v2 决策，见 docs/historyDesign/14 §5），不能另外存一份。
  * senses 为空时返回 null，不打 500。
  */
 export function deriveWordRef(input: {

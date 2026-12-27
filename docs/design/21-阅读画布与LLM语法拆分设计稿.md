@@ -1,9 +1,9 @@
 # 21 · 阅读画布与 LLM 语法拆分设计稿
 
 > 状态：**设计 PR #73 已合并（2026-12-17）**。后续阅读页重设计见 [29](29-阅读页重设计-单图拆句与点词即查.md)。原文（2026-12-17 阅读画布 / 语法拆分讨论）如下，设计时“待评审”等措辞为历史：三层画布模型、LLM 语法拆分的**数据怎么传、怎么存、长什么样**，以及**用户怎么用**。
-> 相关：[PRD](00-PRD.md) §4.4–4.5、[接口契约](02-api-contract.md) §6.5（现有画布）、[数据库设计](03-db-schema.md) §5.2。
+> 相关：[PRD](../core/00-PRD.md) §4.4–4.5、[接口契约](../core/02-api-contract.md) §6.5（现有画布）、[数据库设计](../core/03-db-schema.md) §5.2。
 >
-> **本稿改掉三处旧说法**：PRD §4.5 的「按句触发、句子成分树」→「按选区（整句或整段）触发、扁平标签」；「结果按句缓存」→「按文本内容 + 解析版本缓存，并按用户 × 文章保存」；[接口契约](02-api-contract.md) §6.8 的 `POST .../sentences/{idx}/parse` 占位与 `sentence_parse_cache` 不再沿用。评审通过后再同步这些文档。
+> **本稿改掉三处旧说法**：PRD §4.5 的「按句触发、句子成分树」→「按选区（整句或整段）触发、扁平标签」；「结果按句缓存」→「按文本内容 + 解析版本缓存，并按用户 × 文章保存」；[接口契约](../core/02-api-contract.md) §6.8 的 `POST .../sentences/{idx}/parse` 占位与 `sentence_parse_cache` 不再沿用。评审通过后再同步这些文档。
 
 > **仓库更正（2026-12-23）**：Reader SPA 位于独立前端仓库 [retain-the-word-frontend 的 reader/](https://github.com/Taler97/retain-the-word-frontend/tree/main/reader)，不在本后端仓库。原稿写于 2026-12-17 的「仓库当前没有前端源码」只指当时查看的后端仓库；实现从一开始就应放独立前端仓库的 `reader/`。
 
@@ -20,7 +20,7 @@
 
 ## 1. 要解决什么问题
 
-- 阅读画布 P0 已有用户标注：[接口契约](02-api-contract.md) §6.5 的 `user_article_canvases` 按「用户 × 文章」整包保存 `annotations.items`，带 `canvas_version` 乐观锁。
+- 阅读画布 P0 已有用户标注：[接口契约](../core/02-api-contract.md) §6.5 的 `user_article_canvases` 按「用户 × 文章」整包保存 `annotations.items`，带 `canvas_version` 乐观锁。
 - LLM 语法拆分目前只有占位：`POST /read/articles/{article_uid}/sentences/{idx}/parse` 和 `sentence_parse_cache(article_id, sentence_idx)`，尚未实现。它假设「按文章里的句子编号解析」，和用户要的「选中一段文本 → 前端把文本发后端 → 后端单次调用 LLM → 前端渲染」不是一条链路。
 - 两者生命周期不同：用户标注由用户反复改、存画布、参与乐观锁；LLM 标注是派生结果，只读，要能按文章保留。混进同一个 `annotations.items` 会共用 2000 条 / 256KB 上限，画布保存或 409 时要连 LLM 层一起传，用户也可能误删 AI 标签。
 - 第一版只要「每段词、短句或从句一个标签 + 字符起止」的扁平结果和中文翻译；**不要**成分树、不要层级、不要短语。
@@ -287,7 +287,7 @@ POST /read/articles/{article_uid}/grammar/parse
 | 权限 / 隐私 | 现有用户 token 鉴权；发给模型的只有选中的 `text`；cache 不存 user_id，用户 L2 存 user_id + article_id。不输出 bigint 自增 ID |
 | 测试 | `read-service` 新增单测和契约测试；前端新增 Vitest / Testing Library 组件测试，以及 Playwright 的选区、缩放、保存流程 |
 
-实施前的硬前置：按 AGENTS §2，数据层改动须先在 `docs/05-progress.md` §3 登记、取得明确同意后，才出 migration + baseline 并做临时库回放。本稿只是设计文档，不包含这些改动。
+实施前的硬前置：按 AGENTS §2，数据层改动须先在 `docs/core/05-progress.md` §3 登记、取得明确同意后，才出 migration + baseline 并做临时库回放。本稿只是设计文档，不包含这些改动。
 
 ## 4. 回滚方式
 

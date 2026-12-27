@@ -1,6 +1,6 @@
 # db · 数据库基线
 
-7 个服务 = 7 个独立库，一服务一角色，**无跨库访问**。`svc_auth`（账号/会话/service client）已于 2026-12-15 建库/建表并补齐 `baseline/07-svc_auth.sql`（表设计见 [docs/03-db-schema.md](../docs/03-db-schema.md) §1）。
+7 个服务 = 7 个独立库，一服务一角色，**无跨库访问**。`svc_auth`（账号/会话/service client）已于 2026-12-15 建库/建表并补齐 `baseline/07-svc_auth.sql`（表设计见 [docs/core/03-db-schema.md](../docs/core/03-db-schema.md) §1）。
 
 ## 目录
 
@@ -31,7 +31,7 @@ db/
 | [`02_word_freq_band.sql`](../seeds/02_word_freq_band.sql) | svc_word | 6000 词的 `freq_band` 按真实词频重切 50/35/15（3000/2100/900），幂等；由 [`build_word_bands.py`](../seeds/build_word_bands.py) 生成 |
 | [`load_read_articles.sql`](../seeds/load_read_articles.sql) | svc_read | 55 篇 Project Gutenberg 公版阅读文章（4 个级别），含 `author` / `source_url` / `license`；由 [`build_read_articles.py`](../seeds/build_read_articles.py) 生成，按 `article_uid` upsert |
 
-分档口径见 [PRD 3.2](../docs/00-PRD.md)：高频前 50%、中频 50–85%、低频 85–100%。
+分档口径见 [PRD 3.2](../docs/core/00-PRD.md)：高频前 50%、中频 50–85%、低频 85–100%。
 排名取自 ECDICT 的 `bnc` 字段（MIT 协议），生成器可重跑，SQL 只改 `freq_band` 一列，
 不动词集，因此 `word_uid`、`word_inflections`、学习记录都不受影响。
 

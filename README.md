@@ -110,4 +110,4 @@
 
 ---
 
-开发者与贡献者：工程说明、文档索引与协作方式见 [docs/工程README.md](docs/工程README.md)。
+开发者与贡献者：工程说明、文档索引与协作方式见 [docs/README.md](docs/README.md)。

@@ -1,7 +1,7 @@
 # word-service API 文档
 
 > 给**调用方**看的：从哪儿取、传什么、拿回什么。不涉及内部怎么算。
-> 字段以本文件为准（与代码同步）；跨服务字段的权威口径仍是 [docs/02-api-contract.md](../../docs/02-api-contract.md) §3，两者冲突时以契约为准、以 issue 报告。
+> 字段以本文件为准（与代码同步）；跨服务字段的权威口径仍是 [docs/core/02-api-contract.md](../../docs/core/02-api-contract.md) §3，两者冲突时以契约为准、以 issue 报告。
 
 - 版本：P0（2026-12-15 实现，随 PR #52 合并进 `main`）
 - 前缀：`/words`；默认端口 `3002`（`PORT` 可改）
@@ -36,7 +36,7 @@ curl -s "http://127.0.0.1:3002/words/internal/normalize?form=running" \
 
 - 头：`Authorization: Bearer <token>`，缺失/格式错 → `401` + `20001`
 - 用错 token 类型 → `403` + `30001`；service token 缺 scope → `403` + `30001`（消息 `missing scope word:internal:read`）
-- 本服务**不接受** `X-User-Id` / `X-Internal-Token` 之类的旁路头（[02 §0.1](../../docs/02-api-contract.md)）
+- 本服务**不接受** `X-User-Id` / `X-Internal-Token` 之类的旁路头（[02 §0.1](../../docs/core/02-api-contract.md)）
 
 ## 2. 接口一览
 

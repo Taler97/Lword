@@ -4,7 +4,7 @@
 >
 > 2026-12-16 owner 已在对话中确认：**目前没有真实用户，不需要迁移稳定等待，直接切到 v2，切完清理旧结构**。本稿据此去掉账号迁移、双读和稳定期方案；现库里的 `u_local` 占位身份与设置行是可丢弃的测试数据，不再迁移。
 >
-> 依据：[服务重写设计稿模板](../../../../_模板-服务重写设计稿.md)、[API 契约](../../../../02-api-contract.md)、[身份与表设计](../../../../03-db-schema.md)、[v2 跨库改造](../../../15-v2-跨库改造.md)、[数据装载决策](../../../16-数据装载决策.md)、[技术栈选定](../../../技术栈选定.md)、[auth-service 设计](../../auth-service/design/独立鉴权服务详细设计.md)与 [auth-service API](../../../../../services/auth-service/API.md)。文中的字段、错误码和执行步骤已按 owner 2026-12-16 的确认落地；字段契约以同步后的 [docs/02](../../../../02-api-contract.md) 为准，落地证据见 §0.1。
+> 依据：[服务重写设计稿模板](../../../../design/_模板-服务重写设计稿.md)、[API 契约](../../../../core/02-api-contract.md)、[身份与表设计](../../../../core/03-db-schema.md)、[v2 跨库改造](../../../15-v2-跨库改造.md)、[数据装载决策](../../../16-数据装载决策.md)、[技术栈选定](../../../技术栈选定.md)、[auth-service 设计](../../auth-service/design/独立鉴权服务详细设计.md)与 [auth-service API](../../../../../services/auth-service/API.md)。文中的字段、错误码和执行步骤已按 owner 2026-12-16 的确认落地；字段契约以同步后的 [docs/02](../../../../core/02-api-contract.md) 为准，落地证据见 §0.1。
 >
 > **范围边界**：本稿定义 user-service 的 v2 Go 重写与到 auth-service、srs-service 的接入边界。账号表迁移已按 owner 决定取消；`/auth/*` 的登录实现属 auth-service。实现另走独立 PR，已同批修正 SRS 默认地址并接入真实 token，见 §0.1。
 
@@ -38,13 +38,13 @@
 
 ## 1. 背景与旧实现盘点
 
-- **旧实现（2026-12-16 已删除）**：原 `services/user-service/app` 下 10 个 Python 文件、约 487 行；`services/user-service/tests` 5 个文件、约 241 行。入口与路由见 `app/main.py`、`app/api.py`，设置模型见 `app/schemas.py`，SQL 见 `app/repo.py`。[服务 README](../../../../../services/user-service/README.md) 与 [docs/05](../../../../05-progress.md) 提供现状入口。
+- **旧实现（2026-12-16 已删除）**：原 `services/user-service/app` 下 10 个 Python 文件、约 487 行；`services/user-service/tests` 5 个文件、约 241 行。入口与路由见 `app/main.py`、`app/api.py`，设置模型见 `app/schemas.py`，SQL 见 `app/repo.py`。[服务 README](../../../../../services/user-service/README.md) 与 [docs/05](../../../../core/05-progress.md) 提供现状入口。
 - **旧接口共 8 个操作**：`/users/auth/register`、`/users/auth/login`、`GET /users/me`、`GET|PUT /users/me/settings`、`GET /users/me/fsrs-model-status`、`POST /users/internal/auth/verify`、`GET /users/internal/settings/{user_id}`。其中注册、登录、me、内部 verify 属于应迁往 auth-service 的职责。
 - **旧认证不安全且已被新契约废止**：`app/config.py:33-39` 有 `USER_JWT_SECRET`（有开发默认值）、168 小时 HS256 token、`USER_INTERNAL_TOKEN`、`USER_INSECURE_DEV_AUTH`；旧用户路由可从 `X-User-Id` 取身份，内部路由只要求 `X-Service`、可选内部 token。新契约明确 `auth-service` 是账号和 token 唯一权威；这些旁路不能带入 Go 实现。
 - **设置与 v2 不一致**：`app/schemas.py` 与 `app/repo.py` 的允许列是 `daily_new_words`、`current_book_id`、`auto_popup_discern`、`hint_enabled`、`fsrs_model_kind`；`docs/15-v2-跨库改造.md:52-81` 已把当前书改为字符串 `current_book_uid`，旧 bigint 列只应过渡。`app/service.py` 的 `fsrs_model_status` 仍是 P2 占位 `{model_kind, training:{status:"not_started",params_version:null}}`，未连接训练服务。
-- **懒建与 404 不一致**：旧 GET 设置、内部读设置遇到没有行时返回 404 `40002`；目标契约 [docs/02 §2.2](../../../../02-api-contract.md) 要求按 access token 的 `sub` 定位用户，并在首次读写时按 `user_id` 懒建默认行。新用户经 auth-service 注册后不会自动获得 user_settings 行，旧行为会让第一次 GET 直接 404。
-- **数据库现实与目标文档有缺口**：`db/baseline/01-svc_user.sql:53-65` 仍同时有 `current_book_id`、`current_book_uid`；`:231-235` 的 `user_settings_user_id_fkey` 仍引用旧 `users(id)`。按 [docs/03](../../../../03-db-schema.md)，目标 `user_settings.user_id` 只保存跨库引用值、不建 FK。这个实际约束阻止为 auth-service 新账号创建设置行，不能假装已经移除。
-- **当前调用方**：SRS Go 客户端 `services/srs-service/internal/clients/clients.go:134-162` 已调用 `GET /users/internal/settings/{user_id}` 与 `PUT /users/me/settings`。其 `PUT` 使用用户原始 access token，发送 `{"current_book_uid": "<book_uid>"}`，随后内部读回并核对。除该客户端外，仓内没有找到别的可执行调用方；前端设置页目前仍按 [docs/09](../../../../09-前端接口冻结清单.md) 的说明临时从 SRS 今日包读取有效新词数。
+- **懒建与 404 不一致**：旧 GET 设置、内部读设置遇到没有行时返回 404 `40002`；目标契约 [docs/02 §2.2](../../../../core/02-api-contract.md) 要求按 access token 的 `sub` 定位用户，并在首次读写时按 `user_id` 懒建默认行。新用户经 auth-service 注册后不会自动获得 user_settings 行，旧行为会让第一次 GET 直接 404。
+- **数据库现实与目标文档有缺口**：`db/baseline/01-svc_user.sql:53-65` 仍同时有 `current_book_id`、`current_book_uid`；`:231-235` 的 `user_settings_user_id_fkey` 仍引用旧 `users(id)`。按 [docs/03](../../../../core/03-db-schema.md)，目标 `user_settings.user_id` 只保存跨库引用值、不建 FK。这个实际约束阻止为 auth-service 新账号创建设置行，不能假装已经移除。
+- **当前调用方**：SRS Go 客户端 `services/srs-service/internal/clients/clients.go:134-162` 已调用 `GET /users/internal/settings/{user_id}` 与 `PUT /users/me/settings`。其 `PUT` 使用用户原始 access token，发送 `{"current_book_uid": "<book_uid>"}`，随后内部读回并核对。除该客户端外，仓内没有找到别的可执行调用方；前端设置页目前仍按 [docs/09](../../../../core/09-前端接口冻结清单.md) 的说明临时从 SRS 今日包读取有效新词数。
 - **为什么必须重写**：同时存在安全边界错误、职责已迁走、当前书列/响应字段错误和懒建缺失四项，不再是加一两个路由能修好的情况；技术栈已选 Go，本稿按服务整体重写处理。
 - **旧实现处置（已执行）**：设计合并后旧 Python 冻结，只修阻断联调的 bug，不新增旧表功能、不双写。owner 已确认当前无真实用户，Go 直接切换、不等稳定期；2026-12-16 切换部署及真实 smoke 后已删除旧实现与旧引用。
 
@@ -112,7 +112,7 @@ services/user-service/
 
 ### 3.3 接口兼容矩阵
 
-所有 user-service 路由带全局 `/users` 前缀；`/users` 由服务自身提供（不是 auth 的 `/auth`）。以下契约已同步到 [docs/02](../../../../02-api-contract.md)，实现与本表一致。
+所有 user-service 路由带全局 `/users` 前缀；`/users` 由服务自身提供（不是 auth 的 `/auth`）。以下契约已同步到 [docs/02](../../../../core/02-api-contract.md)，实现与本表一致。
 
 | 旧接口 | 新接口/去向 | 请求/响应差异 | 是否破坏兼容 | 调用方/前端影响 |
 |---|---|---|---|---|
@@ -194,7 +194,7 @@ services/user-service/
 - **owner 已确认（2026-12-16）：当前没有真实用户，不做迁移/稳定等待，直接切换到 Go，切完清理旧结构。** 设计合并后按批准流程执行：不迁移 `svc_user.users → svc_auth.accounts`，不做双读，不保留旧 Python 兼容窗口；现有装载数据视为可丢弃的本地测试占位。清理 migration 与 baseline 已落盘并在临时库回放、备份后应用于现库，证据见 §0.1。
 - **只读审计（2026-12-16）**：`svc_user.users=1`（`id=1`、`user_uid=u_local` 占位）、`user_settings=1`（`user_id=1`；`current_book_id=NULL`；`current_book_uid=b_cet4`；`daily_new_words=20`；其余默认；`created_at=updated_at=2026-12-14 17:01:22.685466`）、`svc_auth.accounts=0`；`b_cet4` 在 `svc_srs.books` 存在；`needs_remap=0`。`docs/15-v2-跨库改造.md:69` 的“用户/设置 0 行”过期，实际与 [docs/16](../../../16-数据装载决策.md) 的 1/1 一致。
 - **目标终态**：`svc_user` 只保留 `user_settings` 一张表，列为 `id,user_id,daily_new_words,auto_popup_discern,hint_enabled,fsrs_model_kind,created_at,updated_at,current_book_uid`，保留 `user_settings_pkey`、`uk_user_settings_user`、两个 CHECK、identity 序列和 `trg_user_settings_updated`；**删除** `user_settings_user_id_fkey`、`current_book_id`、旧 `users` 表（其 `users_id_seq`、`users_pkey`、`uk_email`、`uk_user_uid`、`trg_users_updated` 随表删除）。清空占位 `user_settings` 行并把 `user_settings_id_seq` 重置为 1，使切换后为 0 行空表，由新用户首次读写懒建；`current_book_uid` 的注释删去“稳定后再删”字样。
-- **一个获批的切换 migration（已执行，2026-12-16）**：[202612160930__user__drop_v1_legacy.sql](../../../../../db/migrations/202612160930__user__drop_v1_legacy.sql) 在同一 PR 配套更新 [db/baseline/01-svc_user.sql](../../../../../db/baseline/01-svc_user.sql)。先做空库 baseline → 旧 baseline + migration → 最终 baseline 回放与快照恢复验证，再停旧写流量、可恢复快照并核对审计值，应用迁移：删 FK、清占位 `user_settings` 行并重置 identity、删 `current_book_id`、`DROP TABLE public.users`、更新 `current_book_uid` 注释。在 [docs/05 §1.7](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#17-user-service-v2-对齐与旧结构清理2026-12-16)/[§3](../../../../05-progress.md#3-阻塞项) 已登记 owner 2026-12-16 的明确同意与执行证据。迁移正文如下（已执行，保留为记录）：
+- **一个获批的切换 migration（已执行，2026-12-16）**：[202612160930__user__drop_v1_legacy.sql](../../../../../db/migrations/202612160930__user__drop_v1_legacy.sql) 在同一 PR 配套更新 [db/baseline/01-svc_user.sql](../../../../../db/baseline/01-svc_user.sql)。先做空库 baseline → 旧 baseline + migration → 最终 baseline 回放与快照恢复验证，再停旧写流量、可恢复快照并核对审计值，应用迁移：删 FK、清占位 `user_settings` 行并重置 identity、删 `current_book_id`、`DROP TABLE public.users`、更新 `current_book_uid` 注释。在 [docs/05 §1.7](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#17-user-service-v2-对齐与旧结构清理2026-12-16)/[§3](../../../../core/05-progress.md#3-阻塞项) 已登记 owner 2026-12-16 的明确同意与执行证据。迁移正文如下（已执行，保留为记录）：
 
 ```sql
 ALTER TABLE public.user_settings
@@ -230,12 +230,12 @@ COMMENT ON COLUMN public.user_settings.current_book_uid IS '当前词书对外 I
 
 > 以下是实现 PR 必做项，已在 2026-12-16 的实现 PR 中逐项同步。
 
-- [x] [docs/01-architecture.md](../../../../01-architecture.md)：确认 user-service 只保留设置/模型状态、auth JWKS/service token 边界，删旧职责/旧内部凭证描述。
-- [x] [docs/02-api-contract.md](../../../../02-api-contract.md)（交汇接口需双方确认）：字段级同步四个接口、错误码、懒建、service scope；把第 130 行仍写“待重写”的注记改为当前状态，并消除第 176 行“uid 定位用户”与 §2.1 数字 sub 的冲突。
-- [x] [docs/03-db-schema.md](../../../../03-db-schema.md)：确认 user_settings 目标列、无 FK、旧 users/current_book_id 的删除状态；与最终 baseline 保持一致。
-- [x] [docs/04-dev-handbook.md](../../../../04-dev-handbook.md)：启动顺序/健康检查、端口与只用 auth token 的说明。
-- [x] [docs/05-progress.md](../../../../05-progress.md)：同步 user-service 行与 B-11/B-12/B-15，填实现/测试/部署证据并关闭完成项。
-- [x] [docs/09-前端接口冻结清单.md](../../../../09-前端接口冻结清单.md)：设置页从临时 SRS today 切到 user-service 的字段/响应和 Authorization；明确没有 timezone 字段，时间由 SRS 处理。
+- [x] [docs/core/01-architecture.md](../../../../core/01-architecture.md)：确认 user-service 只保留设置/模型状态、auth JWKS/service token 边界，删旧职责/旧内部凭证描述。
+- [x] [docs/core/02-api-contract.md](../../../../core/02-api-contract.md)（交汇接口需双方确认）：字段级同步四个接口、错误码、懒建、service scope；把第 130 行仍写“待重写”的注记改为当前状态，并消除第 176 行“uid 定位用户”与 §2.1 数字 sub 的冲突。
+- [x] [docs/core/03-db-schema.md](../../../../core/03-db-schema.md)：确认 user_settings 目标列、无 FK、旧 users/current_book_id 的删除状态；与最终 baseline 保持一致。
+- [x] [docs/core/04-dev-handbook.md](../../../../core/04-dev-handbook.md)：启动顺序/健康检查、端口与只用 auth token 的说明。
+- [x] [docs/core/05-progress.md](../../../../core/05-progress.md)：同步 user-service 行与 B-11/B-12/B-15，填实现/测试/部署证据并关闭完成项。
+- [x] [docs/core/09-前端接口冻结清单.md](../../../../core/09-前端接口冻结清单.md)：设置页从临时 SRS today 切到 user-service 的字段/响应和 Authorization；明确没有 timezone 字段，时间由 SRS 处理。
 - [x] 根 `README.md`、`db/README.md`、[services/user-service/README.md](../../../../../services/user-service/README.md)、`docs/api/user-service.openapi.json`：改成 Go v2 当前实现，删除旧 Python 接口/旧 env 指引，再与 02/代码互证。
 - [x] `docs/15-v2-跨库改造.md`、`docs/16-数据装载决策.md` 及旧 SRS/鉴权决策：把“双读 current_book_id”“0 行可跳过”以及“占位账号先迁移/稳定后再删”的旧前提改成与 owner 决定和审计结果一致的说明，保留历史依据。
 - [x] 实现 PR 的第一行写 `依据：services/user-service/design/user-service-v2重写设计稿.md`；实现按骨架/config/store → 核心用例 → HTTP → 真实联调/运维推进。
@@ -283,7 +283,7 @@ COMMENT ON COLUMN public.user_settings.current_book_uid IS '当前词书对外 I
 
 ## 7. 决策与确认记录（原待确认项）
 
-> Q1–Q5 均已由 owner 于 2026-12-16 确认；下表记录结论和落地状态。字段契约以 [docs/02](../../../../02-api-contract.md) 为准。
+> Q1–Q5 均已由 owner 于 2026-12-16 确认；下表记录结论和落地状态。字段契约以 [docs/02](../../../../core/02-api-contract.md) 为准。
 
 | 编号 | 问题 | 结论 | 负责人 / 状态 |
 |---|---|---|---|

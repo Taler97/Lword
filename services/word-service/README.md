@@ -50,7 +50,7 @@
 | `test/integration/` | 真库测试：读 `db/baseline/02-svc_word.sql` 在临时 schema 里建表灌样本，跑 `KyselyWordRepository`；未设 `WORD_TEST_DATABASE_URL` 时自动跳过 |
 | `test/helpers/` | 测试夹具：`config.ts`（测试用配置）、`auth.ts`（签 token）、`fake-repo.ts`（内存仓库 + 样本词条） |
 
-灌词脚本与预置数据见仓库根 `seeds/`；v2 入库口径以 [docs/14-数据库设计v2.md](../../docs/historyDesign/14-数据库设计v2.md) 与 [docs/16-数据装载决策.md](../../docs/historyDesign/16-数据装载决策.md) 为准。
+灌词脚本与预置数据见仓库根 `seeds/`；v2 入库口径以 [docs/historyDesign/14-数据库设计v2.md](../../docs/historyDesign/14-数据库设计v2.md) 与 [docs/historyDesign/16-数据装载决策.md](../../docs/historyDesign/16-数据装载决策.md) 为准。
 
 ## 运行与验证
 
@@ -95,7 +95,7 @@ PowerShell 下 `npm` 要用 `npm.cmd`（`npm.ps1` 被执行策略拦），且需
 4. **`forms` 只返回 `lemma=false` 的词形**（词元本身不进列表，过滤在 `parseForms()`），每项带 `type`（规则见 `formType()`）。
 5. **`ambiguous`**：`isAmbiguous()` 按设计稿 §2.6 正文，前两名 `freq_band` 相同才算 `true`；设计稿 §2.5.2 的 JSON 示例（原写 `true`）已按正文修正为 `false`，契约测试锁定该口径。
 6. **`internal/*` 的 data 形状**：`relations` / `examples` 返回分组对象本身（不裹 `word_id`），`normalize` 的 `best` 无 `freq_band`——与设计稿 §2.5.1/§2.5.3 一致。 `internal/batch` 为支撑 srs 分层抽词，在 WordRef 外附加 `freq_band` / `freq_rank`（可空，向后兼容的加字段）。
-7. **鉴权**：只做 JWKS（`jose` + `createRemoteJWKSet`，带 kid 轮转缓存；EdDSA + iss/aud/exp/iat/jti/token_use 校验，过期 401/20002）；user token 只能打 `/words/{id}`、`/words/search`，service token 必须带 `word:internal:read` 才能打 `/words/internal/*`，两边互不通用（[02 §0.1](../../docs/02-api-contract.md)）。**没有** HS256 本地旁路，也不接受旧身份头。
+7. **鉴权**：只做 JWKS（`jose` + `createRemoteJWKSet`，带 kid 轮转缓存；EdDSA + iss/aud/exp/iat/jti/token_use 校验，过期 401/20002）；user token 只能打 `/words/{id}`、`/words/search`，service token 必须带 `word:internal:read` 才能打 `/words/internal/*`，两边互不通用（[02 §0.1](../../docs/core/02-api-contract.md)）。**没有** HS256 本地旁路，也不接受旧身份头。
 8. **错误**：`AppError` 统一构造信封；zod 校验失败 → `42201`；未知异常 → `50000`（日志带 `request_id`，响应头不回传）。
 9. **未做**：迁移脚本（沿用 `db/baseline`）、搜索相关度调优与多实例限流（设计稿 §2.6 归 P1/P2）。联调与部署已于 2026-12-16 完成，见下节。
 
@@ -103,16 +103,16 @@ PowerShell 下 `npm` 要用 `npm.cmd`（`npm.ps1` 被执行策略拦），且需
 
 **调用方从这里开始：[API.md](API.md)** —— 每个接口的路径、鉴权、请求参数、响应示例、错误码、curl 片段，以及「谁该用哪个接口」的速查表。
 
-跨服务字段的权威口径见 [docs/02-api-contract.md](../../docs/02-api-contract.md) 第 3 节（两者冲突时以契约为准）。
+跨服务字段的权威口径见 [docs/core/02-api-contract.md](../../docs/core/02-api-contract.md) 第 3 节（两者冲突时以契约为准）。
 
 ## 统一学习流程 v3 的只读流量（2026-12-19，代码未改）
 
 - 前端单词详细页复用现有 `GET /words/{word_id}` 的 `WordDetail`（音标、义项、例句、词形、词根、近义/反义/形近等）；`srs-service` 不代取详情，没有新增字段或接口。
 - `GET /srs/quick-known` 经现有 service token `POST /words/internal/batch` 批量补 `WordRef`（`word_id,lemma,phonetic_uk,phonetic_us,pos,gloss_zh`，既有 `freq_band/freq_rank` 可附带）；word-service 不可达时 srs 返回 503/90002，查不到的单词为 `word:null`。
-- 本流程不改 word-service、DB、scope 或部署，只会增加只读详情与内部批量取词流量；实现与影响面见 [docs/26](../../docs/26-统一学习流程设计稿.md)。
+- 本流程不改 word-service、DB、scope 或部署，只会增加只读详情与内部批量取词流量；实现与影响面见 [docs/design/26](../../docs/design/26-统一学习流程设计稿.md)。
 
 ## 自有库
-`svc_word`：`words`、`morphemes`、`word_examples`、`word_relations`。详见 [docs/14-数据库设计v2.md](../../docs/historyDesign/14-数据库设计v2.md)。
+`svc_word`：`words`、`morphemes`、`word_examples`、`word_relations`。详见 [docs/historyDesign/14-数据库设计v2.md](../../docs/historyDesign/14-数据库设计v2.md)。
 
 **核心索引**：`words.form_index`（GIN）—— 词形反查词条；一词形命中多个词时由上层消歧。
 
@@ -121,9 +121,9 @@ PowerShell 下 `npm` 要用 `npm.cmd`（`npm.ps1` 被执行策略拦），且需
 - 从本分支 `dist/` 部署（构建 `npm run build`）；二进制入口 `/opt/node22/bin/node /opt/word-service/dist/server.js`，systemd `word-service.service`，专用 `word-service` 账户，工作目录 `/opt/word-service`。
 - 环境 `/etc/word-service/word-service.env`（root:root 0600，模板见 [deploy/word-service.env.example](deploy/word-service.env.example)）：svc_word DSN、`AUTH_JWKS_URL=http://127.0.0.1:8001/auth/.well-known/jwks.json`、`JWT_ISSUER=auth-service`、`JWT_AUDIENCE=retain-the-word`、`PORT=3002`、`HOST=127.0.0.1`。
 - 监听只绑回环 `127.0.0.1:3002`；网关 `/words/*` → 3002，`/words/internal/*` 与 `/words/healthz`、`/words/readyz` 由网关 403/30001。`word-service.service` 与网关 unit 均已纳入 `After/Wants`。
-- 上线验证：`/words/healthz`、`/words/readyz`（db=up）直接 200；无 token 经网关 401/20001；真实用户 token 搜索 200；srs 经 service token 的 `batch` 抽词与 read 的 normalize 归一/批量取词均已在真实链路使用。word 停机时 gateway 502、srs 已到期复习仍可提交；重启后恢复。验收与限制见 [docs/05 §1.9](https://github.com/Taler97/retain-the-word/blob/cf8224d0c2447faf5354a6f0fc1cde70eb62062a/docs/05-progress.md#19-wordreadtrain-上线与四服务真实链路验收2026-12-16)。
+- 上线验证：`/words/healthz`、`/words/readyz`（db=up）直接 200；无 token 经网关 401/20001；真实用户 token 搜索 200；srs 经 service token 的 `batch` 抽词与 read 的 normalize 归一/批量取词均已在真实链路使用。word 停机时 gateway 502、srs 已到期复习仍可提交；重启后恢复。验收与限制见 [docs/core/05 §1.9](https://github.com/Taler97/retain-the-word/blob/cf8224d0c2447faf5354a6f0fc1cde70eb62062a/docs/05-progress.md#19-wordreadtrain-上线与四服务真实链路验收2026-12-16)。
 ## P0 交付
-- 预置词库已装载：17,178 词、8 本词书、71,434 例句、21,723 关系、3,713 词根（见 [docs/16](../../docs/historyDesign/16-数据装载决策.md)～19）
+- 预置词库已装载：17,178 词、8 本词书、71,434 例句、21,723 关系、3,713 词根（见 [docs/historyDesign/16](../../docs/historyDesign/16-数据装载决策.md)～19）
 - ✅ `GET /words/{id}` 详情（含 `forms` 回环、`root`、关系分组）
 - ✅ `GET /words/search`
 - ✅ `internal/by-lemma`、`internal/normalize` 词元归一

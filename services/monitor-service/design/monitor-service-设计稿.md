@@ -2,7 +2,7 @@
 
 > 状态：**修订 v2 设计 PR #108 已合并（2026-12-23）；代码和 DDL 未开始。** 正文中的“待评审”为设计期表述。owner 已确认 Go 与 §2.10 所列 Q1/Q2/Q3/Q5/Q6/Q7，并新增「管理后台公网上线、独立账户体系、不同路由、MVP 图表化」要求（§2.11 为据此给出的方案）。
 >
-> 关联：[进度看板](../../../docs/05-progress.md)、[架构](../../../docs/01-architecture.md)、[API 契约](../../../docs/02-api-contract.md)、[数据库 schema](../../../docs/03-db-schema.md)、[PRD](../../../docs/00-PRD.md)、[stats-service 设计稿](../../../docs/historyDesign/services/stats-service/design/stats-service-设计稿.md)。
+> 关联：[进度看板](../../../docs/core/05-progress.md)、[架构](../../../docs/core/01-architecture.md)、[API 契约](../../../docs/core/02-api-contract.md)、[数据库 schema](../../../docs/core/03-db-schema.md)、[PRD](../../../docs/core/00-PRD.md)、[stats-service 设计稿](../../../docs/historyDesign/services/stats-service/design/stats-service-设计稿.md)。
 
 ## 0. 元信息
 
@@ -24,7 +24,7 @@
 2. **主方案**：新增独立 `monitor-service`（Go）与 `svc_monitor`。网关新增一条不含 query 的 JSON access log，服务只读该日志并用当日 HMAC 访客摘要算 PV/UV；auth 在密码登录成功时写 `login_events`，提供全站日聚合内部接口；srs 提供 `study_attempts.created_at` 的日聚合内部接口；monitor 每 5 分钟采集并落入自己的日表。公网只开 `/admin/` 运营前端与带独立管理员会话的 `/admin/api/*`；MVP 用三组 SVG 图表展示 PV/UV、登录/注册、学习人数。
 3. **口径**：所有日期固定按 `Asia/Shanghai` 自然日（`[00:00, 次日 00:00)`）；访问是「HTTP HTML 页面加载」的 PV / 按 IP 日去重 UV，不是实名人数；登录只算成功密码登录的去重账号，注册单列；学习为「当日有任意已接受 `study_attempts` 的去重用户」（含 `quick_known`，owner 已确认）。
 4. **边界**：跨服务只走 HTTP + service token，只读聚合，不跨库、不传 user token。唯一公网业务入口是登录后的运营后台；管理员身份域独立于 auth-service 的用户账号，不复用用户 token；数据缺失不得写成 0。
-5. **影响**：新增 1 个服务、1 个运营前端、1 个库（原 4 张指标表 + 本次 2 张管理员表）、1 张 auth 事件表与 1 个 srs 索引；改网关；改 `docs/01`、`02`、`03`、`05` 与服务 README。原设计方向 owner 已确认；新增管理员表与具体 DDL 仍按 `AGENTS.md` §2 完成审批、migration、baseline 与临时库回放。
+5. **影响**：新增 1 个服务、1 个运营前端、1 个库（原 4 张指标表 + 本次 2 张管理员表）、1 张 auth 事件表与 1 个 srs 索引；改网关；改 `docs/core/01`、`02`、`03`、`05` 与服务 README。原设计方向 owner 已确认；新增管理员表与具体 DDL 仍按 `AGENTS.md` §2 完成审批、migration、baseline 与临时库回放。
 6. **回滚**：本设计 PR revert 即可；上线后先摘 `/admin/` 与 `/admin/api/`、停 monitor 并撤销新 scope/路由，不默认删历史表；彻底卸载的 SQL 见 §4。
 7. **付费意愿**：这三项只是使用活跃度，**不能推出付费意愿**；在定义真实的付费意向动作前不新增任何「付费率」。
 
@@ -82,7 +82,7 @@
 - `monitor-service` 只读写自己的日志文件和它自己的库；读取 auth/srs **只通过 HTTP 聚合接口**，不连 `svc_auth` / `svc_srs`，不写任何业务表。
 - 只向 auth/srs 要「每天一个数字」，上游响应与 monitor 的落库都**不包含 user_id、IP、邮箱或明细行**。
 - 公网只新增两条路由：`^~ /admin/` 提供 `apps/admin` 静态文件，`^~ /admin/api/` 反代 monitor；只有 `POST /admin/api/auth/login` 可在无会话时调用，其余管理 API 都要管理员 cookie。网关不暴露通用 `/monitor` 或旧的 `/monitor/daily`。
-- 管理员账号/会话（`svc_monitor.admin_accounts` / `admin_sessions`）是 monitor-service 的独立运营身份域；不读写 `svc_auth`，不复用用户账号、用户 JWT 或 service token。这是对 `docs/01` §5「auth-service 是账号与 token 的唯一权威」的边界补充：该句限定为用户身份域，实施 PR 必须同步改写 `docs/01`。
+- 管理员账号/会话（`svc_monitor.admin_accounts` / `admin_sessions`）是 monitor-service 的独立运营身份域；不读写 `svc_auth`，不复用用户账号、用户 JWT 或 service token。这是对 `docs/core/01` §5「auth-service 是账号与 token 的唯一权威」的边界补充：该句限定为用户身份域，实施 PR 必须同步改写 `docs/core/01`。
 - auth/srs 新增的内部接口必须同时满足：在网关 403、只接受 `token_use=service`、只接受指定 scope、只返回聚合。
 
 ### 2.2 指标口径（v1；owner 2026-12-23 已确认）
@@ -124,7 +124,7 @@
 
 ### 2.4 登录：auth 的新事件与新聚合接口
 
-**存储**：在 `svc_auth` 新增 `login_events`（建议形状，实施前按 `docs/03` / baseline 的约定定稿）：
+**存储**：在 `svc_auth` 新增 `login_events`（建议形状，实施前按 `docs/core/03` / baseline 的约定定稿）：
 
 - `id` 主键；`user_id`（账号内部 id，不出视图）；`created_at`（UTC 语义，`timestamp without time zone`，与现有 auth 表一致）；
 - 对 `(created_at, user_id)` 建索引，供按日 distinct 查询。不存邮箱、IP、User-Agent 或 token。
@@ -141,7 +141,7 @@ Authorization: Bearer <service token>
 - 新 scope：`auth:metrics:read`，只发给独立的 monitor service client；不复用 stats 的 client/token。
 - `from` / `to` 必填、闭区间、上海日期；`from > to`、非法日期或 span 超过 90 天 → 400 统一信封。无数据的成功日期也要返回 `0`。
 - 响应 `data`：`timezone`（固定 `Asia/Shanghai`）、`from`、`to`、`computed_at`（UTC 毫秒 `...Z`）、`days: [{date, login_users, register_users}]`（按日期递增、逐日不缺）。不返回账号明细。
-- 权限不足 403、token 无效 401、内部错误 5xx 使用 `docs/02` 的统一信封，不得用「空 days」表示错误。
+- 权限不足 403、token 无效 401、内部错误 5xx 使用 `docs/core/02` 的统一信封，不得用「空 days」表示错误。
 
 ### 2.5 学习：srs 的日聚合内部接口
 
@@ -270,7 +270,7 @@ owner 回复「同意」，并要求「管理后台也上线公网，独立账�
 #### 2.11.2 独立管理员身份域和会话
 
 - **边界**：运营管理员不是产品用户。`admin_accounts` / `admin_sessions` 只在 `svc_monitor`，与 `svc_auth.accounts` / `auth_sessions` 无任何关联。用户账号/用户 access token、service token 都不能调用管理员 API；管理员 cookie 也不能调 `/auth/*` 等用户接口。管理员登录不写 `auth.login_events`，不计入 `login_users`。
-- 这是对 `docs/01` §5 的边界补充：`auth-service` 仍是**用户**账号、会话与 token 的唯一权威；monitor-service 只拥有运营管理员的独立身份域。**实施 PR 必须同步改 `docs/01`**，写明两边不互认。
+- 这是对 `docs/core/01` §5 的边界补充：`auth-service` 仍是**用户**账号、会话与 token 的唯一权威；monitor-service 只拥有运营管理员的独立身份域。**实施 PR 必须同步改 `docs/core/01`**，写明两边不互认。
 - **`admin_accounts`**（新表）：`id bigserial PK`、`login_name text`（规范化小写、唯一）、`display_name`、`password_hash`、`must_change_password bool`（默认 true）、`failed_login_count`、`locked_until`、`disabled_at`、`created_at`、`last_login_at`。不存邮箱/手机号。
 - **`admin_sessions`**（新表）：`id bigserial PK`、`admin_id` FK、`token_hash bytea UNIQUE`（只存 SHA-256，明文 token 只在 cookie 中出现）、`csrf_hash bytea`（只存 CSRF token 摘要）、`created_at`、`expires_at`、`revoked_at`。会话 8 小时绝对过期，不滑动；注销/过期/改密/禁用后撤销。CSRF token 与会话绑定，DB 只存摘要。
 - **Cookie**：`__Secure-rtw_admin_session`，`Path=/admin; HttpOnly; Secure; SameSite=Strict`，host-only，无 Domain；仅在 `/admin` 路径发送，不与用户/服务凭证混用。生产必须 HTTPS。
@@ -279,7 +279,7 @@ owner 回复「同意」，并要求「管理后台也上线公网，独立账�
 
 #### 2.11.3 管理员 API
 
-所有响应走 docs/02 的统一信封；除 `/admin/api/auth/login` 外的所有 admin API 都要求有效管理员 cookie，缺失/过期返回 401 JSON（不是重定向）。不接受 Authorization 里的用户 token 或 service token。所有登录/注销/改密 POST 都校验同源 `Origin`；logout/change-password 还要 `X-CSRF-Token`；不设跨域 CORS。
+所有响应走 docs/core/02 的统一信封；除 `/admin/api/auth/login` 外的所有 admin API 都要求有效管理员 cookie，缺失/过期返回 401 JSON（不是重定向）。不接受 Authorization 里的用户 token 或 service token。所有登录/注销/改密 POST 都校验同源 `Origin`；logout/change-password 还要 `X-CSRF-Token`；不设跨域 CORS。
 
 - `POST /admin/api/auth/login`：`{login_name,password}`；成功设 cookie 并返回 `{admin:{login_name,display_name},must_change_password,csrf_token,expires_at}`（不含 password_hash / token）；失败统一 401，限流/锁定 429。登录成功后可先进入强制改密。
 - `GET /admin/api/auth/me`：返回当前管理员、`must_change_password`、`csrf_token`、`expires_at`；会话无效 401。
@@ -309,23 +309,23 @@ owner 回复「同意」，并要求「管理后台也上线公网，独立账�
 | 新服务 | `services/monitor-service/` 代码、README、设计稿；systemd `monitor-service` 只监听 `127.0.0.1:8006` | 只读写自己的日志与自有库；接 auth/srs 只走 HTTP 聚合 |
 | 管理前端 | 新 `apps/admin/`（React 19 + Vite 7 + TS），构建部署 `/opt/admin`；登录页、改密页、三组 SVG 图、数据表 | 同源；无第三方 CDN/图表库/分析 SDK；不展示用户级明细 |
 | 网关 | `nginx.conf`：`monitor_json` + 同层第二条 access log；`/auth/internal(...)` 403；`/admin`→`/admin/`；`/admin/` 静态 `/opt/admin`；`/admin/api/` 反代 `127.0.0.1:8006`；admin 登录限流/安全头 | 保留 main 日志；新日志不含 query；不新增通用 `/monitor` 路由；`^~` 路由优先于现有正则；公网前须解决 B-20 HTTPS |
-| 管理后台身份 | `svc_monitor.admin_accounts` / `admin_sessions`；CLI 建号/改密/禁用；8h cookie 会话；CSRF、失败锁定 | 独立运营身份域；不复用用户 token / auth 用户账号；管理员登录不计 `login_users`；实施时同步 `docs/01` §5 边界 |
-| auth DB | 新 `svc_auth.login_events`（id/user_id/created_at + `(created_at,user_id)` 索引）；`login` 事务新增插入 | DDL 按 `docs/05` §3 登记、owner 同意、migration + baseline（07）+ 临时库回放；不存凭证/IP/邮箱 |
+| 管理后台身份 | `svc_monitor.admin_accounts` / `admin_sessions`；CLI 建号/改密/禁用；8h cookie 会话；CSRF、失败锁定 | 独立运营身份域；不复用用户 token / auth 用户账号；管理员登录不计 `login_users`；实施时同步 `docs/core/01` §5 边界 |
+| auth DB | 新 `svc_auth.login_events`（id/user_id/created_at + `(created_at,user_id)` 索引）；`login` 事务新增插入 | DDL 按 `docs/core/05` §3 登记、owner 同意、migration + baseline（07）+ 临时库回放；不存凭证/IP/邮箱 |
 | auth API / scope | `GET /auth/internal/metrics/daily` → `{date, login_users, register_users}`；新 `auth:metrics:read`；只给 monitor service client | 只接受 service token；网关 403；不改 login 其它对外返回/字段 |
 | srs DB | `study_attempts` 新 `(created_at,user_id)` 索引（无新表/列） | 同上 DDL 流程，写 baseline 03；不改变 attempts 既有语义/事务 |
 | srs API / scope | `GET /srs/internal/metrics/daily` → `{date, users}`；新 `srs:metrics:read` | 只返回聚合；现有 `/internal/study-attempts/export` 不改 |
 | 新库 | `svc_monitor` 新库/角色 + baseline（建议 `db/baseline/08-svc_monitor.sql`）+ 6 张表/索引（原 4 指标表 + 2 管理员表） | 不跨库查询；migration 与 baseline 一起提交；临时库回放 |
 | 配置/凭据 | 只给 monitor 的 service token 两个新只读 scope；本地 HMAC 密钥；日志只读权限；管理员口令 scrypt；会话/CSRF 随机 token 的摘要 | 不入库密码、不提交；不复用 stats client；PR 正文不写凭据 |
-| 文档 | 本设计稿；`docs/01` 服务/边界（含管理员独立身份域）；`docs/02` 新 admin API + 字段级契约 + scope；`docs/03` 新表；`docs/05` 服务行/§1.34/B-24；技术栈以各服务 README 为准（历史选型报告已归档，不再回写） | 本 PR 只动设计稿与 `docs/05` 台账；字段级契约待批准后补 |
+| 文档 | 本设计稿；`docs/core/01` 服务/边界（含管理员独立身份域）；`docs/core/02` 新 admin API + 字段级契约 + scope；`docs/core/03` 新表；`docs/core/05` 服务行/§1.34/B-24；技术栈以各服务 README 为准（历史选型报告已归档，不再回写） | 本 PR 只动设计稿与 `docs/core/05` 台账；字段级契约待批准后补 |
 | 不受影响 | `stats-service`、read、word、user、apps/reader、计费/付费流程与现有统计口径 | 不改现有用户界面/查询路径；上线不要求用户改任何东西 |
 
-**数据层顺序**：本稿虽记录 owner 2026-12-23 的「同意」，仍未写 migration/baseline。原设计的数据层按 owner 同意推进；新增 2 张管理员表待设计评审。实现前均须按 `AGENTS.md` §2 / `db/README.md`：在 `docs/05` §3 登记、owner 明确同意、migration + baseline、临时库空库回放、确认表数/列差异、快照与删临时库。实现 PR 首行按模板写「依据：`services/monitor-service/design/monitor-service-设计稿.md`」（以实际合并后的路径为准）。
+**数据层顺序**：本稿虽记录 owner 2026-12-23 的「同意」，仍未写 migration/baseline。原设计的数据层按 owner 同意推进；新增 2 张管理员表待设计评审。实现前均须按 `AGENTS.md` §2 / `db/README.md`：在 `docs/core/05` §3 登记、owner 明确同意、migration + baseline、临时库空库回放、确认表数/列差异、快照与删临时库。实现 PR 首行按模板写「依据：`services/monitor-service/design/monitor-service-设计稿.md`」（以实际合并后的路径为准）。
 
 ## 4. 回滚
 
 | 阶段 | 回滚动作 |
 |---|---|
-| 只合入本设计 PR | `git revert` 本文与 `docs/05` 的对应修改即可；无数据、代码、配置变动 |
+| 只合入本设计 PR | `git revert` 本文与 `docs/core/05` 的对应修改即可；无数据、代码、配置变动 |
 | 只回滚管理后台 | 摘网关 `/admin/` 与 `/admin/api/`、清空 `admin_sessions` 并停用后台；采集可继续；保留管理员表无害 |
 | 上线后的应用回滚 | 先摘网关 `/admin/` 与 `/admin/api/`、清空 `admin_sessions`（管理员立即失联）；停 `monitor-service` 并禁用采集；撤销 monitor 的 service token / 两个新 scope；回退 auth、srs 新接口与登录事件写入；**再**撤网关对 `/auth/internal` 的新 deny（必须在接口已不存在后，否则会暴露）与新增 monitor JSON log；原 main 日志/路由始终保留 |
 | 数据处理 | 默认**只停写不删表**，保留 `auth.login_events` 与 `svc_monitor` 的聚合历史供回看/重试。只有 owner 明确要求彻底下线、先 `pg_dump` 备份并停服务后才清理 |
@@ -347,7 +347,7 @@ DROP ROLE IF EXISTS svc_monitor;
 
 | # | 验收场景 | 通过标准 |
 |---|---|---|
-| D1 | 设计 PR 范围 | 仅设计稿与 `docs/05` 台账；无源码、migration、baseline、seed、部署脚本；`git diff --name-only` 可核。相对链接检查 0 断链；自查无口令/公网 IP/主机名 |
+| D1 | 设计 PR 范围 | 仅设计稿与 `docs/core/05` 台账；无源码、migration、baseline、seed、部署脚本；`git diff --name-only` 可核。相对链接检查 0 断链；自查无口令/公网 IP/主机名 |
 | D2 | 文档与事实一致 | 本文引用的 auth 会话/学习表/网关现状与基线实现一致；§2.10 已确认项写成已确认，§2.11 新增默认选择明确待评审 |
 | D3 | 管理后台设计覆盖 | 入口/路由、独立管理员身份与会话、CSRF/HTTPS、建号/改密/禁用、三组图、缺失/stale/missing、验收均可追溯；和 §2.10 已确认项不矛盾 |
 | V1 | 页面访问分类 | 同一 IP 两次 HTML GET 200 → PV=2、UV=1；再夹 JSON API、JS/CSS/图片、404、HEAD、302 → 都不变；200/304 HTML 按规则计，304 的 Content-Type 实测有效 |

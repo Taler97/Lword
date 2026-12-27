@@ -2,7 +2,7 @@
 
 > 状态：**设计已合并；Go 实现 PR #58 已合并并于 2026-12-16 在 B 机部署**。本文保留设计时的依据与提案；实际实现、最终契约与已知限制以 [README](../../../../../services/srs-service/README.md)、[API](../../../../../services/srs-service/API.md)、[进度看板 §1.8](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#18-user-service--srs-service-v2-部署与上线验证2026-12-16) 为准。文中“草案/待评审/尚未落地/双读”等是设计时状态；user-service 已按 owner 决定直接切换并清理旧列（[user-service v2 设计稿](../../user-service/design/user-service-v2重写设计稿.md)）。
 >
-> 依据：[服务重写设计稿模板](../../../../_模板-服务重写设计稿.md)、[v2 跨库改造](../../../15-v2-跨库改造.md)、[数据库设计 v2](../../../14-数据库设计v2.md)、[API 契约](../../../../02-api-contract.md)、[SRS 决策与接口增补](../../../08-srs-决策与接口增补.md)、[前端接口冻结清单](../../../../09-前端接口冻结清单.md)。文中的新表、新路径、新字段是设计时提案；已生效口径以 [docs/02](../../../../02-api-contract.md) 和 [SRS API](../../../../../services/srs-service/API.md) 为准。
+> 依据：[服务重写设计稿模板](../../../../design/_模板-服务重写设计稿.md)、[v2 跨库改造](../../../15-v2-跨库改造.md)、[数据库设计 v2](../../../14-数据库设计v2.md)、[API 契约](../../../../core/02-api-contract.md)、[SRS 决策与接口增补](../../../08-srs-决策与接口增补.md)、[前端接口冻结清单](../../../../core/09-前端接口冻结清单.md)。文中的新表、新路径、新字段是设计时提案；已生效口径以 [docs/02](../../../../core/02-api-contract.md) 和 [SRS API](../../../../../services/srs-service/API.md) 为准。
 >
 > **本轮实现口径（2026-12-16）**：测试不用 mock，跨服务直接连真实运行的服务；当前没有用户学习数据，先不验证数据迁移和真实学习数据。优先保证各服务间连通、让前端可联调；完整行为与故障矩阵仍按 §6 后续补齐。
 >
@@ -18,7 +18,7 @@
 | 服务 | srs-service（涉及 word-service、user-service、auth-service、train-service、read-service 的衔接） |
 | 依据 | 上列文档与各服务当前代码；auth 契约另核对了 [auth-service API](../../../../../services/auth-service/API.md) |
 | 状态 | 设计已合并，实现见 [README](../../../../../services/srs-service/README.md) |
-| 设计时事实 | 数据库已是 v2 的 4 张表（`books`、`user_words`、`review_records`、`daily_draws`）+ 8 本 seed；[进度看板 §2](../../../../05-progress.md) 的 srs 行标明代码仍是 v1 Python，B-10/B-12 未关闭 |
+| 设计时事实 | 数据库已是 v2 的 4 张表（`books`、`user_words`、`review_records`、`daily_draws`）+ 8 本 seed；[进度看板 §2](../../../../core/05-progress.md) 的 srs 行标明代码仍是 v1 Python，B-10/B-12 未关闭 |
 
 ## RFC 摘要
 
@@ -30,7 +30,7 @@
 
 ## 1. 背景与旧实现盘点
 
-- **旧实现（2026-12-16 已删除）**：原 `services/srs-service/app` 下的 Python 过渡服务，入口 `app/main.py`，路由在 `app/api.py`，领域逻辑在 `app/domain`，数据访问在 `app/repo.py`。`docs/05-progress.md` 记录 187 条单测（其中 7 条真库），并明确是过渡，不是目标 Go 栈。[服务 README](../../../../../services/srs-service/README.md) 是介绍入口。
+- **旧实现（2026-12-16 已删除）**：原 `services/srs-service/app` 下的 Python 过渡服务，入口 `app/main.py`，路由在 `app/api.py`，领域逻辑在 `app/domain`，数据访问在 `app/repo.py`。`docs/core/05-progress.md` 记录 187 条单测（其中 7 条真库），并明确是过渡，不是目标 Go 栈。[服务 README](../../../../../services/srs-service/README.md) 是介绍入口。
 - **设计时表/代码不一致（旧代码已删除）**：原 `app/repo.py:37-39` 及后续查询 JOIN/读写的是 `user_books`、`book_words`、`learning_states`、`daily_draw_words`、`sessions`、`notebook_entries`；全服务没有 `user_words` 查询。v2 baseline 只有 `books`、`user_words`、`review_records`、`daily_draws` 四张学习核心表（`db/baseline/03-svc_srs.sql`）。
 - **核心问题清单**：
   - 键还是 bigint 自增 ID，跨服务只保留整数；v2 要求对外只暴露 `w_…` / `b_…` / `u_…` 字符串 ID，内部外键为 `word_uid`/`user_id`。
@@ -61,7 +61,7 @@
 
 ### 3.1 目标技术栈与结构
 
-- Go、chi、pgx、sqlc（按 [进度看板 §4.1](../../../../05-progress.md) 的 srs 技术栈行）；只用现有依赖，不引入 ORM。JWT/JWKS 可用标准库 `crypto/ed25519` 与现有 auth 契约实现，若需要用新库则单列审批。
+- Go、chi、pgx、sqlc（按 [进度看板 §4.1](../../../../core/05-progress.md) 的 srs 技术栈行）；只用现有依赖，不引入 ORM。JWT/JWKS 可用标准库 `crypto/ed25519` 与现有 auth 契约实现，若需要用新库则单列审批。
 - 目录提案：`cmd/srsd/main.go` 只做装配；`internal/config`、`internal/httpapi`（路由/鉴权中间件/DTO）、`internal/service`（用例、事务编排）、`internal/repo`（sqlc 查询）、`internal/domain`（draw/ordering/schedule/streak）、`internal/clients`（auth/users/words/train）分层。纯规则不碰 HTTP/DB，便于黄金用例。
 - SQL 迁移仍走仓库的 `db/migrations` + `db/baseline` 流程，不在服务启动时自动迁库；sqlc 生成代码。所有服务间调用是 HTTP，禁止跨库 SQL/JOIN。
 - 配置用环境变量注入，名称为建议：`SRS_DATABASE_URL`、`SRS_LISTEN_ADDR`、`SRS_AUTH_JWKS_URL`、`SRS_AUTH_ISSUER`、`SRS_AUTH_AUDIENCE`、`SRS_AUTH_BASE_URL`、`SRS_SERVICE_CLIENT_ID`、`SRS_SERVICE_CLIENT_SECRET`、`SRS_USER_SERVICE_URL`、`SRS_WORD_SERVICE_URL`、`SRS_TRAIN_SERVICE_URL`、`SRS_DEFAULT_TZ`。客户端密钥只从环境/密钥注入，不进仓库、日志或响应；默认时区建议 `Asia/Shanghai`，请求 `X-User-TZ` 优先。
@@ -191,7 +191,7 @@
 ### 3.6 数据迁移与切换
 
 - **现状与执行前检查**：v2 数据库已按 baseline 建好 4 表并 seed 8 本；目前没有 v1→v2 的 srs 用户学习数据回填逻辑。切换前由部署者查一遍四表行数（尤其 `user_words`、`review_records`、`daily_draws`）和 sequence/约束，记录到变更记录。如果发现需要保留的真实旧用户数据，**停止自动切换，另立 ETL 设计**；不在本设计里猜映射，也不跨库 SQL/JOIN。
-- **允许的新增**：只有生词本扩展表（建议名 `notebook_entries`，服务自有，无跨库外键）。按 AGENTS §2 先登记 [进度看板 §3](../../../../05-progress.md)、取得数据层负责人明确同意，再在同一实现 PR 写 `db/migrations/YYYYMMDDHHMM__srs__…sql` 并同步 `db/baseline/03-svc_srs.sql`。推荐一行一对 （user_id, word_uid），软删 `removed_at`，重加恢复；具体索引/约束在 migration 评审定。**本 PR 不创建表**。
+- **允许的新增**：只有生词本扩展表（建议名 `notebook_entries`，服务自有，无跨库外键）。按 AGENTS §2 先登记 [进度看板 §3](../../../../core/05-progress.md)、取得数据层负责人明确同意，再在同一实现 PR 写 `db/migrations/YYYYMMDDHHMM__srs__…sql` 并同步 `db/baseline/03-svc_srs.sql`。推荐一行一对 （user_id, word_uid），软删 `removed_at`，重加恢复；具体索引/约束在 migration 评审定。**本 PR 不创建表**。
 - **前置依赖（都落地后才可切换）**：
   1. auth-service 资源服务接入 + srs 服务客户端凭证/scope（用户 token、service token、入站 scope）。
   2. user-service 能读/写 `current_book_uid`（已于 2026-12-16 实现并直接切换，旧列已删除），并通过用户 token 接受 `/users/me/settings`；srs 内部读设置的路径按当前完整前缀 `/users/internal/settings/{user_id}` 对齐，不能直读其库。
@@ -223,15 +223,15 @@
 
 以下为**实现 PR**需同步的项；本设计 PR 只新增本稿，不改公共文档：
 
-- [ ] [docs/01-architecture.md](../../../../01-architecture.md)：如有服务边界/表归属的新表述，以一句话指向本稿。
-- [ ] [docs/02-api-contract.md](../../../../02-api-contract.md)：补上实际存在的 `internal/states/batch`、新 `internal/notebook/add`、session 去留、字符串 ID、auth scope、状态新词返回、export 字段与 v2 周期（交汇契约需双方确认）。
-- [ ] [docs/03-db-schema.md](../../../../03-db-schema.md)：扩表（若获批）及 review/auth 相关约束同步；与 v2 baseline 的旧冲突应注明以专门文档/基线为准。
-- [ ] [docs/04-dev-handbook.md](../../../../04-dev-handbook.md)：联调顺序/env 配置/本地起服务方式（如涉及）。
-- [ ] [docs/05-progress.md](../../../../05-progress.md)：srs 行、B-10/B-11/B-12 证据、设计/实现状态与阻塞关闭。
-- [ ] [docs/07-fsrs-architecture.md](../../../../07-fsrs-architecture.md)：export 白名单/降级过滤/版本字段交界（trainer/A 线确认）。
-- [ ] [docs/08-srs-决策与接口增补.md](../../../08-srs-决策与接口增补.md)、[docs/09-前端接口冻结清单.md](../../../../09-前端接口冻结清单.md)、[docs/14-数据库设计v2.md](../../../14-数据库设计v2.md)：标注 v1 旧字段/会话已被 v2 取代，保留决策历史，不静默改结论；待确认项有结论后再更新。
+- [ ] [docs/core/01-architecture.md](../../../../core/01-architecture.md)：如有服务边界/表归属的新表述，以一句话指向本稿。
+- [ ] [docs/core/02-api-contract.md](../../../../core/02-api-contract.md)：补上实际存在的 `internal/states/batch`、新 `internal/notebook/add`、session 去留、字符串 ID、auth scope、状态新词返回、export 字段与 v2 周期（交汇契约需双方确认）。
+- [ ] [docs/core/03-db-schema.md](../../../../core/03-db-schema.md)：扩表（若获批）及 review/auth 相关约束同步；与 v2 baseline 的旧冲突应注明以专门文档/基线为准。
+- [ ] [docs/core/04-dev-handbook.md](../../../../core/04-dev-handbook.md)：联调顺序/env 配置/本地起服务方式（如涉及）。
+- [ ] [docs/core/05-progress.md](../../../../core/05-progress.md)：srs 行、B-10/B-11/B-12 证据、设计/实现状态与阻塞关闭。
+- [ ] [docs/core/07-fsrs-architecture.md](../../../../core/07-fsrs-architecture.md)：export 白名单/降级过滤/版本字段交界（trainer/A 线确认）。
+- [ ] [docs/08-srs-决策与接口增补.md](../../../08-srs-决策与接口增补.md)、[docs/core/09-前端接口冻结清单.md](../../../../core/09-前端接口冻结清单.md)、[docs/14-数据库设计v2.md](../../../14-数据库设计v2.md)：标注 v1 旧字段/会话已被 v2 取代，保留决策历史，不静默改结论；待确认项有结论后再更新。
 - [ ] [docs/15-v2-跨库改造.md](../../../15-v2-跨库改造.md)：`current_book_uid`、read-service 调用路径/scope 的落地状态。
-- [ ] [docs/02-api-contract.md](../../../../02-api-contract.md) 的 OpenAPI/接口文档与 [服务 README](../../../../../services/srs-service/README.md)、根 [README](../../../../../README.md)、[db/README](../../../../../db/README.md) 如有受影响一并更新。
+- [ ] [docs/core/02-api-contract.md](../../../../core/02-api-contract.md) 的 OpenAPI/接口文档与 [服务 README](../../../../../services/srs-service/README.md)、根 [README](../../../../../README.md)、[db/README](../../../../../db/README.md) 如有受影响一并更新。
 - [ ] auth-service/word-service/read-service 各服务 README/API 文档和配置样例（只写变量名，不写密钥）。
 
 ## 4. 影响面

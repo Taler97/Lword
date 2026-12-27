@@ -53,7 +53,7 @@ def next_difficulty(difficulty: Tensor, ratings: Tensor, weights: Tensor) -> Ten
 def next_stability(
     stability: Tensor, difficulty: Tensor, recall_prob: Tensor, ratings: Tensor, weights: Tensor,
 ) -> Tensor:
-    """S' for both branches of docs/06 (not the py-fsrs short-term branch)."""
+    """S' for both branches of docs/core/06 (not the py-fsrs short-term branch)."""
     float_rating = ratings.to(weights.dtype)
     s_forget = (
         weights[11]

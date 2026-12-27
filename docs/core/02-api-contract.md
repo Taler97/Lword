@@ -115,7 +115,7 @@
 - **access token**：EdDSA（Ed25519）JWT，header 带 `kid`；默认 15 分钟。claims：`iss="auth-service"`、`aud="retain-the-word"`、`sub=<数字 user_id 字符串>`、`uid="u_000001"`、`sid=<family_id>`、`token_use="user"`、`iat`、`exp`、`jti`。验签必须校验 `alg/kid/iss/aud/exp/token_use`，缺 `exp` 一律拒绝。
 - **refresh token**：opaque 随机串（≥256 bit），服务端只存 SHA-256 哈希；默认 30 天；每次 `/auth/refresh` 轮换，旧 token 复用会吊销整个会话链（family）。
 - **service token**：EdDSA JWT，默认 15 分钟；`sub="svc:<client_id>"`、`cid=<client_id>`、`token_use="service"`、`scope` 以空格分隔（如 `users:settings:read word:internal:read`）；响应 `access_token / token_type / expires_in / scope`。
-- **邮箱验证码**：`POST /auth/email/code` 只收 `email`。邮箱格式合法时统一返回 `200` 与 `data:{cooldown_seconds:60}`（不区分已注册、冷却中或额度已满；200 仅表示受理）；请求/邮箱格式非法 `400/10001`，Resend 发信失败 `503/90002`，网关 IP 限流 `429/20005`，其他内部错误 `500/90001`；响应 `Cache-Control: no-store`。默认码有效期 600s、成功发信后冷却 60s、单码 5 次错后作废、每邮箱每固定小时最多 5 次发送（含失败尝试）；状态在 `svc_auth.auth_email_codes` 持久化。`email_code` 是 JSON 字符串而非数值（前导零有意义），缺失/类型/长度不合法为 `400/10001`；错/过期/已用/错误次数耗尽统一 `400/20006`「邮箱验证码无效或已过期」。验证码正确但邮箱已注册仍 `409/50001` 并消费该码；注册成功响应仍是 TokenPair，且同事务写 `accounts.email_verified_at = now()`、不回填存量账号。详细规则见 [邮箱验证码注册设计](../services/auth-service/design/邮箱验证码注册设计.md)。
+- **邮箱验证码**：`POST /auth/email/code` 只收 `email`。邮箱格式合法时统一返回 `200` 与 `data:{cooldown_seconds:60}`（不区分已注册、冷却中或额度已满；200 仅表示受理）；请求/邮箱格式非法 `400/10001`，Resend 发信失败 `503/90002`，网关 IP 限流 `429/20005`，其他内部错误 `500/90001`；响应 `Cache-Control: no-store`。默认码有效期 600s、成功发信后冷却 60s、单码 5 次错后作废、每邮箱每固定小时最多 5 次发送（含失败尝试）；状态在 `svc_auth.auth_email_codes` 持久化。`email_code` 是 JSON 字符串而非数值（前导零有意义），缺失/类型/长度不合法为 `400/10001`；错/过期/已用/错误次数耗尽统一 `400/20006`「邮箱验证码无效或已过期」。验证码正确但邮箱已注册仍 `409/50001` 并消费该码；注册成功响应仍是 TokenPair，且同事务写 `accounts.email_verified_at = now()`、不回填存量账号。详细规则见 [邮箱验证码注册设计](../../services/auth-service/design/邮箱验证码注册设计.md)。
 - **logout/change-password 响应**：`data:null`；改密/全量登出后旧 refresh token 全部失效。
 - `GET /auth/me` 返回 `user_id`（`u_...`）、`email`、`nickname`、`created_at`。
 - token 相关响应加 `Cache-Control: no-store`；错误码：`10001` 参数、`20001` 未认证、`20002` access 过期、`20003` refresh 无效/过期/已吊销/复用、`20004` 账号禁用（403）、`20005` 限流/锁定（429）、`20006` 邮箱验证码无效或已过期（400）、`30001` 无权限（scope/token_use 不符）、`50001` 邮箱冲突、`90002` 邮箱验证码暂时无法发送（503）。
@@ -164,7 +164,7 @@
 
 ## 4. srs-service（前缀 `/srs`）
 
-> **2026-12-19 起采用统一学习流程 v3**（[26 · 统一学习流程设计稿](26-统一学习流程设计稿.md)）。所有词走同一条流程，不再分新词与复习阶段；核心是「三选一 + 10 秒倒计时 → 单词详细页 → 下一个」，秒了是跳过旁路并进入秒杀名单，可在名单里逐词恢复（§4「秒杀名单与恢复」）。2026-12-18 的 v2 五态 / learn-complete / grade / quick-known 旧接口已退役，不双写、不灰度。旧 `/draw`、`/session/*`、`/skip/{word_id}` 也已退役；服务端没有 `session_id`、`cursor`、`expires_at`。
+> **2026-12-19 起采用统一学习流程 v3**（[26 · 统一学习流程设计稿](../design/26-统一学习流程设计稿.md)）。所有词走同一条流程，不再分新词与复习阶段；核心是「三选一 + 10 秒倒计时 → 单词详细页 → 下一个」，秒了是跳过旁路并进入秒杀名单，可在名单里逐词恢复（§4「秒杀名单与恢复」）。2026-12-18 的 v2 五态 / learn-complete / grade / quick-known 旧接口已退役，不双写、不灰度。旧 `/draw`、`/session/*`、`/skip/{word_id}` 也已退役；服务端没有 `session_id`、`cursor`、`expires_at`。
 
 ### 词书与今日计划
 
@@ -176,7 +176,7 @@
 | GET | `/today` | **只读**当前 `X-User-TZ` 当地日的计划；没有计划返 `has_plan:false`，不创建、不重抽、不改表 |
 | POST | `/study/enter` | 建/恢复当天当前计划；先同步补结到期旧 pending（失败 503 且不建新计划），成功才按当前书与 `daily_remember_limit` 建/恢复计划。改 N、普通换书、换时区都不改当天已建计划；换书重开只走 `/switch` |
 
-`POST /books/{book_id}/switch`（2026-12-24 增补，[设计稿](../services/srs-service/design/srs-book-switch-reset-设计稿.md)）无业务请求体（空 body 或 `{}`），鉴权、词书校验和错误沿用 `join`。它先设 `current_book_uid` 并读回确认，再按计划快照判定；`same_book` 看目标与当前计划的 `book_uid` 是否相同，不看可能已被旧 `join` 改过的设置。动作矩阵：
+`POST /books/{book_id}/switch`（2026-12-24 增补，[设计稿](../../services/srs-service/design/srs-book-switch-reset-设计稿.md)）无业务请求体（空 body 或 `{}`），鉴权、词书校验和错误沿用 `join`。它先设 `current_book_uid` 并读回确认，再按计划快照判定；`same_book` 看目标与当前计划的 `book_uid` 是否相同，不看可能已被旧 `join` 改过的设置。动作矩阵：
 
 | 有效当天当前计划 | 目标书 | 结果（写入） | `today_plan_action` |
 |---|---|---|---|
@@ -222,12 +222,12 @@
 | POST | `/study/next` | `{word_uid}`，无 `operation_id`；只接受当前 `phase=detail` 队首，置 `done` 并推进；末项 next 后 `closed:true`、`current_head:null`。**永不调 compute、不写 attempt/review**，没有 compute 503 |
 | GET | `/quick-known` | 秒杀名单，查询 `page`（默认 1）、`page_size`（默认 20，1–100）；只读当前用户的 `user_words.skipped_at IS NOT NULL` |
 | POST | `/quick-known/{word_id}/restore` | 无请求体、无 `operation_id`；只删除当前用户该词 `skipped_at IS NOT NULL` 的 `user_words` 行，`data:{word_id,restored}`。见「秒杀名单与恢复」 |
-| GET | `/word-checklist` | 新用户词汇清单状态 / 题单 / 结果；只读，不落库。完整规则见 [30 · 新用户词汇清单设计稿](30-新用户词汇清单测试设计稿.md)，字段见下文「新用户词汇清单」 |
+| GET | `/word-checklist` | 新用户词汇清单状态 / 题单 / 结果；只读，不落库。完整规则见 [30 · 新用户词汇清单设计稿](../design/30-新用户词汇清单测试设计稿.md)，字段见下文「新用户词汇清单」 |
 | POST | `/word-checklist/complete` | 提交勾选词；同一事务写清单 completed 快照与跳过 `user_words`；幂等以版本 + 书 + 勾选集合判定 |
 | POST | `/word-checklist/skip` | 记一次「先不测试」（`state=skipped`）；不写任何词；同版本同书幂等 |
 | GET | `/state/{word_id}` | 无记录/仅跳过也返 200（`mastery:new` 可带 `skipped_at`）；已学带 `fsrs_state` 等状态 |
 | GET | `/streak` | 当前/最长连续天数、今日是否活跃；按已接受 `study_attempts.created_at` 的用户本地日去重（含 pending answer 与 instant） |
-| GET / POST / DELETE | `/notebook`、`/notebook/add`、`/notebook/{word_id}` | 生词本；2026-12-16 已实现并部署，见 §4.2 与 [生词本设计稿](historyDesign/services/srs-service/design/srs-notebook-设计稿.md) |
+| GET / POST / DELETE | `/notebook`、`/notebook/add`、`/notebook/{word_id}` | 生词本；2026-12-16 已实现并部署，见 §4.2 与 [生词本设计稿](../historyDesign/services/srs-service/design/srs-notebook-设计稿.md) |
 
 `word_uid` 必须匹配 `w_[0-9]{8}`；`operation_id` 是客户端为一次用户动作生成并在重试时复用的规范 UUID（8-4-4-4-12 十六进制）。`choice` 只收 `instant | unknown | known`；`elapsed_ms` 必须是 JSON 整数 0..10000（不是字符串、浮点或布尔），**所有 choice 都允许 10000**。不收 `rating`/`hint_level`/日期或未知字段；参数非法一律 `400/10001`。有效评分映射：
 
@@ -254,7 +254,7 @@
 
 ### 新用户词汇清单（feature flag `SRS_WORD_CHECKLIST_ENABLED`，默认关闭）
 
-完整产品语义、题面文案、可访问性与恢复交互见 [docs/30 · 新用户词汇清单测试设计稿](30-新用户词汇清单测试设计稿.md)。服务端 flag 关闭时 `GET` 返回 `state:"unavailable"`，`complete` / `skip` 返回 `409/10002`。三条接口都要用户登录，用户从 token 取，不接收 `user_id`，不需要 `operation_id`。
+完整产品语义、题面文案、可访问性与恢复交互见 [docs/design/30 · 新用户词汇清单测试设计稿](../design/30-新用户词汇清单测试设计稿.md)。服务端 flag 关闭时 `GET` 返回 `state:"unavailable"`，`complete` / `skip` 返回 `409/10002`。三条接口都要用户登录，用户从 token 取，不接收 `user_id`，不需要 `operation_id`。
 
 `GET /srs/word-checklist` 只读，不落库；flag 关闭始终 `unavailable`（即使有终态行；重启前已存在的终态行在 flag 关闭时也读为 `unavailable`）。`data` 形状：
 
@@ -285,7 +285,7 @@
 | GET | `/internal/states/{user_id}` | 服务 token `srs:states:read`；旧分页端点，deprecated；请勿再用来无界拉全量 |
 | GET | `/internal/reviews/export` | 服务 token `srs:reviews:export`；训练导出，见 4.1；只含实际写 FSRS 的成功迁移，不是所有已接受动作的全集 |
 | GET | `/internal/study-attempts/export` | 服务 token `srs:attempts:export`；stats 统计用已接受动作账本，见 4.3 |
-| POST | `/internal/notebook/add` | 服务 token `srs:notebook:write`；已实现并部署，read 现在走该路径。见 §4.2 / [生词本设计稿](historyDesign/services/srs-service/design/srs-notebook-设计稿.md) |
+| POST | `/internal/notebook/add` | 服务 token `srs:notebook:write`；已实现并部署，read 现在走该路径。见 §4.2 / [生词本设计稿](../historyDesign/services/srs-service/design/srs-notebook-设计稿.md) |
 
 - 用户路由只收 auth-service 用户 access token（按已验签的数值 `sub` 定位 `user_id`，`uid` 只是公开用户号）；内部路由只收带 scope 的 service token；不信任旧身份头。`X-User-TZ` 可带，缺省/非法回退服务默认时区。旧 `daily_draws` 不再读写，`daily_draws` 表暂留；`user_words.initial_self_eval` 停读停写。
 - 对外 ID 一律字符串（`w_…` / `b_…` / `u_…`）；只有内部协议约定的 `user_id` 可数字。错误用统一信封；本流程的状态/队首/幂等冲突 409，参数 400，缺鉴权 401，无权 403，依赖不可用 503，上游 502 且不泄露内部 URL/凭据。
@@ -328,7 +328,7 @@
 
 #### 4.2 生词本（已实现并部署）
 
-> 2026-12-16 owner 批准 [srs 生词本设计稿](historyDesign/services/srs-service/design/srs-notebook-设计稿.md)（D1–D9），4 条生词本路由已实现、部署并通过 69 项真实验收（[docs/05 §1.13](https://github.com/Taler97/retain-the-word/blob/cf8224d0c2447faf5354a6f0fc1cde70eb62062a/docs/05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)）；此前 501 状态已解除。表结构见设计稿 §2.2 与 [03](03-db-schema.md) §3.7。2026-12-24 owner 又批准 [生词本接入学习闭环设计稿](31-生词本接入学习闭环设计稿.md)，并新增自动候选语义（无 DDL、无路由/响应字段变化）：加入生词本本身**不创建**学习记录、不写 FSRS 字段，但 active 收藏会自动成为后续新建每日计划的新词优先候选（单次最多 N/2，今天已生成的计划不改，不保证次日）。
+> 2026-12-16 owner 批准 [srs 生词本设计稿](../historyDesign/services/srs-service/design/srs-notebook-设计稿.md)（D1–D9），4 条生词本路由已实现、部署并通过 69 项真实验收（[docs/core/05 §1.13](https://github.com/Taler97/retain-the-word/blob/cf8224d0c2447faf5354a6f0fc1cde70eb62062a/docs/05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)）；此前 501 状态已解除。表结构见设计稿 §2.2 与 [03](03-db-schema.md) §3.7。2026-12-24 owner 又批准 [生词本接入学习闭环设计稿](../design/31-生词本接入学习闭环设计稿.md)，并新增自动候选语义（无 DDL、无路由/响应字段变化）：加入生词本本身**不创建**学习记录、不写 FSRS 字段，但 active 收藏会自动成为后续新建每日计划的新词优先候选（单次最多 N/2，今天已生成的计划不改，不保证次日）。
 
 用户路由（auth-service 用户 access token，`token_use=user`；`user_id` 只取已验签的数值 `sub`，body 自报 `user_id` 无效）：
 
@@ -537,7 +537,7 @@ srs 在每个**当日计划**的正常答案待结时以一批调用一次；不
 ## 6. read-service（前缀 `/read`）
 
 阅读侧服务：文章列表/详情、生词率、画布、划词、加生词本、LLM 语法拆分。字段以本节为准；算法与内部实现见
-[services/read-service/design/阅读服务-后端设计稿.md](historyDesign/services/read-service/design/阅读服务-后端设计稿.md)。
+[services/read-service/design/阅读服务-后端设计稿.md](../historyDesign/services/read-service/design/阅读服务-后端设计稿.md)。
 
 | 方法 | 路径 | 说明 | 阶段 | 状态 |
 |---|---|---|---|---|
@@ -813,7 +813,7 @@ word-service 不可用或超时 → `502` + `90003`（**本端点不降级**：�
 
 - `word_ids` 1–20 条，重复项自动去重；格式必须是 `w_` + 8 位数字；超过 20 条 → `400` + `10002`。
 - 逐条用 read 自己的 `ServiceTokenProvider` 服务 token 调 srs internal add（scope `srs:notebook:write`，不再透传用户 Authorization），**部分失败不影响整体**：整包仍返回 `200`。
-- 2026-12-16 srs 生词本表与 4 条路由已实现上线（§4.2、[docs/05 §1.13](https://github.com/Taler97/retain-the-word/blob/cf8224d0c2447faf5354a6f0fc1cde70eb62062a/docs/05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)），501 阻塞已解除；当前失败项由 srs 返回真实错误。加入生词本不创建 `user_words`/`review_records`，不写 FSRS 字段；但 active 收藏会自动成为后续新建每日计划的新词优先候选（到期复习先排、单次最多 N/2、今天已生成的计划不改、不保证次日；见 [31 设计稿](31-生词本接入学习闭环设计稿.md)）。
+- 2026-12-16 srs 生词本表与 4 条路由已实现上线（§4.2、[docs/core/05 §1.13](https://github.com/Taler97/retain-the-word/blob/cf8224d0c2447faf5354a6f0fc1cde70eb62062a/docs/05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)），501 阻塞已解除；当前失败项由 srs 返回真实错误。加入生词本不创建 `user_words`/`review_records`，不写 FSRS 字段；但 active 收藏会自动成为后续新建每日计划的新词优先候选（到期复习先排、单次最多 N/2、今天已生成的计划不改、不保证次日；见 [31 设计稿](../design/31-生词本接入学习闭环设计稿.md)）。
 
 响应 `data`：
 
@@ -926,7 +926,7 @@ word-service 不可用或超时 → `502` + `90003`（**本端点不降级**：�
 
 ## 7. stats-service（前缀 `/stats`）
 
-> 2026-12-16 设计已合并（[设计稿](historyDesign/services/stats-service/design/stats-service-设计稿.md)，PR #63）并已实现部署。P0 已交付 `/today` 与 `/learning/curve`；P1 `/review/forecast` 字段已冻结但不在 P0 交付。v2 起日指标与 streak 数据源改为 SRS `study_attempts`（§4.3），不再用 `review_records` 推断；口径见 §7.2/§7.3。
+> 2026-12-16 设计已合并（[设计稿](../historyDesign/services/stats-service/design/stats-service-设计稿.md)，PR #63）并已实现部署。P0 已交付 `/today` 与 `/learning/curve`；P1 `/review/forecast` 字段已冻结但不在 P0 交付。v2 起日指标与 streak 数据源改为 SRS `study_attempts`（§4.3），不再用 `review_records` 推断；口径见 §7.2/§7.3。
 
 | 方法 | 路径 | 阶段 | 说明 |
 |---|---|---|---|

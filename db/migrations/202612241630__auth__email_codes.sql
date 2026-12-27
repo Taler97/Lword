@@ -1,5 +1,5 @@
 -- 2026-12-24: auth-service 邮箱验证码注册（Resend）。
--- 依据：services/auth-service/design/邮箱验证码注册设计.md（PR #114 已合并）；docs/05-progress.md B-25 / §1.35。
+-- 依据：services/auth-service/design/邮箱验证码注册设计.md（PR #114 已合并）；docs/core/05-progress.md B-25 / §1.35。
 -- owner 已明确同意数据层；新增 auth_email_codes 一张表，不修改 accounts 列、不回填旧账号。
 -- 同 PR 更新 db/baseline/07-svc_auth.sql。
 

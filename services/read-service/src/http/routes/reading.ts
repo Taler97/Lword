@@ -59,7 +59,7 @@ export function registerReadingRoutes(
       viewState: parsed.data.view_state,
     });
     if (result.conflict) {
-      // docs/02 §6：40901 必须把服务端最新画布放进 data，客户端据此静默合并。
+      // docs/core/02 §6：40901 必须把服务端最新画布放进 data，客户端据此静默合并。
       return reply.code(409).send({
         code: Codes.CANVAS_CONFLICT,
         message: 'canvas version conflict',

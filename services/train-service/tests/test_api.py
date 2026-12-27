@@ -1,7 +1,7 @@
 """train-service 接口层：契约、校验、个性化参数生命周期、候选模型导入。
 
 这里不重算 FSRS —— 数值正确性在 test_fsrs_golden.py 里由黄金用例钉死；
-本文件只验证"接口行为"，字段名一律按 docs/02 §5.1 的 FSRSInterval。
+本文件只验证"接口行为"，字段名一律按 docs/core/02 §5.1 的 FSRSInterval。
 """
 
 from __future__ import annotations

@@ -1,5 +1,5 @@
--- 2026-12-19: 统一学习流程 v3（docs/26-统一学习流程设计稿.md §2.8 / D12）。
--- 依据 owner 在 PR #91 合并后「开始实现吧已经合并了」的授权，docs/05-progress.md B-23 已登记。
+-- 2026-12-19: 统一学习流程 v3（docs/design/26-统一学习流程设计稿.md §2.8 / D12）。
+-- 依据 owner 在 PR #91 合并后「开始实现吧已经合并了」的授权，docs/core/05-progress.md B-23 已登记。
 -- 旧 5 态 -> 新 3 态；删除 kind 与 initial 计数；study_attempts 加 choice / elapsed_ms 与映射 CHECK。
 -- migration 先保存回滚场景 A 所需的旧值快照（同库，不删旧业务行）；同 PR 更新 db/baseline/03-svc_srs.sql。
 
@@ -62,7 +62,7 @@ ALTER TABLE public.study_attempts ADD CONSTRAINT study_attempts_stage_rating_che
     OR (stage = 'quick_known' AND rating IS NULL)
 );
 
--- choice / elapsed 的派生映射必须与 docs/26 D2/D3 一致。
+-- choice / elapsed 的派生映射必须与 docs/design/26 D2/D3 一致。
 -- instant 只在 quick_known 且 rating NULL；unknown=again；known 按用时 easy/good/hard/easy。
 ALTER TABLE public.study_attempts ADD CONSTRAINT study_attempts_choice_rating_check CHECK (
     choice IS NULL

@@ -33,7 +33,7 @@
 |---|---|---|
 | `README.md:1` | `# Retain the Word` | `# Lword` |
 | `README.md:11` | 演示封面的 `alt="Retain the Word 产品演示：读到的，留下来的。点击观看完整视频"` | alt 改为 `Lword 产品演示：读到的，留下来的。点击观看完整视频`；媒体链接与文件名不动 |
-| `docs/工程README.md:1` | `# Retain the Word · 工程 README` | `# Lword · 工程 README` |
+| `docs/README.md:1` | `# Retain the Word · 工程 README` | `# Lword · 工程 README` |
 | `deploy/gateway/README.md:1` | `# Retain the Word 开发期对外网关` | `# Lword 开发期对外网关` |
 | `deploy/gateway/nginx.conf:1` 注释 | `# Retain the Word 开发期对外网关（Nginx，监听 80）` | `# Lword 开发期对外网关（Nginx，监听 80）` |
 | `deploy/gateway/retain-gateway.service:2` | `Description=Retain the Word API Gateway (Nginx on port 80)` | `Description=Lword API Gateway (Nginx on port 80)` |
@@ -44,7 +44,7 @@
 | `services/auth-service/design/邮箱验证码注册设计.md:116,119,122` | 规范示例中的发件人、主题、正文 | 把旧品牌字样改为 `Lword` |
 | `services/auth-service/internal/mail/resend.go:48,86` | 主题、正文模板含 `Retain the Word` | 改为 `Lword`，其余文案、TTL、格式不变 |
 | `services/auth-service/internal/mail/resend_test.go:19,58,70` | 旧品牌期望值 | 同值改成 `Lword` |
-| `docs/29-阅读页重设计-单图拆句与点词即查.md:37` | 顶栏示意图 `R / Retain Reader` | `R / Lword Reader`（只改文档示意，不改前端） |
+| `docs/design/29-阅读页重设计-单图拆句与点词即查.md:37` | 顶栏示意图 `R / Retain Reader` | `R / Lword Reader`（只改文档示意，不改前端） |
 
 `services/auth-service/design/邮箱验证码注册设计.md:31` 是日期带头的历史验收记录（当时确实用旧发件名发过测试信），保留旧名不改写；实施时在该段附近注明这是改名前记录，规范示例以表格中列出的行和本稿为准。
 
@@ -82,7 +82,7 @@
 | 接口 | 不动路由、schema、字段、错误码；`aud` 保持 `retain-the-word` |
 | 服务 | auth-service 的邮件主题/正文模板与运行时发件人显示名；各服务 systemd Description；trainer 包描述文字 |
 | 已存数据 | 无需迁移；不改账号、验证码、session 数据 |
-| 文档 | 根 README、docs/工程README、docs/29 一处示意图、auth 设计稿规范示例、网关说明；docs/32 本稿 |
+| 文档 | 根 README、docs/README、docs/design/29 一处示意图、auth 设计稿规范示例、网关说明；docs/design/32 本稿 |
 
 ## 4. 回滚方式
 

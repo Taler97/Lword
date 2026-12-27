@@ -1,5 +1,5 @@
 -- 2026-12-15: articles 增加署名/出处/许可三列，供公版/CC 阅读素材合规记录。
--- 依据：docs/05-progress.md B-13（已同意）。
+-- 依据：docs/core/05-progress.md B-13（已同意）。
 
 BEGIN;
 

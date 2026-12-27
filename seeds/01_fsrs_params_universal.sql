@@ -4,7 +4,7 @@
 -- 幂等：version = 1 已存在则跳过，可重复执行
 -- 换参数集 = 插入 version + 1 的新行，不覆盖旧行（保留 enabled_at 历史）
 -- 依据：open-spaced-repetition/py-fsrs DEFAULT_PARAMETERS（FSRS-6，21 个权重）
--- 详见 docs/06-fsrs.md
+-- 详见 docs/core/06-fsrs.md
 -- ============================================================
 
 BEGIN;

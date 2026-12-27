@@ -1,7 +1,7 @@
 # 06 · FSRS 调度规格
 
 > 本文是 `train-service.compute` 的唯一算法说明，也是 srs 与 train 的接口依据。
-> 参数集见 [seeds/01_fsrs_params_universal.sql](../seeds/01_fsrs_params_universal.sql)，已灌入 `svc_train`。
+> 参数集见 [seeds/01_fsrs_params_universal.sql](../../seeds/01_fsrs_params_universal.sql)，已灌入 `svc_train`。
 > 权威来源：[py-fsrs `scheduler.py`](https://github.com/open-spaced-repetition/py-fsrs/blob/main/fsrs/scheduler.py)（FSRS-6）。
 
 ## 1. 职责边界
@@ -131,7 +131,7 @@ FSRS 的评分仍是四档 `again / hard / good / easy`（G=1..4）；统一流�
 - **10 秒到点不自动提交**：到点停表但仍可点三个按钮；认识且 `elapsed_ms=10000` → easy，不认识 → again，秒了仍退出。到点后不再产生 good/hard；没有「超时自动 again/unknown」的隐式提交。第一次点选才提交并锁定；服务端不强制截止/不防作弊，刷新未答卡重新计时。所有 choice 都允许 10000；`elapsed_ms` 必须是 JSON 整数 0..10000（不是字符串/浮点/布尔）。
 - **首评也接受 easy**：`first_recall` 允许 again/hard/good/easy 四档（v2 的三档限制已撤销），首评 easy 的黄金值为 S0=8.2956、D0=1.0000。**复习 again 也调 compute** 并写 `review_records`、不进当天队尾重做。
 - **提示退役**：统一流程没有 hint 按钮/等级，新写 `hint_level` 恒为 `none`、`total_hints` 不增加；旧 `l1/l2/l3` 收窄评分与 `learn-complete` 仅保留历史数据可读，不再产生。v2 的 `unknown/vague/known` 自评与 `initial_self_eval` 不再写。
-- `choice → stage/rating` 由 DB 的 `study_attempts_choice_rating_check` 再校验一次（见 [docs/03 §3.5](03-db-schema.md)）；`instant` 必为 `quick_known + NULL`，绝不进 compute-batch。
+- `choice → stage/rating` 由 DB 的 `study_attempts_choice_rating_check` 再校验一次（见 [docs/core/03 §3.5](03-db-schema.md)）；`instant` 必为 `quick_known + NULL`，绝不进 compute-batch。
 
 ## 7. 与「次日起复习」的适配
 
@@ -143,12 +143,12 @@ FSRS 的评分仍是四档 `again / hard / good / easy`（G=1..4）；统一流�
 4. **复习（`review`）**：送答前已有的 `stability/difficulty`，`elapsed_days = ElapsedDays(last_review_at, attempt.created_at, plan 时区)`。成功更新 `user_words`、写一条 `review_records`（`state_before` 非空）并回填 attempt 的 `review_record_id`；`again` 也走 compute 并写记录，`lapse_count++</BT>、`state_after = NextState(state, rating)`，**不回当天 queue 队尾**。成功后 `last_review_at = reviewed_at`；`next_review_at = ApplyInterval(reviewed_at, next_interval_days, plan 时区)`（`intervalDays &lt; 1` 落到 reviewed_at 当地次日 00:00，否则 reviewed_at 当地时间 00:00 + I 天）。新写恒 `hint_level=none`。
 5. **`reviewed_at` 是原答案时刻**：批里每条 `reviewed_at = study_attempts.created_at`（UTC，用户第一次接受 answer 的服务器时刻），不是 midnight sweeper 或最后 answer 的结算时刻；`review_records.reviewed_at`、`last_review_at` 与 `elapsed_days` 都按它。这样晚结算不改写事实，也不把到期时刻往结算日漂。
 6. **失败与整批**：compute-batch 非 2xx/超时/缺结果/顺序·`item_id` 不符/空 S·D → `503/90002`，该次结算事务全回滚、**不本地兜底算**。最后 answer 触发失败时该 answer 回滚（项仍 `waiting_answer`、`answered_count` 回退；之前已提交的 pending 保留），同 `operation_id` 重试；午夜失败留下 pending 下轮重试，`enter` 补结失败则不建当天新计划。仅 `instant` 不依赖 compute。
-7. **秒了不是 FSRS**：`choice=instant` 不送 compute、不写 `review_records`、不改 FSRS 状态；写 `user_words.skipped_at=now` 并把当前 FSRS/掌握度/计数清成 skipped 形态（历史 records/attempts 不删），写 `stage=quick_known rating NULL` 的 attempt，计当天一项完成、同事务转 `showing_detail`。该词永久不再进入候选/复习。详见 [docs/26 §2.3/§2.4](26-统一学习流程设计稿.md)。
+7. **秒了不是 FSRS**：`choice=instant` 不送 compute、不写 `review_records`、不改 FSRS 状态；写 `user_words.skipped_at=now` 并把当前 FSRS/掌握度/计数清成 skipped 形态（历史 records/attempts 不删），写 `stage=quick_known rating NULL` 的 attempt，计当天一项完成、同事务转 `showing_detail`。该词永久不再进入候选/复习。详见 [docs/design/26 §2.3/§2.4](../design/26-统一学习流程设计稿.md)。
 8. 因上一次复习的 `last_review_at` 是原答日、`next_review_at` 是当地 00:00，常规到期词 `t≥1`；仍保留 5.4 的 `min()` 分支，防止同日补答/时钟异常造成 `t&lt;1` 时算出负数。
 
 ## 8. `compute-batch` 契约
 
-`POST /train/fsrs/compute-batch`（服务间调用，完整字段与错误见 [02-api-contract.md](02-api-contract.md) §5.1.1；设计 [docs/26 §2.6](26-统一学习流程设计稿.md)）。新 srs 只调这个批量入口，**一次 plan 一批**；旧 `POST /train/fsrs/compute` 只为旧调用方兼容保留，新 srs 不调用、更不得 N 次循环。
+`POST /train/fsrs/compute-batch`（服务间调用，完整字段与错误见 [02-api-contract.md](02-api-contract.md) §5.1.1；设计 [docs/design/26 §2.6](../design/26-统一学习流程设计稿.md)）。新 srs 只调这个批量入口，**一次 plan 一批**；旧 `POST /train/fsrs/compute` 只为旧调用方兼容保留，新 srs 不调用、更不得 N 次循环。
 
 请求 `user_id` + `items[1..50]`，每项至少：
 
@@ -174,7 +174,7 @@ FSRS 的评分仍是四档 `again / hard / good / easy`（G=1..4）；统一流�
 - 每项：`rating ∈ {again, hard, good, easy}` 严格字符串，`hint_level` 新写 `none`；`stability/difficulty` 为 null 表示首评（5.1 初始状态），旧词复习传已有状态；有 `stability` 必须给 `elapsed_days`；`reviewed_at` 是 attempt.created_at 的 UTC RFC3339（不是结算时间）。`item_id`/`choice`/`elapsed_ms` 等不属 train 的字段会被 `extra=forbid` 拒不接收。
 - 响应 `data`：`{model_kind, params_version, results:[{item_id, next_interval_days, new_stability, new_difficulty, retrievability}]}`。`retrievability` 在 `stability=null`（首评）为 `null`，不要伪造成 1.0；首评 `next_interval_days` 也照算返回，srs 按第 7 节忽略并压到下一 plan 日 00:00。
 - **整批原子拒绝**：空数组 / 超过 50 / 重复或空白 `item_id` / 非法 rating·hint / 数值 NaN·Inf / 给了 stability 无 elapsed_days / 任一 FSRS 输入错 → 整批 `400/10001`、`data:null`，**不返回任何部分 results**。参数不存在（表空）→ `500/90001`，不用硬编码兜底悄悄算；缺 token 401、scope 错 403。train 接口只读、不写任何表，失败后可安全重试同一批。
-- **srs fail-closed**：compute-batch 非 2xx、超时、缺项/乱序·`item_id` 不符、空 `new_stability/new_difficulty` → `503/90002`，不在本地算，本次结算事务全回滚：不写 `user_words`/`review_records`、不回填 `review_record_id`。最后 answer 失败连该 answer 一起回滚，午夜失败留下 pending 重试；详见 [07](07-fsrs-architecture.md) §7 与 [docs/26 §2.4](26-统一学习流程设计稿.md)。
+- **srs fail-closed**：compute-batch 非 2xx、超时、缺项/乱序·`item_id` 不符、空 `new_stability/new_difficulty` → `503/90002`，不在本地算，本次结算事务全回滚：不写 `user_words`/`review_records`、不回填 `review_record_id`。最后 answer 失败连该 answer 一起回滚，午夜失败留下 pending 重试；详见 [07](07-fsrs-architecture.md) §7 与 [docs/design/26 §2.4](../design/26-统一学习流程设计稿.md)。
 
 ## 9. 黄金用例（契约测试基线）
 

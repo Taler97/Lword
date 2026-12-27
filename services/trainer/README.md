@@ -1,6 +1,6 @@
 # trainer · 离线 FSRS-6 训练器
 
-> 依据：[docs/07-fsrs-architecture.md](../../docs/07-fsrs-architecture.md)。本文只描述离线训练器，不改变 `train-service` 的 compute 路径。
+> 依据：[docs/core/07-fsrs-architecture.md](../../docs/core/07-fsrs-architecture.md)。本文只描述离线训练器，不改变 `train-service` 的 compute 路径。
 
 独立 Python 包（`retain-fsrs-trainer`），在 GPU/开发机上离线运行：
 
@@ -92,7 +92,7 @@ fsrs-trainer train --input .local/synthetic-export.json --user-id u_synthetic `
   --output .local/model.json --device auto
 ```
 
-验证报告（本地合成数据，非生产数据）见 [docs/05-progress.md](../../docs/05-progress.md) 最新 trainer 条目。
+验证报告（本地合成数据，非生产数据）见 [docs/core/05-progress.md](../../docs/core/05-progress.md) 最新 trainer 条目。
 
 2026-12-24 开发机实测（Windows / Python 3.12 / torch 2.11.0+cu128 / RTX 4060 Laptop）：
 
@@ -104,6 +104,6 @@ fsrs-trainer train --input .local/synthetic-export.json --user-id u_synthetic `
 ## 已知边界
 
 - 这不是用户调度器：没有选用户、定时器、自动 import/switch 或 model registry；这些仍留给后续实现。
-- **需评审的实现偏差**：docs/07 §1 写的是“FSRS 公式只有一份实现（共享 core/）”。当前仓库不存在 `core/`，且 train-service 明确不能装 PyTorch。本实现把 `train-service/app/fsrs.py` 作为运行时标量源，trainer 另写 `torch_fsrs.py` 可微镜像，用常量检查与逐步 parity test 防漂移；这仍然是两份公式，需 owner 决定接受此护栏，或先补共享 core 后再合。
+- **需评审的实现偏差**：docs/core/07 §1 写的是“FSRS 公式只有一份实现（共享 core/）”。当前仓库不存在 `core/`，且 train-service 明确不能装 PyTorch。本实现把 `train-service/app/fsrs.py` 作为运行时标量源，trainer 另写 `torch_fsrs.py` 可微镜像，用常量检查与逐步 parity test 防漂移；这仍然是两份公式，需 owner 决定接受此护栏，或先补共享 core 后再合。
 - 训练公式是对 `train-service/app/fsrs.py` 的可微镜像，必须有 `tests/test_torch_parity.py` 作为漂移防线；修改运行时公式、常量或 21 权重边界时必须同步并重跑该测试。
 - 真实数据 export 必须用 auth-service 换到合适 scope 的 service token；开发机没有这些凭证时只能做合成/模拟 HTTP 验证。
