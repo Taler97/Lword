@@ -2,7 +2,7 @@
 
 > 状态：已合并（PR #99），并已实现、部署与真实千问验收（PR #100；见[进度 §1.29](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#129-阅读语法-parse-qwen38-flash-上线与真实千问验收2026-12-21已部署)）。本文保留设计时点内容。
 >
-> 依据：[02 API 契约](../../../../02-api-contract.md)、[22 阅读画布与语法拆分实施设计稿](../../../22-阅读画布与语法拆分实施设计稿.md)、2026-12-21 B 机对真实千问接口的探测。代码基线：`origin/main` `121446c`。
+> 依据：[02 API 契约](../../../../core/02-api-contract.md)、[22 阅读画布与语法拆分实施设计稿](../../../22-阅读画布与语法拆分实施设计稿.md)、2026-12-21 B 机对真实千问接口的探测。代码基线：`origin/main` `121446c`。
 
 | 项 | 值 |
 |---|---|
@@ -115,7 +115,7 @@ user content 为：
 | 服务 | 只改 read-service；auth/user/srs/word/stats/train 不读不改 |
 | 前端 | 无代码变更；`parser_version` 在响应中只作为不透明版本字段返回，前端不解析、不硬编码；旧 L2 继续通过现有 stale 计数提示重建 |
 | 已存数据 | 不迁移。v1 cache 不命中；v1 L2 仍保留但按 stale 计；v2 成功结果照现有规则覆盖相交旧项 |
-| 文档 | 实现 PR 同步 `docs/02` §6.8、`docs/03` `parser_version` 说明、`docs/22` §2.6、`services/read-service/README.md`、`docs/05-progress.md`。本设计 PR 只新增本稿和进度台账 |
+| 文档 | 实现 PR 同步 `docs/02` §6.8、`docs/03` `parser_version` 说明、`docs/22` §2.6、`services/read-service/README.md`、`docs/core/05-progress.md`。本设计 PR 只新增本稿和进度台账 |
 | 运维 | 部署时设置 `GRAMMAR_LLM_BASE_URL` 为千问兼容地址并保留已有 key；不新增系统依赖、服务或容量组件；部署需人批准 |
 
 **明确不做**：不改 14 个语法 tag、不改结果 schema/校验规则、不改前端、不新增数据库字段、不做流式、不做跨供应商自动 fallback、不做定时预热/批量、不添加 SDK 依赖、不把模型或 thinking 开关暴露为环境变量。

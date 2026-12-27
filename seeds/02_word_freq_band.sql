@@ -1,5 +1,5 @@
 -- 自动生成，请勿手改：python seeds/build_word_bands.py --ecdict ... --lemmas ...
--- 口径：docs/00-PRD.md 3.2 —— 高频前 50% / 中频 50-85% / 低频 85-100%
+-- 口径：docs/core/00-PRD.md 3.2 —— 高频前 50% / 中频 50-85% / 低频 85-100%
 -- 词集 6000 词：band1 3000 / band2 2100 / band3 900
 --   band1 排名区间 1..3929
 --   band2 排名区间 3931..8602

@@ -1,5 +1,5 @@
 -- 2026-12-17: read-service 语法拆分 L2 缓存与用户项；替换旧的 sentence_parse_cache。
--- 依据：docs/22-阅读画布与语法拆分实施设计稿.md §2.7；docs/05-progress.md §3。
+-- 依据：docs/historyDesign/22-阅读画布与语法拆分实施设计稿.md §2.7；docs/core/05-progress.md §3。
 -- 旧表必须为空才允许丢弃；发现数据时整段事务失败并保留原表，先由负责人快照/归档。
 -- 同 PR 更新 db/baseline/05-svc_read.sql。
 

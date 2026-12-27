@@ -1,5 +1,5 @@
 -- 2026-12-17: srs v2 学习流程落地（PR #74 设计稿 §2.1）。
--- 依据：docs/22-v2学习流程-后端落地设计稿.md；docs/05-progress.md 登记条目。
+-- 依据：docs/historyDesign/22-v2学习流程-后端落地设计稿.md；docs/core/05-progress.md 登记条目。
 -- 同 PR 更新 db/baseline/03-svc_srs.sql；daily_draws 停写不删除。
 
 BEGIN;

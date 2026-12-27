@@ -1,10 +1,10 @@
 """train-service HTTP 入口：FSRS compute + 参数 + 离线模型导入。
 
-边界（docs/07）：这里只算数，不碰用户的学习进度；
+边界（docs/core/07）：这里只算数，不碰用户的学习进度；
 读写 learning_states 的唯一写者是 srs-service。所以本服务没有"复习"这个概念，
 只有"给一个 (S,D,elapsed,rating)，还你 (S',D',interval)"。
 
-路径与字段名以 docs/02-api-contract.md §5 为准：
+路径与字段名以 docs/core/02-api-contract.md §5 为准：
   POST /train/fsrs/compute   GET /train/fsrs/params   POST /train/internal/models/import
 """
 
@@ -154,7 +154,7 @@ class SwitchRequest(BaseModel):
 
 
 class ModelImportRequest(BaseModel):
-    """离线 trainer 产出的候选模型（docs/02 §5.2）。只入库，不启用。"""
+    """离线 trainer 产出的候选模型（docs/core/02 §5.2）。只入库，不启用。"""
 
     user_id: int | str
     algorithm: str = "FSRS-6"

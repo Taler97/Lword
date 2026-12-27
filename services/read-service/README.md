@@ -59,12 +59,12 @@
 | `src/clients/grammar.ts` | 千问 OpenAI 兼容 Chat Completions 客户端，固定 `qwen3.8-flash`、`enable_thinking:false` 与 `response_format: {type:"json_object"}`，返回 content 原文，超时中止 |
 | `test/unit/` | 生词率黄金用例 1–9、正文解析、标注校验，以及鉴权与下游 HTTP 客户端单测（`auth.test.ts`、`clients.test.ts`） |
 | `test/contract/` | 应用级测试：鉴权、信封、8 条阅读接口及 3 条语法接口的成功/降级/错误路径（假 repo + 假下游，不连库）；`test/integration/` 可选真库测试 |
-| [历史设计稿（已归档）](../../docs/historyDesign/services/read-service/design/阅读服务-后端设计稿.md) | 早期设计依据；仅用于追溯，当前口径见本 README、[docs/02](../../docs/02-api-contract.md) 与 [docs/05](../../docs/05-progress.md) |
+| [历史设计稿（已归档）](../../docs/historyDesign/services/read-service/design/阅读服务-后端设计稿.md) | 早期设计依据；仅用于追溯，当前口径见本 README、[docs/core/02](../../docs/core/02-api-contract.md) 与 [docs/core/05](../../docs/core/05-progress.md) |
 | `db/`（仓库根） | 表结构在 `db/baseline/05-svc_read.sql`，本服务不新增迁移 |
 
 ## 接口
 
-8 条 P0 接口与 3 条 P2 语法接口，前缀 `/read`。路径表见 [docs/02-api-contract.md](../../docs/02-api-contract.md) §6；字段级定义见该节（语法拆分见 §6.8）。
+8 条 P0 接口与 3 条 P2 语法接口，前缀 `/read`。路径表见 [docs/core/02-api-contract.md](../../docs/core/02-api-contract.md) §6；字段级定义见该节（语法拆分见 §6.8）。
 
 | 方法 | 路径 | 失败语义 |
 |---|---|---|
@@ -117,7 +117,7 @@
 - `npm run typecheck` ✅、`npm run build` ✅、`npm test` ✅ **86 passed | 6 skipped（共 92）**；unit + contract 全过，未设真库环境变量时 integration 跳过。
 - 新增 `test/unit/auth.test.ts`（数字 sub、EdDSA claims、过期 20002）与 `test/unit/clients.test.ts`（service-token 缓存/并发合并、word normalize GET·batch POST 与一次重试、srs numeric user_id、notebook 已改 service token 调 internal（不再透传用户 Bearer）、下游失败 502 映射）。
 - **B 机上线验收（2026-12-16）**：read-service 以 127.0.0.1:3003 运行（旧 8010 已替换），网关 `/read/*` 可达、无 token 401/20001。真实用户 article a_000037：列表 55 篇、report、new-word-rate 均 200 且 degraded false；canvas PUT 0→1、旧 base 409/40901、GET 回读一致；lookup `{form:"once"}` 返回 found=true、matched 数组；word/srs states 真实调用成功。
-- **生词本已复验（2026-12-16）**：早先全链路验收时 srs notebook 还是 501（`failed[]`，见 [docs/05 §1.9](https://github.com/Taler97/retain-the-word/blob/cf8224d0c2447faf5354a6f0fc1cde70eb62062a/docs/05-progress.md#19-wordreadtrain-上线与四服务真实链路验收2026-12-16)）。owner 批准设计后，srs 建表并实现 4 条路由、read 改内部 service-token add；真实网关 `POST /read/articles/a_000037/notebook` 已返回 `added:["w_00000545"]`、`failed:[]`、`succeeded:1`，GET `/srs/notebook?source=reading` 可读到，整套断言 69/69 通过，见 [docs/05 §1.13](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)。按 D2/D6，生词本不会创建学习记录或进入复习队列。
+- **生词本已复验（2026-12-16）**：早先全链路验收时 srs notebook 还是 501（`failed[]`，见 [docs/core/05 §1.9](https://github.com/Taler97/retain-the-word/blob/cf8224d0c2447faf5354a6f0fc1cde70eb62062a/docs/05-progress.md#19-wordreadtrain-上线与四服务真实链路验收2026-12-16)）。owner 批准设计后，srs 建表并实现 4 条路由、read 改内部 service-token add；真实网关 `POST /read/articles/a_000037/notebook` 已返回 `added:["w_00000545"]`、`failed:[]`、`succeeded:1`，GET `/srs/notebook?source=reading` 可读到，整套断言 69/69 通过，见 [docs/core/05 §1.13](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)。按 D2/D6，生词本不会创建学习记录或进入复习队列。
 
 ## 已知限制
 
@@ -130,7 +130,7 @@
 
 ## 自有库
 
-`svc_read`：`articles`、`user_article_canvases`、`reading_logs`、`grammar_parse_cache`、`user_article_grammar_items`。详见 [docs/03-db-schema.md](../../docs/03-db-schema.md) 与 [docs/15-v2-跨库改造.md](../../docs/historyDesign/15-v2-跨库改造.md)。
+`svc_read`：`articles`、`user_article_canvases`、`reading_logs`、`grammar_parse_cache`、`user_article_grammar_items`。详见 [docs/core/03-db-schema.md](../../docs/core/03-db-schema.md) 与 [docs/historyDesign/15-v2-跨库改造.md](../../docs/historyDesign/15-v2-跨库改造.md)。
 
 **关键设计**：`articles.body_json` 预切好段落→句子→词 token，画布标注的 `range` 引用 `para_idx + char_start/end`，不存像素坐标，跨设备缩放仍能定位原文。`user_article_canvases` 整列 JSON 覆盖写，用 `canvas_version` 乐观锁。
 
@@ -151,7 +151,7 @@
 - [x] 阅读前报告（生词率 + 生词预览）
 - [x] 画布 GET/PUT（乐观锁、整包覆盖）
 - [x] 划词查询
-- [x] 生词本批量加入（read 侧部分失败语义保持；已改 service-token 内部 add，真实网关复验通过，见 [docs/05 §1.13](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)；D2/D6 不进入复习队列）
+- [x] 生词本批量加入（read 侧部分失败语义保持；已改 service-token 内部 add，真实网关复验通过，见 [docs/core/05 §1.13](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)；D2/D6 不进入复习队列）
 - [x] 语法拆分：共享缓存、强制 JSON 输出的 LLM 调用、按选区替换 L2、幂等删除与旧层淘汰
 - [ ] 小屏浏览器降级为单页阅读 + 侧边批注（前端）
 - [x] 单测 + 契约测试 + 可选真库用例

@@ -3,7 +3,7 @@
 > 状态：开发期方案（HTTP + 服务器地址/路由，无域名/证书）。
 > 正式环境需要替换为 HTTPS（域名 + 证书）后再对外开放。
 >
-> **前端联调提醒（2026-12-16 文档对齐）**：当前 nginx 没有 CORS 响应头/OPTIONS 处理，浏览器不同源请求不能直接联调——前端开发走同源代理（B-20）；`client_max_body_size 64k` 低于 read 画布契约的 256KB 上限，大画布可能在网关层 413（B-21，未修）。见 [docs/05 §3](../../docs/05-progress.md#3-阻塞项)。
+> **前端联调提醒（2026-12-16 文档对齐）**：当前 nginx 没有 CORS 响应头/OPTIONS 处理，浏览器不同源请求不能直接联调——前端开发走同源代理（B-20）；`client_max_body_size 64k` 低于 read 画布契约的 256KB 上限，大画布可能在网关层 413（B-21，未修）。见 [docs/core/05 §3](../../docs/core/05-progress.md#3-阻塞项)。
 
 ## 路由（与 [nginx.conf](nginx.conf) 同步）
 
@@ -25,8 +25,8 @@
 ## 已知限制（2026-12-16 对齐时记录，未在文档变更中修改配置）
 
 - **B-20，跨域与 TLS**：只监听 HTTP `:80`，无域名/证书，无 CORS 响应头；开发期请用同源反向代理，正式上线需配置域名、HTTPS 和明确的 CORS 策略。
-- **B-21，请求体上限**：`client_max_body_size 64k`，但 [docs/02 §6.5](../../docs/02-api-contract.md) 允许 read 画布序列化 ≤256KB（≤2000 项）。当前较大的画布经网关保存可能被 nginx 413 拒绝（非服务 JSON 信封）。需单独评审并验证网关上限，不要假定契约的 256KB 已可通过网关。
-- 登录/注册/邮箱验证码限流：网关按 IP 记 `429/20005`；`/auth/email/code` 独立 zone（5 次/分钟，burst 2），接口自身错误码仍以 [docs/02](../../docs/02-api-contract.md) 为准。
+- **B-21，请求体上限**：`client_max_body_size 64k`，但 [docs/core/02 §6.5](../../docs/core/02-api-contract.md) 允许 read 画布序列化 ≤256KB（≤2000 项）。当前较大的画布经网关保存可能被 nginx 413 拒绝（非服务 JSON 信封）。需单独评审并验证网关上限，不要假定契约的 256KB 已可通过网关。
+- 登录/注册/邮箱验证码限流：网关按 IP 记 `429/20005`；`/auth/email/code` 独立 zone（5 次/分钟，burst 2），接口自身错误码仍以 [docs/core/02](../../docs/core/02-api-contract.md) 为准。
 
 ## 阅读器静态入口（2026-12-17 配置，2026-12-18 已上线；2026-12-23 更正源码仓库）
 
@@ -40,7 +40,7 @@
   代理与 30 秒超时；`reader` 的 API 仍是同源 `/read/...`。
 - 验证：`nginx -t` 后 reload；`/reader/` 与深链 `/reader/articles/<uid>` 返回 HTML（均 200），
   `/reader/assets/<hash>.js` 200 且带长缓存，`/read/articles` 行为不变；无 token 直接请求 API 仍
-  401/20001。2026-12-17 配置时只改仓库配置；2026-12-18 已上线，2026-12-23 又部署点词查词静态文件（见 [docs/05-progress.md](../../docs/05-progress.md) §1.19、§1.32）。
+  401/20001。2026-12-17 配置时只改仓库配置；2026-12-18 已上线，2026-12-23 又部署点词查词静态文件（见 [docs/core/05-progress.md](../../docs/core/05-progress.md) §1.19、§1.32）。
 
 ## B 机部署（2026-12-15）
 
@@ -59,7 +59,7 @@
 
 - upstream 增加 `user_backend` 127.0.0.1:8002、`srs_backend` 127.0.0.1:8003，新增 `/users/`、`/srs/` 的代理块，并以 `^/(users|srs)/internal(/|$)` 在网关统一返回 403/30001。配置与仓库 [nginx.conf](nginx.conf) 同步；`retain-gateway.service` 的 After/Wants 加入 `user-service.service`、`srs-service.service`。
 - 切换前备份 `/root/rtw-deploy-backup-20261216/nginx.conf.pre-user-srs`（仅运维备份，不入库）；`nginx -t` 通过后只 reload gateway，未重启其他旧服务。
-- 已实测：无 token 的 `/users/me/settings`、`/srs/books` → 401/20001；`/users/internal/settings/1`、`/srs/internal/states/1`、`/srs/internal` → 403/30001；`/auth/.well-known/jwks.json` 200（EdDSA kid k1）；`/` 仍 200 gift-web。真实用户 token 经网关 `POST /srs/books/b_cet4/join` 后 `current_book_uid=b_cet4`，同一设置可由回环直接携带 service token 读取（经网关仍 403）。证据见 [docs/05 §1.8](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#18-user-service--srs-service-v2-部署与上线验证2026-12-16)。
+- 已实测：无 token 的 `/users/me/settings`、`/srs/books` → 401/20001；`/users/internal/settings/1`、`/srs/internal/states/1`、`/srs/internal` → 403/30001；`/auth/.well-known/jwks.json` 200（EdDSA kid k1）；`/` 仍 200 gift-web。真实用户 token 经网关 `POST /srs/books/b_cet4/join` 后 `current_book_uid=b_cet4`，同一设置可由回环直接携带 service token 读取（经网关仍 403）。证据见 [docs/core/05 §1.8](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#18-user-service--srs-service-v2-部署与上线验证2026-12-16)。
 
 ## 后续
 

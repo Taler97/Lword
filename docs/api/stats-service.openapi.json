@@ -3,7 +3,7 @@
   "info": {
     "title": "stats-service API",
     "version": "0.1.0",
-    "description": "stats-service P0（Python 3.12 / FastAPI）只读学习统计：GET /stats/today 与 GET /stats/learning/curve。契约权威说明：docs/02-api-contract.md §7；实现行为见 services/stats-service/README.md。所有响应为统一信封 {code,message,data}；成功 code=0。P1 /stats/review/forecast 字段已冻结但不属于 P0；/stats/reading、/stats/model/effect 仍阻塞、未注册（HTTP 404）。"
+    "description": "stats-service P0（Python 3.12 / FastAPI）只读学习统计：GET /stats/today 与 GET /stats/learning/curve。契约权威说明：docs/core/02-api-contract.md §7；实现行为见 services/stats-service/README.md。所有响应为统一信封 {code,message,data}；成功 code=0。P1 /stats/review/forecast 字段已冻结但不属于 P0；/stats/reading、/stats/model/effect 仍阻塞、未注册（HTTP 404）。"
   },
   "servers": [
     {

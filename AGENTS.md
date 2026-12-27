@@ -21,14 +21,14 @@ git log --oneline -1 origin/main  # 远端 main 现在到哪了
 
 | 文件 | 管什么 | 什么时候必读 |
 |---|---|---|
-| [docs/00-PRD.md](docs/00-PRD.md) | 产品语义、**已确认决策** | 任何业务改动 |
-| [docs/01-architecture.md](docs/01-architecture.md) | 服务边界与红线 | 涉及跨服务 |
-| [docs/02-api-contract.md](docs/02-api-contract.md) | 字段与格式的**唯一权威** | 改接口 |
-| [docs/03-db-schema.md](docs/03-db-schema.md) | 表设计 | 碰数据库 |
-| [docs/04-dev-handbook.md](docs/04-dev-handbook.md) | 分工、联调顺序 | 开工前 |
-| [docs/05-progress.md](docs/05-progress.md) | **当前进度与阻塞项** | 每次开工 |
-| [docs/06-fsrs.md](docs/06-fsrs.md) | FSRS 算法与黄金用例 | 碰调度 |
-| [docs/07-fsrs-architecture.md](docs/07-fsrs-architecture.md) | 训练/compute 分离等架构决策 | 碰 train |
+| [docs/core/00-PRD.md](docs/core/00-PRD.md) | 产品语义、**已确认决策** | 任何业务改动 |
+| [docs/core/01-architecture.md](docs/core/01-architecture.md) | 服务边界与红线 | 涉及跨服务 |
+| [docs/core/02-api-contract.md](docs/core/02-api-contract.md) | 字段与格式的**唯一权威** | 改接口 |
+| [docs/core/03-db-schema.md](docs/core/03-db-schema.md) | 表设计 | 碰数据库 |
+| [docs/core/04-dev-handbook.md](docs/core/04-dev-handbook.md) | 分工、联调顺序 | 开工前 |
+| [docs/core/05-progress.md](docs/core/05-progress.md) | **当前进度与阻塞项** | 每次开工 |
+| [docs/core/06-fsrs.md](docs/core/06-fsrs.md) | FSRS 算法与黄金用例 | 碰调度 |
+| [docs/core/07-fsrs-architecture.md](docs/core/07-fsrs-architecture.md) | 训练/compute 分离等架构决策 | 碰 train |
 | [db/README.md](db/README.md) | 基线、角色、迁移流程 | 碰数据库 |
 
 **文档打架时以「谁更专门」为准**：业务语义 → PRD；字段格式 → 契约；算法 → 06；架构取舍 → 07。
@@ -50,12 +50,12 @@ git log --oneline -1 origin/main  # 远端 main 现在到哪了
 
 | 步骤 | 谁做 | 产物 |
 |---|---|---|
-| 1 | agent | 在 `services/<service>/design/<主题>.md`（跨服务则 `docs/`）写设计稿 |
+| 1 | agent | 在 `services/<service>/design/<主题>.md`（跨服务则 `docs/design/`）写设计稿 |
 | 2 | agent | 提**只含文档**的 PR |
 | 3 | 人 | 审核并合并 |
 | 4 | agent | 才写实现，实现 PR 正文首行贴「依据：<设计稿路径>」 |
 
-- 模板：通用设计用 `docs/_模板-设计稿.md`；**服务整体重写（换语言/换表/换架构）用 `docs/_模板-服务重写设计稿.md`**，必须写旧实现→新实现映射、接口兼容矩阵、行为差异、数据迁移/切换、测试迁移与旧实现清理；重写 SOP 见 [CONTRIBUTING.md](CONTRIBUTING.md)「服务重写 SOP」。
+- 模板：通用设计用 `docs/design/_模板-设计稿.md`；**服务整体重写（换语言/换表/换架构）用 `docs/design/_模板-服务重写设计稿.md`**，必须写旧实现→新实现映射、接口兼容矩阵、行为差异、数据迁移/切换、测试迁移与旧实现清理；重写 SOP 见 [CONTRIBUTING.md](CONTRIBUTING.md)「服务重写 SOP」。
 - 重写类设计稿合并后旧实现冻结：只修阻断联调的 bug，不再加新功能；实现 PR 按设计稿切片，完成判定含旧代码/旧表清理与文档同步。
 - **不适用**：错别字、坏链接、公式写错、文档自相矛盾——这些直接提 PR。
 - **口头同意不算数**：对方说"可以"只代表方向，不代表方案已定。聊完仍然要出设计稿。
@@ -67,7 +67,7 @@ git log --oneline -1 origin/main  # 远端 main 现在到哪了
 
 流程，缺一步都不算完成：
 
-1. 先在 [docs/05-progress.md](docs/05-progress.md) §3 登记要改什么、为什么
+1. 先在 [docs/core/05-progress.md](docs/core/05-progress.md) §3 登记要改什么、为什么
 2. **取得人明确同意**（聊天里明确说"可以"也算，但要留记录）
 3. 写 `db/migrations/YYYYMMDDHHMM__<service>__<desc>.sql`
 4. 同一个 PR 里更新对应的 `db/baseline/NN-<db>.sql`
@@ -98,14 +98,14 @@ git log --oneline -1 origin/main  # 远端 main 现在到哪了
 |---|---|---|---|
 | 流程规范 | `CONTRIBUTING.md`、`AGENTS.md` | 怎么协作、怎么写代码、红线清单 | 任何单个服务的实现细节与选型理由 |
 | 项目门面 | 根 `README.md` | 产品定位、服务一览（一行职责）、文档索引 | 技术细节、内部设计 |
-| 跨服务事实 | `docs/01`~`docs/07` | 契约（02）、表设计（03）、跨服务决策（01/07）、算法规范（06）、进度（05） | 单服务内部实现细节 |
+| 跨服务事实 | `docs/core/01`~`docs/core/07` | 契约（02）、表设计（03）、跨服务决策（01/07）、算法规范（06）、进度（05） | 单服务内部实现细节 |
 | **服务文档** | `services/<svc>/README.md` | **该服务的职责边界、技术选型、内部设计、接口、交付物、已知限制** | 别的服务的事 |
 
 - 判据：这句话如果换掉服务名就说不通，它属于服务文档；如果去掉服务名仍然成立，才考虑放公共文档。
 - 跨服务的东西（契约、表、降级策略）本来就在 `docs/`，那是它们的家，不算越级。
 - 公共文档里出现服务细节时，优先**删掉并加指针**，不要复制一份——复制必然漂移。
 
-**例外：`docs/05-progress.md` 是共享台账**，两人共同维护，允许按服务列出**状态级**信息（进度、技术栈、负责人、阻塞）。
+**例外：`docs/core/05-progress.md` 是共享台账**，两人共同维护，允许按服务列出**状态级**信息（进度、技术栈、负责人、阻塞）。
 
 - 它只记**状态**，不记**理由**：选型理由、内部设计、实现方案仍然只属于服务 README。
 - 判据：台账里每格应是**一个词或一个状态**（`Python` / `待定` / `✅` / `⬜`）。要写"因为…所以…"，就该去服务 README。
@@ -118,7 +118,7 @@ git log --oneline -1 origin/main  # 远端 main 现在到哪了
 - 离线 trainer 不连数据库，只产出 `model.json`
 - 对外不暴露 bigint 自增 ID，只用 `string_id`
 - 不用字符串传数值/布尔
-- 不改已确认决策（[docs/00-PRD.md](docs/00-PRD.md) §7 那六条）
+- 不改已确认决策（[docs/core/00-PRD.md](docs/core/00-PRD.md) §7 那六条）
 - 不碰 B 机的 `sshd_config`、`sudoers`、`/root/.ssh/authorized_keys`
 - 不在 B 机上跑训练 / 编译 / 大容器（可用内存约 1.3 GB）
 
@@ -142,15 +142,15 @@ git log --oneline -1 origin/main  # 远端 main 现在到哪了
 
 - 已有决策（PRD §7）是结论，不是"参考意见"。
 - **发现文档之间打架：先报告，再改**。不要自己挑一个悄悄改掉另一边。
-- 新想法先记进 `docs/05-progress.md`，等人点头再落地。
+- 新想法先记进 `docs/core/05-progress.md`，等人点头再落地。
 - 不确定就问。**猜错的成本远高于多问一句。**
 
 ## 8. 本机与环境
 
 - **技术栈按服务定，不要求全栈统一。** 只有 `train-service`（compute）与离线 `trainer` 必须用 Python
-  ——它们共享同一份 FSRS 公式（见 `docs/07-fsrs-architecture.md`）。各服务选型见该服务 README（§3.1）与 `docs/05-progress.md` §4.1。
+  ——它们共享同一份 FSRS 公式（见 `docs/core/07-fsrs-architecture.md`）。各服务选型见该服务 README（§3.1）与 `docs/core/05-progress.md` §4.1。
 - **不要假设所有服务同栈。** 跨服务只走 HTTP，语言不一致不是问题，但字段格式必须严格按
-  `docs/02-api-contract.md`——多栈之下，契约文档的地位比单一栈时更高。
+  `docs/core/02-api-contract.md`——多栈之下，契约文档的地位比单一栈时更高。
 - 某个服务用什么语言/框架，只看该服务的 `README.md`；没写就问，不要自己挑。
 - 未经确认不引入新的框架、依赖或服务。
 - 修改本机**全局配置**（`git config --global`、`~/.ssh/config`、系统服务）前必须告知并说明原因。

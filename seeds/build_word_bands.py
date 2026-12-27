@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """按真实词频重算 svc_word.words.freq_band，输出幂等 SQL。
 
-口径来自 docs/00-PRD.md 3.2：高频 = 前 50%，中频 = 50%–85%，低频 = 85%–100%。
+口径来自 docs/core/00-PRD.md 3.2：高频 = 前 50%，中频 = 50%–85%，低频 = 85%–100%。
 **词集不变**，只改 freq_band —— 不动 word_uid、inflections 和已有学习记录。
 
 排序键取自 ECDICT 的 bnc 排名（数字越小越常用）：
@@ -95,7 +95,7 @@ def main():
 
     lines = []
     lines.append('-- 自动生成，请勿手改：python seeds/build_word_bands.py --ecdict ... --lemmas ...')
-    lines.append('-- 口径：docs/00-PRD.md 3.2 —— 高频前 50% / 中频 50-85% / 低频 85-100%')
+    lines.append('-- 口径：docs/core/00-PRD.md 3.2 —— 高频前 50% / 中频 50-85% / 低频 85-100%')
     lines.append(f'-- 词集 {n} 词：band1 {cnt[1]} / band2 {cnt[2]} / band3 {cnt[3]}')
     for band in (1, 2, 3):
         lo, hi = rng[band]

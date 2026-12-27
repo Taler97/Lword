@@ -1,6 +1,6 @@
 # docs/api · 机器可读规格说明
 
-> 契约权威是 [docs/02-api-contract.md](../02-api-contract.md)；这里只是 OpenAPI 快照的索引。**2026-12-16 对齐检查**：以下文件覆盖不完整，缺的部分不要从历史快照或举例推导。
+> 契约权威是 [docs/core/02-api-contract.md](../core/02-api-contract.md)；这里只是 OpenAPI 快照的索引。**2026-12-16 对齐检查**：以下文件覆盖不完整，缺的部分不要从历史快照或举例推导。
 
 | 文件 | 状态 | 范围 |
 |---|---|---|
@@ -11,9 +11,9 @@
 
 ## 当前没有 OpenAPI 的接口面
 
-- **srs-service v2**：当前由 Go 实现，路由在 `services/srs-service/internal/httpapi/httpapi.go`，没有自动 `/openapi.json`；现行字段看 [02 §4](../02-api-contract.md) 与 [srs API 文档](../../services/srs-service/API.md)。
-- **auth-service / word-service / read-service**：仓内没有对应的现行 OpenAPI 快照；契约见 [docs/02](../02-api-contract.md) 和各自 README/API。
-- **生词本**：四条路由已实现并部署，公开字段见 [02 §4.2](../02-api-contract.md)；旧 SRS spec 里没有当前语义。
+- **srs-service v2**：当前由 Go 实现，路由在 `services/srs-service/internal/httpapi/httpapi.go`，没有自动 `/openapi.json`；现行字段看 [02 §4](../core/02-api-contract.md) 与 [srs API 文档](../../services/srs-service/API.md)。
+- **auth-service / word-service / read-service**：仓内没有对应的现行 OpenAPI 快照；契约见 [docs/core/02](../core/02-api-contract.md) 和各自 README/API。
+- **生词本**：四条路由已实现并部署，公开字段见 [02 §4.2](../core/02-api-contract.md)；旧 SRS spec 里没有当前语义。
 
 ## 关于旧生成方式
 

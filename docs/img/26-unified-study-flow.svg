@@ -308,7 +308,7 @@
   <text x="128" y="1598" font-size="16">新词 / 旧词分阶段 · waiting_learn / waiting_recall / waiting_review · learn-complete · grade · 旧 POST quick-known · 秒了→easy · 到点自动提交 · 逐词 compute · 末项 next 才结算</text>
   <text x="48" y="1632" font-size="16" font-weight="800" fill="#2d5c43">仍然保留</text>
   <text x="128" y="1632" font-size="16">daily_remember_limit = N（5–50，默认 20）· 到期优先 · 5:3:2 · 每词每日一次 · FSRS 唯一调度 · WordDetail 只读复用 · first_recall 接受 easy · review again 也进入 compute</text>
-  <text x="48" y="1665" font-size="14" fill="#6f6356">详细状态、接口、数据层（B-23 待批）与回滚见 docs/26-统一学习流程设计稿.md。「秒杀」只是示例词，不是按钮。</text>
+  <text x="48" y="1665" font-size="14" fill="#6f6356">详细状态、接口、数据层（B-23 待批）与回滚见 docs/design/26-统一学习流程设计稿.md。「秒杀」只是示例词，不是按钮。</text>
   <text x="1712" y="1665" font-size="13" fill="#827867" text-anchor="end">v3 · 2026-12-19</text>
 </g>
 </svg>

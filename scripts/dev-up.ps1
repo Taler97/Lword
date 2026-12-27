@@ -5,7 +5,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\dev-up.ps1 -TrainDsn ""        # 只起 srs，train 不连库（参数在内存）
 #   powershell -ExecutionPolicy Bypass -File scripts\dev-up.ps1 -SkipTrain           # 只起 srs-service
 #
-# 前置：PostgreSQL 已建 svc_srs / svc_train 库并灌过 baseline + seeds（见 docs/08 本机落地实录）
+# 前置：PostgreSQL 已建 svc_srs / svc_train 库并灌过 baseline + seeds（见 docs/historyDesign/08 本机落地实录）
 #
 # 环境变量（有默认值，可先 export 再跑）：
 #   SRS_DATABASE_URL / TRAIN_DATABASE_URL  库连接串

@@ -1,6 +1,6 @@
--- 2026-12-18: 新词「秒了」永久退出（docs/25-秒了-设计稿.md D4/D5）。
+-- 2026-12-18: 新词「秒了」永久退出（docs/historyDesign/25-秒了-设计稿.md D4/D5）。
 -- 仅放宽 study_attempts 的动作词表；不改表/列，不重写任何数据。
--- 同 PR 更新 db/baseline/03-svc_srs.sql，并在 docs/05-progress.md §3 留有 owner 批准。
+-- 同 PR 更新 db/baseline/03-svc_srs.sql，并在 docs/core/05-progress.md §3 留有 owner 批准。
 
 BEGIN;
 

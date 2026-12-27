@@ -1,6 +1,6 @@
 # 08 · srs-service 决策冻结与接口增补（ADR）
 
-> **历史文档（v1 决策增补，原文保留，不作现行实施依据）。** 2026-12-15 srs Go v2 重写及之后实现已取代旧会话/字段口径；旧 `DELETE /srs/notebook/{word_id}` 的 40004 等已作废。现行字段只认 [docs/02-api-contract.md](../02-api-contract.md)，前端接入见 [09-前端接口索引](../09-前端接口冻结清单.md)，当前状态见 [docs/05-progress.md](../05-progress.md)。保留本文用于追溯当时决策；与现行文档冲突时以现行文档为准。
+> **历史文档（v1 决策增补，原文保留，不作现行实施依据）。** 2026-12-15 srs Go v2 重写及之后实现已取代旧会话/字段口径；旧 `DELETE /srs/notebook/{word_id}` 的 40004 等已作废。现行字段只认 [docs/core/02-api-contract.md](../core/02-api-contract.md)，前端接入见 [09-前端接口索引](../core/09-前端接口冻结清单.md)，当前状态见 [docs/core/05-progress.md](../core/05-progress.md)。保留本文用于追溯当时决策；与现行文档冲突时以现行文档为准。
 > 原状态（2026-12-11）：已冻结，实现按此执行。任何一条要改，改这里 + 同步 02，不要在代码里偷偷改。
 > 作者：srs 线（记单词）｜日期：2026-12-11
 
@@ -261,7 +261,7 @@ python -m pytest -q          # 177 passed（含 2 条真库用例）
 
 **决策**（实现见 `services/user-service/`）：
 
-1. 技术栈：Python 3.12 + FastAPI + asyncpg；口令 `hashlib.scrypt`、token `hmac-sha256`(HS256) **全部 stdlib**，不新增依赖。（**2026-12-15 技术栈改定 Go**，见 [05](../05-progress.md) §4.1；本条为过渡实现记录）
+1. 技术栈：Python 3.12 + FastAPI + asyncpg；口令 `hashlib.scrypt`、token `hmac-sha256`(HS256) **全部 stdlib**，不新增依赖。（**2026-12-15 技术栈改定 Go**，见 [05](../core/05-progress.md) §4.1；本条为过渡实现记录）
 2. token 的 `sub` 必须是**数字 `users.id`**：srs 的 `_to_user_id` 是 `int(str(raw))`，传 `u_000001` 会 401；对外 API 仍返回 `u_000001`。
 3. `user_uid` 回填：列是 NOT NULL + UNIQUE，而 uid 依赖自增 id → 同一事务「先插哨兵 `t<uuid4>`，再 `UPDATE user_uid='u_%06d'`」（未改 baseline/DDL）。
 4. 内部接口以契约为准：`GET /users/internal/settings/{user_id}`、`POST /users/internal/auth/verify`；srs `clients.py` 的旧 `/user/...` 已改。
@@ -270,7 +270,7 @@ python -m pytest -q          # 177 passed（含 2 条真库用例）
 
 ### 接口冻结（v1，2026-12-12；已作废，仅历史）
 
-> **以下为当时做法，不再执行。** docs/09 已于 2026-12-16 重写为[现行前端接入索引](../09-前端接口冻结清单.md)；旧 SRS OpenAPI 已归档为 [docs/api/archive/srs-service-v1.openapi.json](../api/archive/srs-service-v1.openapi.json)，`scripts/dump_openapi.py` 不适用于当前 Go 服务。现行契约与机器可读规格状态见 [docs/02](../02-api-contract.md) 与 [docs/api/README.md](../api/README.md)。
+> **以下为当时做法，不再执行。** docs/09 已于 2026-12-16 重写为[现行前端接入索引](../core/09-前端接口冻结清单.md)；旧 SRS OpenAPI 已归档为 [docs/api/archive/srs-service-v1.openapi.json](../api/archive/srs-service-v1.openapi.json)，`scripts/dump_openapi.py` 不适用于当前 Go 服务。现行契约与机器可读规格状态见 [docs/02](../core/02-api-contract.md) 与 [docs/api/README.md](../api/README.md)。
 
 - 原记录：前端可直接照抄的字段文档是 v1 docs/09（其中 v1 示例已作废）。
 - 原记录：机器可读快照为 v1 srs 与 train；当前 srs 没有现行 OpenAPI 快照。

@@ -2,7 +2,7 @@ package domain
 
 import "strings"
 
-// Unified study flow (docs/26): one queue for every word, no new/review kind.
+// Unified study flow (docs/design/26): one queue for every word, no new/review kind.
 const (
 	StateWaitingAnswer = "waiting_answer"
 	StateShowingDetail = "showing_detail"

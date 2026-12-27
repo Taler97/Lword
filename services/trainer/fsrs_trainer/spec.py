@@ -24,10 +24,10 @@ MAX_DIFFICULTY = 10.0
 CURVE_RETENTION = 0.9
 VALID_GRADES = (1, 2, 3, 4)
 
-#: Schema rating -> FSRS grade (docs/06 §评分映射).
+#: Schema rating -> FSRS grade (docs/core/06 §评分映射).
 RATING_TO_GRADE = {"again": 1, "hard": 2, "good": 3, "easy": 4}
 
-#: Current compute does not read w19 (see docs/06 / app/fsrs.py).  Training
+#: Current compute does not read w19 (see docs/core/06 / app/fsrs.py).  Training
 #: pins it to its default rather than letting an unused coordinate drift.
 PINNED_WEIGHT_INDEXES = (19,)
 

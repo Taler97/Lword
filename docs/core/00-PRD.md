@@ -1,6 +1,6 @@
 # 00 · 产品需求文档（PRD v1.0）
 
-> 本定稿融合了团队 v0.1 草案与 v2 学习流程设计（[22](historyDesign/22-v2学习流程-后端落地设计稿.md)）。**2026-12-19 起 §3.2–3.4 按已合并的[统一学习流程设计稿 v3（26）](26-统一学习流程设计稿.md)更新：v2 的「先学后测」、五态阶段、learn-complete/grade/旧 quick-known 已被取代，旧稿 20/22/25 只作历史。**凡旧稿冲突之处，以本文及 [02 契约](02-api-contract.md) 为准：调度权威归 FSRS，答案只作评分输入。
+> 本定稿融合了团队 v0.1 草案与 v2 学习流程设计（[22](../historyDesign/22-v2学习流程-后端落地设计稿.md)）。**2026-12-19 起 §3.2–3.4 按已合并的[统一学习流程设计稿 v3（26）](../design/26-统一学习流程设计稿.md)更新：v2 的「先学后测」、五态阶段、learn-complete/grade/旧 quick-known 已被取代，旧稿 20/22/25 只作历史。**凡旧稿冲突之处，以本文及 [02 契约](02-api-contract.md) 为准：调度权威归 FSRS，答案只作评分输入。
 
 ## 1. 产品定位与核心闭环
 
@@ -34,7 +34,7 @@
 ### 3.1 词书
 - 列表按分类（考试/教材/主题/我的），显示词数、难度、进度
 - 同一时间只有一本「当前词书」负责每日任务
-- 用户只设一个当日预算 `daily_remember_limit`（**每轮任务上限 N**，5–50，默认 20；设置名沿用）。当天计划由 `study/enter` 建立/恢复后冻结：改设置、换时区不改旧计划，普通 `join` 也只设当前书、不重开计划。仅当学习日已有有效的第 1 轮、用户换到另一本书并明确确认时，`POST /srs/books/{book_id}/switch` 可归档第 1 轮并新建第 2 轮；每个当地日至多重置一次、最多两轮（[2026-12-24 设计](../services/srs-service/design/srs-book-switch-reset-设计稿.md)）。
+- 用户只设一个当日预算 `daily_remember_limit`（**每轮任务上限 N**，5–50，默认 20；设置名沿用）。当天计划由 `study/enter` 建立/恢复后冻结：改设置、换时区不改旧计划，普通 `join` 也只设当前书、不重开计划。仅当学习日已有有效的第 1 轮、用户换到另一本书并明确确认时，`POST /srs/books/{book_id}/switch` 可归档第 1 轮并新建第 2 轮；每个当地日至多重置一次、最多两轮（[2026-12-24 设计](../../services/srs-service/design/srs-book-switch-reset-设计稿.md)）。
 - 统一流程不再把 N 当「今日记住数」上限：**每轮**固定最多 N 项任务，所有词同一流程；**秒了**也算当日任务完成一项，跳过但**不补名额**（可在秒杀名单逐词恢复）。`planned_n` 取该轮建立时的 N 快照，旧轮不变；`answered_count` 是已接受 answer 的项数（含停在详情页和秒了的），全部项 `done` 才 `closed`；候选不足时 `total_items &lt; planned_n`，不补空档。不换书每天一轮；换书重开最多两轮，每轮不超过建轮时的 N 快照（各自最多 50），故一个学习日最多两轮、合计绝对上限 100 项。
 
 ### 3.2 分层随机抽词（已决策）
@@ -54,7 +54,7 @@
 - 结算始终以**原答案时间** `study_attempts.created_at` 作为 `reviewed_at`（不是午夜/最后一条 answer 的结算时间）：`elapsed_days` 从 `last_review_at` 到 `reviewed_at` 算。**首评**（答前无 FSRS 状态，`state_before=null`）四档均 compute：用返回初始 S/D，`next_review_at` 恒为**该计划时区的下一当地日 00:00**（忽略返回间隔、即使次日才结算也不顺延）。**复习**（答前有状态）四档均 compute 并写 `review_records`，**`again` 也进 compute、写记录、`lapse_count++`，不回当天队尾**；`next_review_at = ApplyInterval(reviewed_at, next_interval_days, plan 时区)`（&lt;1 天落到原答当地次日 00:00）。
 - 每次成功批结算才写 `user_words`、新增 `review_records`（首评 `state_before=null`；首评四档与 review again 现在都写）、回填 attempt 的 `review_record_id`；新写 `hint_level=none`、不写 `total_hints`。此前 pending 仍是 accepted attempt；未结算前不更新 FSRS 状态。
 - **fail-closed 原子批**：compute-batch 超时/非 2xx/缺项/乱序·`item_id` 不符/空 S·D → `503/90002`，srs 不本地兜底、不写空 S/D、整批回滚不写 `user_words`/`review_records`。最后 answer 触发失败时连该 answer 回滚（项仍 `waiting_answer`、`answered_count` 回退，之前已提交 pending 保留），客户端用同一 `operation_id` 重试；午夜失败留下 pending 下轮重试，`enter` 补结失败 503 且不建新计划。仅 `instant` 不依赖 compute。
-- 每个用户动作 `operation_id` 唯一：同 op 同 `word_uid/choice/elapsed_ms` 重放返回 200 当前最新 StudyView、不重复入账（即使已 next/跨日）；同 op 异载荷或状态冲突 `409/10002`。失败不占 op。`next` 不需要 `operation_id`，已 done 的同词 next 重放 200 最新 view、不推进。旧 `learn-complete/grade/quick-known` 三 POST 同版退役；详细字段见 [02 §4](02-api-contract.md) 与 [docs/26](26-统一学习流程设计稿.md)。
+- 每个用户动作 `operation_id` 唯一：同 op 同 `word_uid/choice/elapsed_ms` 重放返回 200 当前最新 StudyView、不重复入账（即使已 next/跨日）；同 op 异载荷或状态冲突 `409/10002`。失败不占 op。`next` 不需要 `operation_id`，已 done 的同词 next 重放 200 最新 view、不推进。旧 `learn-complete/grade/quick-known` 三 POST 同版退役；详细字段见 [02 §4](02-api-contract.md) 与 [docs/design/26](../design/26-统一学习流程设计稿.md)。
 
 ### 3.5 冷参数 → 个性化（已决策）
 | 阶段 | 条件 | 展示 |
@@ -67,7 +67,7 @@
 
 ### 3.6 新用户词汇清单（v1，已实现，默认关闭）
 
-- 仅服务端 `SRS_WORD_CHECKLIST_ENABLED` 打开且用户没有 `user_words` / 学习计划 / 学习尝试时，学习首页才可邀请做一次词汇清单；已是老用户、未选词书或无可用样本时不邀请。完整规则与文案见 [docs/30](30-新用户词汇清单测试设计稿.md)。
+- 仅服务端 `SRS_WORD_CHECKLIST_ENABLED` 打开且用户没有 `user_words` / 学习计划 / 学习尝试时，学习首页才可邀请做一次词汇清单；已是老用户、未选词书或无可用样本时不邀请。完整规则与文案见 [docs/design/30](../design/30-新用户词汇清单测试设计稿.md)。
 - 清单按当前词书高频 / 中频 / 低频各最多 10 个、合计最多 30 个词展示（`word_id` + `lemma`），由服务端按固定 SHA-256 种子确定性取样；未作答只读，不落库。
 - 用户勾选的词在**完成清单的同一事务**中按既有「秒了」跳过形态写入 `user_words`；也可「先不测试」只记 `skipped`、不写任何词。两种终态均不可重测；完成后重复提交同版本 + 同书 + 同勾选集合的相同载荷只返回原结果，**不会把后来在秒杀名单恢复的词重新写回跳过**。
 - 清单的「跳过」与逐词恢复是两件事：清单 `skipped` 终态不生成任何跳过词；已完成清单中被勾选的词之后可在秒杀名单逐词恢复（§3.3 第 4 条），恢复不改清单完成快照与状态。

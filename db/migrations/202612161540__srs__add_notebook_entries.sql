@@ -1,5 +1,5 @@
 -- 2026-12-16: srs 生词本 notebook_entries 扩展表（解决全链路验收 501 阻塞）。
--- 依据：services/srs-service/design/srs-notebook-设计稿.md；docs/05-progress.md B-19；
+-- 依据：services/srs-service/design/srs-notebook-设计稿.md；docs/core/05-progress.md B-19；
 -- owner m07735 已明确批准 D1–D9、新表 DDL、read-service 增加 srs:notebook:write。
 -- 同 PR 更新 db/baseline/03-svc_srs.sql；无数据回填，不改现有 4 张表。
 

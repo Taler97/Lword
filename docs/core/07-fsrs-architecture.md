@@ -10,7 +10,7 @@
 
 ## 2. 部署形态
 
-![FSRS 训练与 compute 分离部署](img/fsrs-deploy.png)
+![FSRS 训练与 compute 分离部署](../img/fsrs-deploy.png)
 
 ## 3. 为什么分开
 

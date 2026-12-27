@@ -1,6 +1,6 @@
 -- 2026-12-15: svc_auth 初始 schema（accounts / auth_sessions / service_clients）。
 -- 依据：services/auth-service/design/独立鉴权服务详细设计.md
--- 同意：2026-12-15 聊天中明确同意创建 svc_auth 库/角色/表（见 docs/05-progress.md B-14）。
+-- 同意：2026-12-15 聊天中明确同意创建 svc_auth 库/角色/表（见 docs/core/05-progress.md B-14）。
 -- 注意：本 migration 仍保持仓库现有手写 SQL 风格；goose 接入在 auth-service 代码 PR 中处理。
 
 BEGIN;

@@ -3,7 +3,7 @@
   "info": {
     "title": "user-service API",
     "version": "2.0.0",
-    "description": "user-service v2（Go）用户设置与 FSRS 模型状态展示。契约权威说明：docs/02-api-contract.md §2.2；实现行为见 services/user-service/README.md。所有响应为统一信封 {code,message,data}；成功 code=0，错误 data=null。"
+    "description": "user-service v2（Go）用户设置与 FSRS 模型状态展示。契约权威说明：docs/core/02-api-contract.md §2.2；实现行为见 services/user-service/README.md。所有响应为统一信封 {code,message,data}；成功 code=0，错误 data=null。"
   },
   "servers": [
     {

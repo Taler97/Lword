@@ -90,7 +90,7 @@ go test ./...
 
 实现进度：Go 单测 + HTTP 测试通过；2026-12-15 已在 B 机创建 `svc_auth` 库/角色并应用 migration（3 表/9 索引/2 触发器，owner 均为 `svc_auth`，跨库连接被拒），`07-svc_auth.sql` 由 `pg_dump --schema-only` 导出；通过 SSH 隧道对真库跑通 store 真库用例。资源服务切换、`svc_user.users` 迁移、sqlc/goose 接入尚未完成。
 
-2026-12-24：邮箱验证码注册按 [PR #114 合并的 RFC](design/邮箱验证码注册设计.md) 实现（Resend 6 位码、HMAC 挑战表、注册时同事务消费并写 `email_verified_at`、网关 IP 限流）；尚未部署到 B 机。`go test ./...`（含临时库上的 store 集成测试）通过，迁移/基线回放见 [`docs/05-progress.md`](../../docs/05-progress.md) §1.35。
+2026-12-24：邮箱验证码注册按 [PR #114 合并的 RFC](design/邮箱验证码注册设计.md) 实现（Resend 6 位码、HMAC 挑战表、注册时同事务消费并写 `email_verified_at`、网关 IP 限流）；尚未部署到 B 机。`go test ./...`（含临时库上的 store 集成测试）通过，迁移/基线回放见 [`docs/core/05-progress.md`](../../docs/core/05-progress.md) §1.35。
 
 ## B 机部署（2026-12-15）
 

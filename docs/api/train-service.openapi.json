@@ -663,7 +663,7 @@
           "span_days"
         ],
         "title": "ModelImportRequest",
-        "description": "离线 trainer 产出的候选模型（docs/02 §5.2）。只入库，不启用。"
+        "description": "离线 trainer 产出的候选模型（docs/core/02 §5.2）。只入库，不启用。"
       },
       "ParamsRequest": {
         "properties": {
