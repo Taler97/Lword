@@ -30,9 +30,12 @@
 
 ## 文档索引
 
+> 已被取代、已执行或已过期的历史设计统一保存在 [docs/historyDesign/](historyDesign/README.md)，仅用于追溯，不当作现行规范。
+
 | 文档 | 说明 |
 |---|---|
-| [技术栈选定.md](../技术栈选定.md) | **总体架构报告**：各服务职责与边界、数据面、技术栈选型依据 |
+| [docs/historyDesign/](historyDesign/README.md) | **历史设计归档索引**：已归档的设计、实施记录及原因 |
+| [技术栈选定.md（已归档）](historyDesign/技术栈选定.md) | 2026-12-15 的总体架构与技术选型报告；仅供追溯，现状见进度看板和服务 README |
 | [docs/00-PRD.md](00-PRD.md) | 产品需求文档（融合团队 PRD 的定稿版） |
 | [docs/01-architecture.md](01-architecture.md) | 服务划分、依赖拓扑、边界红线 |
 | [docs/02-api-contract.md](02-api-contract.md) | 跨服务 HTTP 接口契约 |

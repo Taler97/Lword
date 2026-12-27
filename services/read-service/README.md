@@ -7,7 +7,7 @@
 **TypeScript + Node.js**（2026-12-15 定，2026-12-16 落地）：Node.js 22（`engines >=22.11`）+ TypeScript 5.7 + Fastify 5 + zod 3 + Kysely 0.27（driver `pg`）+ vitest 2。
 
 - 选型理由：文章 `body_json`、画布标注与视图状态是整块 JSON 文档，配合乐观锁并编排 word / srs 调用；TypeScript 对 JSON 形状与下游接口的表达最自然，也便于与前端共享类型。
-- **鉴权**：作为资源服务校验 auth-service 签发的 EdDSA access token（远端 JWKS；校验 iss/aud/exp/iat/jti/token_use，user sub 只能是正纯数字，过期 401/20002、无效 401/20001）。调用 word / srs states 时用 auth-service 的 client-credentials 换 service token（ServiceTokenProvider 缓存、合并并发刷新）。生词本 add 已按批准的 [srs 生词本设计稿](../srs-service/design/srs-notebook-设计稿.md) §2.4–§2.5 改为 `ServiceTokenProvider.getToken()` 调 internal `/srs/internal/notebook/add`，只给 read-service 增 `srs:notebook:write`，不再透传用户 Authorization。
+- **鉴权**：作为资源服务校验 auth-service 签发的 EdDSA access token（远端 JWKS；校验 iss/aud/exp/iat/jti/token_use，user sub 只能是正纯数字，过期 401/20002、无效 401/20001）。调用 word / srs states 时用 auth-service 的 client-credentials 换 service token（ServiceTokenProvider 缓存、合并并发刷新）。生词本 add 已按批准的 [srs 生词本设计稿](../../docs/historyDesign/services/srs-service/design/srs-notebook-设计稿.md) §2.4–§2.5 改为 `ServiceTokenProvider.getToken()` 调 internal `/srs/internal/notebook/add`，只给 read-service 增 `srs:notebook:write`，不再透传用户 Authorization。
 - SQL 全部走 Kysely builder；语法拆分新增的 `grammar_parse_cache` / `user_article_grammar_items` 已由
   [migration](../../db/migrations/202612172010__read__grammar_layers.sql) 同步到 baseline，并在临时库回放验证。
 
@@ -25,7 +25,7 @@
 
 - 不生产或修改词条（复用 word-service）
 - 不影响复习调度、不存 FSRS 数据
-- **绝对不能**直接写 srs 的表——加生词本只调 `srs-service` 内部接口（service token，见 [srs 生词本设计稿](../srs-service/design/srs-notebook-设计稿.md)）
+- **绝对不能**直接写 srs 的表——加生词本只调 `srs-service` 内部接口（service token，见 [srs 生词本设计稿](../../docs/historyDesign/services/srs-service/design/srs-notebook-设计稿.md)）
 - 不在本地实现 word 的归一逻辑与 srs 的生词判定（下游不可用时降级，不兜底）
 
 ## 目录索引
@@ -59,7 +59,7 @@
 | `src/clients/grammar.ts` | 千问 OpenAI 兼容 Chat Completions 客户端，固定 `qwen3.8-flash`、`enable_thinking:false` 与 `response_format: {type:"json_object"}`，返回 content 原文，超时中止 |
 | `test/unit/` | 生词率黄金用例 1–9、正文解析、标注校验，以及鉴权与下游 HTTP 客户端单测（`auth.test.ts`、`clients.test.ts`） |
 | `test/contract/` | 应用级测试：鉴权、信封、8 条阅读接口及 3 条语法接口的成功/降级/错误路径（假 repo + 假下游，不连库）；`test/integration/` 可选真库测试 |
-| `design/阅读服务-后端设计稿.md` | 设计依据：契约、口径、缓存与降级策略、交付切片 |
+| [历史设计稿（已归档）](../../docs/historyDesign/services/read-service/design/阅读服务-后端设计稿.md) | 早期设计依据；仅用于追溯，当前口径见本 README、[docs/02](../../docs/02-api-contract.md) 与 [docs/05](../../docs/05-progress.md) |
 | `db/`（仓库根） | 表结构在 `db/baseline/05-svc_read.sql`，本服务不新增迁移 |
 
 ## 接口
@@ -130,13 +130,13 @@
 
 ## 自有库
 
-`svc_read`：`articles`、`user_article_canvases`、`reading_logs`、`grammar_parse_cache`、`user_article_grammar_items`。详见 [docs/03-db-schema.md](../../docs/03-db-schema.md) 与 [docs/15-v2-跨库改造.md](../../docs/15-v2-跨库改造.md)。
+`svc_read`：`articles`、`user_article_canvases`、`reading_logs`、`grammar_parse_cache`、`user_article_grammar_items`。详见 [docs/03-db-schema.md](../../docs/03-db-schema.md) 与 [docs/15-v2-跨库改造.md](../../docs/historyDesign/15-v2-跨库改造.md)。
 
 **关键设计**：`articles.body_json` 预切好段落→句子→词 token，画布标注的 `range` 引用 `para_idx + char_start/end`，不存像素坐标，跨设备缩放仍能定位原文。`user_article_canvases` 整列 JSON 覆盖写，用 `canvas_version` 乐观锁。
 
 语法拆分（L2）的 anchor 引用正文坐标，`grammar_parse_cache` 是跨用户文本级缓存，`user_article_grammar_items` 存每用户结果。POST 用用户×文章 advisory transaction lock 串行化，并删除所有与新区间相交的旧项后插入；DELETE 不改变 `canvas_version`。
 
-**约束**：加生词本只能调 srs-service 内部接口 `/srs/internal/notebook/add`（service token + `srs:notebook:write`，见 [srs 生词本设计稿](../srs-service/design/srs-notebook-设计稿.md)），绝不能直写 srs 的表。
+**约束**：加生词本只能调 srs-service 内部接口 `/srs/internal/notebook/add`（service token + `srs:notebook:write`，见 [srs 生词本设计稿](../../docs/historyDesign/services/srs-service/design/srs-notebook-设计稿.md)），绝不能直写 srs 的表。
 
 ## 预置数据（2026-12-15）
 

@@ -1,6 +1,6 @@
 # user-service
 
-用户设置与 FSRS 模型状态展示（A 线）。v2 实现为 Go（chi + pgx），只读写 `svc_user.user_settings`；账号、登录、口令和 token 签发全部归 `auth-service`。设计依据：[user-service v2 对齐重写设计稿](design/user-service-v2重写设计稿.md)；字段契约以 [docs/02 §2.2](../../docs/02-api-contract.md#22-user-service) 为准，机器可读契约见 [user-service.openapi.json](../../docs/api/user-service.openapi.json)。
+用户设置与 FSRS 模型状态展示（A 线）。v2 实现为 Go（chi + pgx），只读写 `svc_user.user_settings`；账号、登录、口令和 token 签发全部归 `auth-service`。设计依据：[user-service v2 对齐重写设计稿](../../docs/historyDesign/services/user-service/design/user-service-v2重写设计稿.md)；字段契约以 [docs/02 §2.2](../../docs/02-api-contract.md#22-user-service) 为准，机器可读契约见 [user-service.openapi.json](../../docs/api/user-service.openapi.json)。
 
 > 状态：v2 Go 已在 B 机部署（2026-12-16，systemd `user-service.service`，`/opt/user-service/userd`，回环 `127.0.0.1:8002`，网关 `/users/*`）。B 机 `svc_user` 已按获批 migration 清掉旧 `users`、`current_book_id`、旧 FK 与占位行；旧 Python（`app/`、`tests/`、`pyproject.toml`）已删除。部署与冒烟证据见 [docs/05 §1.8](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#18-user-service--srs-service-v2-部署与上线验证2026-12-16)。
 

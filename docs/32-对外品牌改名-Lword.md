@@ -40,7 +40,7 @@
 | 7 个 `services/*-service/deploy/*-service.service:2` | `Description=Retain the Word <服务名>` | `Description=Lword <服务名>` |
 | `services/trainer/pyproject.toml:8` | `Offline FSRS-6 trainer for Retain the Word` | `Offline FSRS-6 trainer for Lword` |
 | `services/auth-service/deploy/auth-service.env.example:22` | `AUTH_EMAIL_FROM=Retain the Word <no-reply@lword.online>` | `AUTH_EMAIL_FROM=Lword <no-reply@lword.online>` |
-| `services/auth-service/design/独立鉴权服务详细设计.md:550` | 发件人示例 `Retain the Word <no-reply@lword.online>` | `Lword <no-reply@lword.online>` |
+| `docs/historyDesign/services/auth-service/design/独立鉴权服务详细设计.md:550` | 发件人示例 `Retain the Word <no-reply@lword.online>` | `Lword <no-reply@lword.online>` |
 | `services/auth-service/design/邮箱验证码注册设计.md:116,119,122` | 规范示例中的发件人、主题、正文 | 把旧品牌字样改为 `Lword` |
 | `services/auth-service/internal/mail/resend.go:48,86` | 主题、正文模板含 `Retain the Word` | 改为 `Lword`，其余文案、TTL、格式不变 |
 | `services/auth-service/internal/mail/resend_test.go:19,58,70` | 旧品牌期望值 | 同值改成 `Lword` |

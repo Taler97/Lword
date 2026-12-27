@@ -2,7 +2,7 @@
 
 > 7 个服务 = 7 个独立库。无跨库外键、无跨库 JOIN。服务间数据关联靠 `user_id` / `word_id` 等业务 ID，通过接口传递。
 >
-> 身份域以本文 §1 为准（`svc_auth` + `svc_user`）；词/学习/阅读/统计域以本文对应各节、[db/baseline/](../db/baseline/) 与 [db/migrations/](../db/migrations/) 为准。[14-数据库设计v2.md](14-数据库设计v2.md)、[15-v2-跨库改造.md](15-v2-跨库改造.md) 已标为历史设计稿，仅供追溯；冲突时以本文和实际 baseline/migration 为准。
+> 身份域以本文 §1 为准（`svc_auth` + `svc_user`）；词/学习/阅读/统计域以本文对应各节、[db/baseline/](../db/baseline/) 与 [db/migrations/](../db/migrations/) 为准。[14-数据库设计v2.md](historyDesign/14-数据库设计v2.md)、[15-v2-跨库改造.md](historyDesign/15-v2-跨库改造.md) 已标为历史设计稿，仅供追溯；冲突时以本文和实际 baseline/migration 为准。
 
 ## 0. 全局约定
 
@@ -210,7 +210,7 @@ migration 链：[202612172230__srs__study_plans.sql](../db/migrations/2026121722
 
 ### 3.7 notebook_entries（v2 生词本扩展表，已建表并部署）
 
-> **当前状态（2026-12-16）**：owner 批准 [srs 生词本设计稿](../services/srs-service/design/srs-notebook-设计稿.md) §2.2 后已实现。migration [202612161540__srs__add_notebook_entries.sql](../db/migrations/202612161540__srs__add_notebook_entries.sql) 与 [svc_srs baseline](../db/baseline/03-svc_srs.sql) 同步（2026-12-17 学习流程三表加入后为 8 张表；2026-12-19 统一流程加入 2 张回滚快照后为 10 张表；2026-12-24 加入 `vocab_checklist_states` 后为 11 张表，见 §3.5、§3.8；统一流程 v3 已于 2026-12-19 上线，见 [docs/05 §1.24](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#124-统一学习流程-v3-上线与验收2026-12-19已部署)）。B 机已迁移生词本，4 条生词本路由可用（[docs/05 §1.13](https://github.com/Taler97/retain-the-word/blob/cf8224d0c2447faf5354a6f0fc1cde70eb62062a/docs/05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)）。原 §3.7 的 v1 `word_id bigint` / `uk_user_word_active` 已作废。
+> **当前状态（2026-12-16）**：owner 批准 [srs 生词本设计稿](historyDesign/services/srs-service/design/srs-notebook-设计稿.md) §2.2 后已实现。migration [202612161540__srs__add_notebook_entries.sql](../db/migrations/202612161540__srs__add_notebook_entries.sql) 与 [svc_srs baseline](../db/baseline/03-svc_srs.sql) 同步（2026-12-17 学习流程三表加入后为 8 张表；2026-12-19 统一流程加入 2 张回滚快照后为 10 张表；2026-12-24 加入 `vocab_checklist_states` 后为 11 张表，见 §3.5、§3.8；统一流程 v3 已于 2026-12-19 上线，见 [docs/05 §1.24](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#124-统一学习流程-v3-上线与验收2026-12-19已部署)）。B 机已迁移生词本，4 条生词本路由可用（[docs/05 §1.13](https://github.com/Taler97/retain-the-word/blob/cf8224d0c2447faf5354a6f0fc1cde70eb62062a/docs/05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)）。原 §3.7 的 v1 `word_id bigint` / `uk_user_word_active` 已作废。
 
 | 列 | 类型 | 说明 |
 |---|---|---|
@@ -351,7 +351,7 @@ article_id, user_id, started_at, finished_at, lookup_count, new_word_rate_snapsh
 
 ## 6. svc_stats（统计服务库）
 
-> 2026-12-16 设计已合并（[stats-service 设计稿](../services/stats-service/design/stats-service-设计稿.md)）并已实现部署 P0。**P0 仅实时聚合，不读写 `svc_stats` 表，无 DDL/migration/baseline 变更**。下面 §6.1 是现存 baseline 的真实字段，不支撑当前 P0 API 口径，不得按旧注释写入。
+> 2026-12-16 设计已合并（[stats-service 设计稿](historyDesign/services/stats-service/design/stats-service-设计稿.md)）并已实现部署 P0。**P0 仅实时聚合，不读写 `svc_stats` 表，无 DDL/migration/baseline 变更**。下面 §6.1 是现存 baseline 的真实字段，不支撑当前 P0 API 口径，不得按旧注释写入。
 
 ### 6.1 daily_snapshots（已建，预留；P0 不读不写）
 
@@ -376,7 +376,7 @@ P1 `/stats/review/forecast` 从 SRS `states/batch` 当前 `next_review_at` 实�
 ## 7. P0 表清单
 
 - 身份域：`svc_auth`：`accounts`、`auth_email_codes`、`auth_sessions`、`service_clients`；`svc_user`：`user_settings`
-- 其余服务：以 v2 设计（[14-数据库设计v2.md](14-数据库设计v2.md)、[15-v2-跨库改造.md](15-v2-跨库改造.md)）与各服务 baseline 为准
+- 其余服务：以 v2 设计（[14-数据库设计v2.md](historyDesign/14-数据库设计v2.md)、[15-v2-跨库改造.md](historyDesign/15-v2-跨库改造.md)）与各服务 baseline 为准
 
 ## 8. 索引性能注意事项
 

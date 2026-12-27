@@ -197,7 +197,7 @@ ALTER TABLE public.study_plans ADD CONSTRAINT study_plans_round2_active_check
 | 接口 | 新增 `POST /srs/books/{book_id}/switch`；`StudyView` 新增 `book_uid`、`round_no`（向后兼容的增字段）；旧 `/join` 行为不变。`/today`、`/study/enter`、`/study/answer`、`/study/next` 的数据形状共用 StudyView，语义更新为返回**当前轮**。 |
 | 服务 | srs-service 改 repo 查询、StudyEnter 抽取共享建计划函数、新增 switch handler/service；user-service 只接收现有的 `set current book` 调用，无新接口。前端要切到 `/switch`、做确认、用 StudyView 的 book_uid/round_no 展示。stats 继续读 attempts，不改。 |
 | 已存数据 | 存量 `study_plans` 默认 `round_no=1`、`superseded_at=NULL`；不重写旧计划/答案/记录。迁移需回放 baseline→临时空库验证，再按数据层审批执行。 |
-| 文档 | [PRD](../../../docs/00-PRD.md) 的 N 上限与冻结句；[02 API 契约](../../../docs/02-api-contract.md) 的 switch、StudyView 字段和 enter/join 说明；[03 DB schema](../../../docs/03-db-schema.md)；[26 统一学习流程](../../../docs/26-统一学习流程设计稿.md) 的 D14/冻结引用；[22 旧流程设计](../../../docs/22-v2学习流程-后端落地设计稿.md) 加被替代指针；[srs API](../API.md)、[srs README](../README.md)、[05 进度](../../../docs/05-progress.md)。 |
+| 文档 | [PRD](../../../docs/00-PRD.md) 的 N 上限与冻结句；[02 API 契约](../../../docs/02-api-contract.md) 的 switch、StudyView 字段和 enter/join 说明；[03 DB schema](../../../docs/03-db-schema.md)；[26 统一学习流程](../../../docs/26-统一学习流程设计稿.md) 的 D14/冻结引用；[22 旧流程设计](../../../docs/historyDesign/22-v2学习流程-后端落地设计稿.md) 加被替代指针；[srs API](../API.md)、[srs README](../README.md)、[05 进度](../../../docs/05-progress.md)。 |
 | 兼容 / 发布 | `/switch` 是新增路由，旧前端不调用就不受影响；后端先发，前端随后接。srs-service 实现加布尔开关（如 `SRS_BOOK_SWITCH_RESET_ENABLED`，默认关），关闭时不注册路由、不能创建第 2 轮，但读取已有轮次的代码仍能工作。**开关不解决删旧唯一约束会让旧二进制的 `ON CONFLICT(user_id, local_date)` 失效的问题**，必须按 §2.10 的顺序发布。 |
 
 ## 4. 回滚方式
