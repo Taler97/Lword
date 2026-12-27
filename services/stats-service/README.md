@@ -1,6 +1,6 @@
 # stats-service
 
-> 状态：**P0 已实现并部署**（2026-12-16，B 机 `stats-service.service`，`127.0.0.1:8004`，网关 `/stats/*`）。2026-12-18 起线上使用 SRS v2 `study_attempts` 导出（docs/05 §1.19）。当前分支 `feat/srs-unified-study-flow` 已适配统一学习流程 v3：接受 `first_recall` 的 `easy`，并允许 `states/batch` 省略没有当前 FSRS 状态的词（pending first_recall / 已秒了历史词）；本地 121 passed，待实现 PR 合并/部署，B 机仍为 v2 口径。只交付 `GET /stats/today` 与 `GET /stats/learning/curve`；P1 `/review/forecast` 仅冻结字段但未实现，`/reading` 与 `/model/effect` 仍阻塞、未注册路由。契约以 [docs/02 §7](../../docs/02-api-contract.md#7-stats-service前缀-stats) 与 [docs/api/stats-service.openapi.json](../../docs/api/stats-service.openapi.json) 为准；实现依据为已合并的 [stats-service 设计稿](design/stats-service-设计稿.md)（PR #63）。
+> 状态：**P0 已实现并部署**（2026-12-16，B 机 `stats-service.service`，`127.0.0.1:8004`，网关 `/stats/*`）。2026-12-18 起线上使用 SRS v2 `study_attempts` 导出（[docs/05 §1.19](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#119-pr-74--75--76-上线与验收2026-12-18已部署)）。2026-12-19 已适配统一学习流程 v3 并随 v3 上线（[docs/05 §1.24](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#124-统一学习流程-v3-上线与验收2026-12-19已部署)）：线上已是 v3 统计口径，接受 `first_recall` 的 `easy`，并允许 `states/batch` 省略没有当前 FSRS 状态的词（pending first_recall / 已秒了历史词）；当时本地测试 121 passed。只交付 `GET /stats/today` 与 `GET /stats/learning/curve`；P1 `/review/forecast` 仅冻结字段但未实现，`/reading` 与 `/model/effect` 仍阻塞、未注册路由。契约以 [docs/02 §7](../../docs/02-api-contract.md#7-stats-service前缀-stats) 与 [docs/api/stats-service.openapi.json](../../docs/api/stats-service.openapi.json) 为准；实现依据为已合并的 [stats-service 设计稿](../../docs/historyDesign/services/stats-service/design/stats-service-设计稿.md)（PR #63）。
 
 只读学习统计服务：P0 按请求从 SRS 的现有内部接口实时聚合，**不写业务数据、不落快照、不触发学习动作**。
 
@@ -59,7 +59,7 @@ python3.12 -m pytest -q   # 121 passed（2026-12-19 v3 口径，本分支）
 ```
 
 - `app/config.py`：配置与校验；`app/auth.py`：EdDSA/JWKS 用户验签；`app/service_token.py`：service token 缓存；`app/srs.py`：SRS HTTP 客户端、严格响应校验与分页；`app/aggregate.py`：时区、日指标、streak、mastery；`app/main.py`：FastAPI 路由/错误信封/readyz；`app/errors.py`：ApiError 与信封。
-- `tests/`：`test_config.py`、`test_auth.py`、`test_aggregate.py`、`test_service_token.py`、`test_srs_client.py`、`test_api.py`；`pyproject.toml`；`deploy/` 的 systemd unit 与 env 示例；`design/stats-service-设计稿.md`。
+- `tests/`：`test_config.py`、`test_auth.py`、`test_aggregate.py`、`test_service_token.py`、`test_srs_client.py`、`test_api.py`；`pyproject.toml`；`deploy/` 的 systemd unit 与 env 示例。早期设计稿：[stats-service-设计稿（已归档）](../../docs/historyDesign/services/stats-service/design/stats-service-设计稿.md)。
 - OpenAPI：[docs/api/stats-service.openapi.json](../../docs/api/stats-service.openapi.json)。当前只有 P0 的 today/curve 与探活；未实现路径不写入为可调用接口。
 
 ## B 机部署（2026-12-16）

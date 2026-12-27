@@ -1,6 +1,6 @@
 # srs-service 换书重置今日计划设计稿
 
-> 状态：待评审。方向已由 owner 于 2026-12-23 同意；本 PR 只提交设计稿，不写代码、migration、baseline 或 seed。
+> 状态：设计 PR #109 已合并（2026-12-24）；实现 PR #121 已合并（2026-12-25）；migration 尚未应用、尚未部署。方向已由 owner 于 2026-12-23 同意；正文中的“待评审”为设计期表述。
 >
 > 依据：[PRD](../../../docs/00-PRD.md)、[API 契约](../../../docs/02-api-contract.md)、[数据库 schema](../../../docs/03-db-schema.md)、[统一学习流程设计稿](../../../docs/26-统一学习流程设计稿.md)、[srs-service API](../API.md)、[进度看板](../../../docs/05-progress.md)。
 
@@ -12,7 +12,7 @@
 | 作者 | lead |
 | 日期 | 2026-12-23 |
 | 范围 | `srs-service`（`study_plans`、学习入口/动作及公开契约）；沿用 user-service 现有 `current_book_uid` 写入，不改 user-service；前端需接新入口并加确认 |
-| 状态 | 待评审；owner 已同意产品方向，具体设计等待评审 |
+| 状态 | 设计 PR #109 已合并；实现 PR #121 已合并（2026-12-25）；migration 未应用、未部署 |
 | 依据基线 | `origin/main` `cf8224d` |
 
 ## 1. 要解决什么问题
@@ -197,7 +197,7 @@ ALTER TABLE public.study_plans ADD CONSTRAINT study_plans_round2_active_check
 | 接口 | 新增 `POST /srs/books/{book_id}/switch`；`StudyView` 新增 `book_uid`、`round_no`（向后兼容的增字段）；旧 `/join` 行为不变。`/today`、`/study/enter`、`/study/answer`、`/study/next` 的数据形状共用 StudyView，语义更新为返回**当前轮**。 |
 | 服务 | srs-service 改 repo 查询、StudyEnter 抽取共享建计划函数、新增 switch handler/service；user-service 只接收现有的 `set current book` 调用，无新接口。前端要切到 `/switch`、做确认、用 StudyView 的 book_uid/round_no 展示。stats 继续读 attempts，不改。 |
 | 已存数据 | 存量 `study_plans` 默认 `round_no=1`、`superseded_at=NULL`；不重写旧计划/答案/记录。迁移需回放 baseline→临时空库验证，再按数据层审批执行。 |
-| 文档 | [PRD](../../../docs/00-PRD.md) 的 N 上限与冻结句；[02 API 契约](../../../docs/02-api-contract.md) 的 switch、StudyView 字段和 enter/join 说明；[03 DB schema](../../../docs/03-db-schema.md)；[26 统一学习流程](../../../docs/26-统一学习流程设计稿.md) 的 D14/冻结引用；[22 旧流程设计](../../../docs/22-v2学习流程-后端落地设计稿.md) 加被替代指针；[srs API](../API.md)、[srs README](../README.md)、[05 进度](../../../docs/05-progress.md)。 |
+| 文档 | [PRD](../../../docs/00-PRD.md) 的 N 上限与冻结句；[02 API 契约](../../../docs/02-api-contract.md) 的 switch、StudyView 字段和 enter/join 说明；[03 DB schema](../../../docs/03-db-schema.md)；[26 统一学习流程](../../../docs/26-统一学习流程设计稿.md) 的 D14/冻结引用；[22 旧流程设计](../../../docs/historyDesign/22-v2学习流程-后端落地设计稿.md) 加被替代指针；[srs API](../API.md)、[srs README](../README.md)、[05 进度](../../../docs/05-progress.md)。 |
 | 兼容 / 发布 | `/switch` 是新增路由，旧前端不调用就不受影响；后端先发，前端随后接。srs-service 实现加布尔开关（如 `SRS_BOOK_SWITCH_RESET_ENABLED`，默认关），关闭时不注册路由、不能创建第 2 轮，但读取已有轮次的代码仍能工作。**开关不解决删旧唯一约束会让旧二进制的 `ON CONFLICT(user_id, local_date)` 失效的问题**，必须按 §2.10 的顺序发布。 |
 
 ## 4. 回滚方式

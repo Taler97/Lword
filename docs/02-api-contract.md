@@ -227,7 +227,7 @@
 | POST | `/word-checklist/skip` | 记一次「先不测试」（`state=skipped`）；不写任何词；同版本同书幂等 |
 | GET | `/state/{word_id}` | 无记录/仅跳过也返 200（`mastery:new` 可带 `skipped_at`）；已学带 `fsrs_state` 等状态 |
 | GET | `/streak` | 当前/最长连续天数、今日是否活跃；按已接受 `study_attempts.created_at` 的用户本地日去重（含 pending answer 与 instant） |
-| GET / POST / DELETE | `/notebook`、`/notebook/add`、`/notebook/{word_id}` | 生词本；2026-12-16 已实现并部署，见 §4.2 与 [生词本设计稿](../services/srs-service/design/srs-notebook-设计稿.md) |
+| GET / POST / DELETE | `/notebook`、`/notebook/add`、`/notebook/{word_id}` | 生词本；2026-12-16 已实现并部署，见 §4.2 与 [生词本设计稿](historyDesign/services/srs-service/design/srs-notebook-设计稿.md) |
 
 `word_uid` 必须匹配 `w_[0-9]{8}`；`operation_id` 是客户端为一次用户动作生成并在重试时复用的规范 UUID（8-4-4-4-12 十六进制）。`choice` 只收 `instant | unknown | known`；`elapsed_ms` 必须是 JSON 整数 0..10000（不是字符串、浮点或布尔），**所有 choice 都允许 10000**。不收 `rating`/`hint_level`/日期或未知字段；参数非法一律 `400/10001`。有效评分映射：
 
@@ -285,7 +285,7 @@
 | GET | `/internal/states/{user_id}` | 服务 token `srs:states:read`；旧分页端点，deprecated；请勿再用来无界拉全量 |
 | GET | `/internal/reviews/export` | 服务 token `srs:reviews:export`；训练导出，见 4.1；只含实际写 FSRS 的成功迁移，不是所有已接受动作的全集 |
 | GET | `/internal/study-attempts/export` | 服务 token `srs:attempts:export`；stats 统计用已接受动作账本，见 4.3 |
-| POST | `/internal/notebook/add` | 服务 token `srs:notebook:write`；已实现并部署，read 现在走该路径。见 §4.2 / [生词本设计稿](../services/srs-service/design/srs-notebook-设计稿.md) |
+| POST | `/internal/notebook/add` | 服务 token `srs:notebook:write`；已实现并部署，read 现在走该路径。见 §4.2 / [生词本设计稿](historyDesign/services/srs-service/design/srs-notebook-设计稿.md) |
 
 - 用户路由只收 auth-service 用户 access token（按已验签的数值 `sub` 定位 `user_id`，`uid` 只是公开用户号）；内部路由只收带 scope 的 service token；不信任旧身份头。`X-User-TZ` 可带，缺省/非法回退服务默认时区。旧 `daily_draws` 不再读写，`daily_draws` 表暂留；`user_words.initial_self_eval` 停读停写。
 - 对外 ID 一律字符串（`w_…` / `b_…` / `u_…`）；只有内部协议约定的 `user_id` 可数字。错误用统一信封；本流程的状态/队首/幂等冲突 409，参数 400，缺鉴权 401，无权 403，依赖不可用 503，上游 502 且不泄露内部 URL/凭据。
@@ -328,7 +328,7 @@
 
 #### 4.2 生词本（已实现并部署）
 
-> 2026-12-16 owner 批准 [srs 生词本设计稿](../services/srs-service/design/srs-notebook-设计稿.md)（D1–D9），4 条生词本路由已实现、部署并通过 69 项真实验收（[docs/05 §1.13](https://github.com/Taler97/retain-the-word/blob/cf8224d0c2447faf5354a6f0fc1cde70eb62062a/docs/05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)）；此前 501 状态已解除。表结构见设计稿 §2.2 与 [03](03-db-schema.md) §3.7。2026-12-24 owner 又批准 [生词本接入学习闭环设计稿](31-生词本接入学习闭环设计稿.md)，并新增自动候选语义（无 DDL、无路由/响应字段变化）：加入生词本本身**不创建**学习记录、不写 FSRS 字段，但 active 收藏会自动成为后续新建每日计划的新词优先候选（单次最多 N/2，今天已生成的计划不改，不保证次日）。
+> 2026-12-16 owner 批准 [srs 生词本设计稿](historyDesign/services/srs-service/design/srs-notebook-设计稿.md)（D1–D9），4 条生词本路由已实现、部署并通过 69 项真实验收（[docs/05 §1.13](https://github.com/Taler97/retain-the-word/blob/cf8224d0c2447faf5354a6f0fc1cde70eb62062a/docs/05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)）；此前 501 状态已解除。表结构见设计稿 §2.2 与 [03](03-db-schema.md) §3.7。2026-12-24 owner 又批准 [生词本接入学习闭环设计稿](31-生词本接入学习闭环设计稿.md)，并新增自动候选语义（无 DDL、无路由/响应字段变化）：加入生词本本身**不创建**学习记录、不写 FSRS 字段，但 active 收藏会自动成为后续新建每日计划的新词优先候选（单次最多 N/2，今天已生成的计划不改，不保证次日）。
 
 用户路由（auth-service 用户 access token，`token_use=user`；`user_id` 只取已验签的数值 `sub`，body 自报 `user_id` 无效）：
 
@@ -537,7 +537,7 @@ srs 在每个**当日计划**的正常答案待结时以一批调用一次；不
 ## 6. read-service（前缀 `/read`）
 
 阅读侧服务：文章列表/详情、生词率、画布、划词、加生词本、LLM 语法拆分。字段以本节为准；算法与内部实现见
-[services/read-service/design/阅读服务-后端设计稿.md](../services/read-service/design/阅读服务-后端设计稿.md)。
+[services/read-service/design/阅读服务-后端设计稿.md](historyDesign/services/read-service/design/阅读服务-后端设计稿.md)。
 
 | 方法 | 路径 | 说明 | 阶段 | 状态 |
 |---|---|---|---|---|
@@ -553,7 +553,7 @@ srs 在每个**当日计划**的正常答案待结时以一批调用一次；不
 | GET | `/readyz` | 就绪，含一次 DB ping | 运维 | ✅ |
 | POST | `/articles/import` | 粘贴文本导入 | P1 | ⬜ |
 | GET | `/articles/{article_uid}/grammar` | 取语法拆分整层（L2） | P2 | ✅ 2026-12-18 已部署 |
-| POST | `/articles/{article_uid}/grammar/parse` | 对当前整句 / 整段选区调 LLM 拆分并替换相交旧项 | P2 | ✅ 2026-12-18 已部署 grammar-v1；2026-12-21 已部署 grammar-v2 千问适配并通过真实解析验收；2026-12-22 已实现 grammar-v3 后端，待评审、未部署 |
+| POST | `/articles/{article_uid}/grammar/parse` | 对当前整句 / 整段选区调 LLM 拆分并替换相交旧项 | P2 | ✅ 2026-12-18 已部署 grammar-v1；2026-12-21 已部署 grammar-v2 千问适配并通过真实解析验收；2026-12-22 已实现 grammar-v3 后端（PR #103 已合并），未部署 |
 | DELETE | `/articles/{article_uid}/grammar/items/{item_id}` | 删除一条 L2 拆分（幂等） | P2 | ✅ 2026-12-18 已部署 |
 
 **鉴权**：除 `/healthz`、`/readyz` 外全部要求 `Authorization: Bearer <user access token>`
@@ -926,7 +926,7 @@ word-service 不可用或超时 → `502` + `90003`（**本端点不降级**：�
 
 ## 7. stats-service（前缀 `/stats`）
 
-> 2026-12-16 设计已合并（[设计稿](../services/stats-service/design/stats-service-设计稿.md)，PR #63）并已实现部署。P0 已交付 `/today` 与 `/learning/curve`；P1 `/review/forecast` 字段已冻结但不在 P0 交付。v2 起日指标与 streak 数据源改为 SRS `study_attempts`（§4.3），不再用 `review_records` 推断；口径见 §7.2/§7.3。
+> 2026-12-16 设计已合并（[设计稿](historyDesign/services/stats-service/design/stats-service-设计稿.md)，PR #63）并已实现部署。P0 已交付 `/today` 与 `/learning/curve`；P1 `/review/forecast` 字段已冻结但不在 P0 交付。v2 起日指标与 streak 数据源改为 SRS `study_attempts`（§4.3），不再用 `review_records` 推断；口径见 §7.2/§7.3。
 
 | 方法 | 路径 | 阶段 | 说明 |
 |---|---|---|---|

@@ -59,7 +59,7 @@
 
 - upstream 增加 `user_backend` 127.0.0.1:8002、`srs_backend` 127.0.0.1:8003，新增 `/users/`、`/srs/` 的代理块，并以 `^/(users|srs)/internal(/|$)` 在网关统一返回 403/30001。配置与仓库 [nginx.conf](nginx.conf) 同步；`retain-gateway.service` 的 After/Wants 加入 `user-service.service`、`srs-service.service`。
 - 切换前备份 `/root/rtw-deploy-backup-20261216/nginx.conf.pre-user-srs`（仅运维备份，不入库）；`nginx -t` 通过后只 reload gateway，未重启其他旧服务。
-- 已实测：无 token 的 `/users/me/settings`、`/srs/books` → 401/20001；`/users/internal/settings/1`、`/srs/internal/states/1`、`/srs/internal` → 403/30001；`/auth/.well-known/jwks.json` 200（EdDSA kid k1）；`/` 仍 200 gift-web。真实用户 token 经网关 `POST /srs/books/b_cet4/join` 后 `current_book_uid=b_cet4`，同一设置可由回环直接携带 service token 读取（经网关仍 403）。证据见 [docs/05 §1.8](../../docs/05-progress.md)。
+- 已实测：无 token 的 `/users/me/settings`、`/srs/books` → 401/20001；`/users/internal/settings/1`、`/srs/internal/states/1`、`/srs/internal` → 403/30001；`/auth/.well-known/jwks.json` 200（EdDSA kid k1）；`/` 仍 200 gift-web。真实用户 token 经网关 `POST /srs/books/b_cet4/join` 后 `current_book_uid=b_cet4`，同一设置可由回环直接携带 service token 读取（经网关仍 403）。证据见 [docs/05 §1.8](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#18-user-service--srs-service-v2-部署与上线验证2026-12-16)。
 
 ## 后续
 

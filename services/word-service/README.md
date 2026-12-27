@@ -50,7 +50,7 @@
 | `test/integration/` | 真库测试：读 `db/baseline/02-svc_word.sql` 在临时 schema 里建表灌样本，跑 `KyselyWordRepository`；未设 `WORD_TEST_DATABASE_URL` 时自动跳过 |
 | `test/helpers/` | 测试夹具：`config.ts`（测试用配置）、`auth.ts`（签 token）、`fake-repo.ts`（内存仓库 + 样本词条） |
 
-灌词脚本与预置数据见仓库根 `seeds/`；v2 入库口径以 [docs/14-数据库设计v2.md](../../docs/14-数据库设计v2.md) 与 [docs/16-数据装载决策.md](../../docs/16-数据装载决策.md) 为准。
+灌词脚本与预置数据见仓库根 `seeds/`；v2 入库口径以 [docs/14-数据库设计v2.md](../../docs/historyDesign/14-数据库设计v2.md) 与 [docs/16-数据装载决策.md](../../docs/historyDesign/16-数据装载决策.md) 为准。
 
 ## 运行与验证
 
@@ -87,7 +87,7 @@ PowerShell 下 `npm` 要用 `npm.cmd`（`npm.ps1` 被执行策略拦），且需
 
 ## 实现说明（与设计稿的差异 / 落地细节）
 
-设计稿：[词汇服务-后端设计稿](design/词汇服务-后端设计稿.md)（PR #51）。
+设计稿：[词汇服务-后端设计稿](../../docs/historyDesign/services/word-service/design/词汇服务-后端设计稿.md)（PR #51）。
 
 1. **数据访问用 Kysely builder（按 owner 评审意见，2026-12-15 改）**：`src/query/db.ts` 声明表类型，`src/query/kysely-repository.ts` 用 builder 拼装；只发 SELECT，没有写路径。`numeric`/`bigint` 在驱动里仍是 string（`repository.ts` 的行类型照实写），`jsonb` 走 `unknown` 再由 zod 校验。两处例外：搜索的三级匹配用 `unionAll()`，关系用 forward/backward 两条查询在 JS 里合并排序（`word_relations` 对 lookalike 只存一条，反向也要查）。
 2. **`freq_rank` 直接来自 `words.freq_rank`（`integer`）**，不从 `freq_rank_text` 解析；库里的空串/null 已在装载时处理过。
@@ -112,7 +112,7 @@ PowerShell 下 `npm` 要用 `npm.cmd`（`npm.ps1` 被执行策略拦），且需
 - 本流程不改 word-service、DB、scope 或部署，只会增加只读详情与内部批量取词流量；实现与影响面见 [docs/26](../../docs/26-统一学习流程设计稿.md)。
 
 ## 自有库
-`svc_word`：`words`、`morphemes`、`word_examples`、`word_relations`。详见 [docs/14-数据库设计v2.md](../../docs/14-数据库设计v2.md)。
+`svc_word`：`words`、`morphemes`、`word_examples`、`word_relations`。详见 [docs/14-数据库设计v2.md](../../docs/historyDesign/14-数据库设计v2.md)。
 
 **核心索引**：`words.form_index`（GIN）—— 词形反查词条；一词形命中多个词时由上层消歧。
 
@@ -123,7 +123,7 @@ PowerShell 下 `npm` 要用 `npm.cmd`（`npm.ps1` 被执行策略拦），且需
 - 监听只绑回环 `127.0.0.1:3002`；网关 `/words/*` → 3002，`/words/internal/*` 与 `/words/healthz`、`/words/readyz` 由网关 403/30001。`word-service.service` 与网关 unit 均已纳入 `After/Wants`。
 - 上线验证：`/words/healthz`、`/words/readyz`（db=up）直接 200；无 token 经网关 401/20001；真实用户 token 搜索 200；srs 经 service token 的 `batch` 抽词与 read 的 normalize 归一/批量取词均已在真实链路使用。word 停机时 gateway 502、srs 已到期复习仍可提交；重启后恢复。验收与限制见 [docs/05 §1.9](https://github.com/Taler97/retain-the-word/blob/cf8224d0c2447faf5354a6f0fc1cde70eb62062a/docs/05-progress.md#19-wordreadtrain-上线与四服务真实链路验收2026-12-16)。
 ## P0 交付
-- 预置词库已装载：17,178 词、8 本词书、71,434 例句、21,723 关系、3,713 词根（见 [docs/16](../../docs/16-数据装载决策.md)～19）
+- 预置词库已装载：17,178 词、8 本词书、71,434 例句、21,723 关系、3,713 词根（见 [docs/16](../../docs/historyDesign/16-数据装载决策.md)～19）
 - ✅ `GET /words/{id}` 详情（含 `forms` 回环、`root`、关系分组）
 - ✅ `GET /words/search`
 - ✅ `internal/by-lemma`、`internal/normalize` 词元归一

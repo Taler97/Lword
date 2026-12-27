@@ -1,6 +1,6 @@
 # srs-service API（统一学习流程 v3）
 
-> 给调用方看的服务速查。字段唯一权威是 [docs/02-api-contract.md](../../docs/02-api-contract.md) §4；流程依据 [26 · 统一学习流程设计稿](../../docs/26-统一学习流程设计稿.md)；新用户词汇清单与秒杀恢复依据 [30 · 新用户词汇清单测试设计稿](../../docs/30-新用户词汇清单测试设计稿.md)（flag `SRS_WORD_CHECKLIST_ENABLED` 默认关闭，PR #120 待评审）。2026-12-19 已上线 v3（PR #92 / 47b0233，见 [docs/05 §1.24](../../docs/05-progress.md)）：所有词同一条「三选一 → 单词详细页 → 下一个」流程，秒了是跳过旁路并进入秒杀名单（可在名单逐词恢复）；旧 v2 的五态、`learn-complete` / `grade` / 旧 `quick-known` POST 同版退役。
+> 给调用方看的服务速查。字段唯一权威是 [docs/02-api-contract.md](../../docs/02-api-contract.md) §4；流程依据 [26 · 统一学习流程设计稿](../../docs/26-统一学习流程设计稿.md)；新用户词汇清单与秒杀恢复依据 [30 · 新用户词汇清单测试设计稿](../../docs/30-新用户词汇清单测试设计稿.md)（flag `SRS_WORD_CHECKLIST_ENABLED` 默认关闭；设计 PR #111、实现 PR #120 已合并（2026-12-25），尚未部署）。2026-12-19 已上线 v3（PR #92 / 47b0233，见 [docs/05 §1.24](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#124-统一学习流程-v3-上线与验收2026-12-19已部署)）：所有词同一条「三选一 → 单词详细页 → 下一个」流程，秒了是跳过旁路并进入秒杀名单（可在名单逐词恢复）；旧 v2 的五态、`learn-complete` / `grade` / 旧 `quick-known` POST 同版退役。
 
 - 前缀：`/srs`；默认监听 `:8003`（`SRS_LISTEN_ADDR`）。健康检查 `GET /healthz`（存活）与 `GET /readyz`（PostgreSQL 可用，失败 503）在根路径。
 - 用户路由：`Authorization: Bearer <auth-service user access token>`；服务端按已验签的数值 `sub` 取 `user_id`。`X-User-TZ` 可带，缺省/非法回退 `SRS_DEFAULT_TZ`（`Asia/Shanghai`）。

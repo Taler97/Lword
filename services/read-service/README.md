@@ -7,7 +7,7 @@
 **TypeScript + Node.js**（2026-12-15 定，2026-12-16 落地）：Node.js 22（`engines >=22.11`）+ TypeScript 5.7 + Fastify 5 + zod 3 + Kysely 0.27（driver `pg`）+ vitest 2。
 
 - 选型理由：文章 `body_json`、画布标注与视图状态是整块 JSON 文档，配合乐观锁并编排 word / srs 调用；TypeScript 对 JSON 形状与下游接口的表达最自然，也便于与前端共享类型。
-- **鉴权**：作为资源服务校验 auth-service 签发的 EdDSA access token（远端 JWKS；校验 iss/aud/exp/iat/jti/token_use，user sub 只能是正纯数字，过期 401/20002、无效 401/20001）。调用 word / srs states 时用 auth-service 的 client-credentials 换 service token（ServiceTokenProvider 缓存、合并并发刷新）。生词本 add 已按批准的 [srs 生词本设计稿](../srs-service/design/srs-notebook-设计稿.md) §2.4–§2.5 改为 `ServiceTokenProvider.getToken()` 调 internal `/srs/internal/notebook/add`，只给 read-service 增 `srs:notebook:write`，不再透传用户 Authorization。
+- **鉴权**：作为资源服务校验 auth-service 签发的 EdDSA access token（远端 JWKS；校验 iss/aud/exp/iat/jti/token_use，user sub 只能是正纯数字，过期 401/20002、无效 401/20001）。调用 word / srs states 时用 auth-service 的 client-credentials 换 service token（ServiceTokenProvider 缓存、合并并发刷新）。生词本 add 已按批准的 [srs 生词本设计稿](../../docs/historyDesign/services/srs-service/design/srs-notebook-设计稿.md) §2.4–§2.5 改为 `ServiceTokenProvider.getToken()` 调 internal `/srs/internal/notebook/add`，只给 read-service 增 `srs:notebook:write`，不再透传用户 Authorization。
 - SQL 全部走 Kysely builder；语法拆分新增的 `grammar_parse_cache` / `user_article_grammar_items` 已由
   [migration](../../db/migrations/202612172010__read__grammar_layers.sql) 同步到 baseline，并在临时库回放验证。
 
@@ -25,7 +25,7 @@
 
 - 不生产或修改词条（复用 word-service）
 - 不影响复习调度、不存 FSRS 数据
-- **绝对不能**直接写 srs 的表——加生词本只调 `srs-service` 内部接口（service token，见 [srs 生词本设计稿](../srs-service/design/srs-notebook-设计稿.md)）
+- **绝对不能**直接写 srs 的表——加生词本只调 `srs-service` 内部接口（service token，见 [srs 生词本设计稿](../../docs/historyDesign/services/srs-service/design/srs-notebook-设计稿.md)）
 - 不在本地实现 word 的归一逻辑与 srs 的生词判定（下游不可用时降级，不兜底）
 
 ## 目录索引
@@ -59,7 +59,7 @@
 | `src/clients/grammar.ts` | 千问 OpenAI 兼容 Chat Completions 客户端，固定 `qwen3.8-flash`、`enable_thinking:false` 与 `response_format: {type:"json_object"}`，返回 content 原文，超时中止 |
 | `test/unit/` | 生词率黄金用例 1–9、正文解析、标注校验，以及鉴权与下游 HTTP 客户端单测（`auth.test.ts`、`clients.test.ts`） |
 | `test/contract/` | 应用级测试：鉴权、信封、8 条阅读接口及 3 条语法接口的成功/降级/错误路径（假 repo + 假下游，不连库）；`test/integration/` 可选真库测试 |
-| `design/阅读服务-后端设计稿.md` | 设计依据：契约、口径、缓存与降级策略、交付切片 |
+| [历史设计稿（已归档）](../../docs/historyDesign/services/read-service/design/阅读服务-后端设计稿.md) | 早期设计依据；仅用于追溯，当前口径见本 README、[docs/02](../../docs/02-api-contract.md) 与 [docs/05](../../docs/05-progress.md) |
 | `db/`（仓库根） | 表结构在 `db/baseline/05-svc_read.sql`，本服务不新增迁移 |
 
 ## 接口
@@ -117,7 +117,7 @@
 - `npm run typecheck` ✅、`npm run build` ✅、`npm test` ✅ **86 passed | 6 skipped（共 92）**；unit + contract 全过，未设真库环境变量时 integration 跳过。
 - 新增 `test/unit/auth.test.ts`（数字 sub、EdDSA claims、过期 20002）与 `test/unit/clients.test.ts`（service-token 缓存/并发合并、word normalize GET·batch POST 与一次重试、srs numeric user_id、notebook 已改 service token 调 internal（不再透传用户 Bearer）、下游失败 502 映射）。
 - **B 机上线验收（2026-12-16）**：read-service 以 127.0.0.1:3003 运行（旧 8010 已替换），网关 `/read/*` 可达、无 token 401/20001。真实用户 article a_000037：列表 55 篇、report、new-word-rate 均 200 且 degraded false；canvas PUT 0→1、旧 base 409/40901、GET 回读一致；lookup `{form:"once"}` 返回 found=true、matched 数组；word/srs states 真实调用成功。
-- **生词本已复验（2026-12-16）**：早先全链路验收时 srs notebook 还是 501（`failed[]`，见 [docs/05 §1.9](https://github.com/Taler97/retain-the-word/blob/cf8224d0c2447faf5354a6f0fc1cde70eb62062a/docs/05-progress.md#19-wordreadtrain-上线与四服务真实链路验收2026-12-16)）。owner 批准设计后，srs 建表并实现 4 条路由、read 改内部 service-token add；真实网关 `POST /read/articles/a_000037/notebook` 已返回 `added:["w_00000545"]`、`failed:[]`、`succeeded:1`，GET `/srs/notebook?source=reading` 可读到，整套断言 69/69 通过，见 [docs/05 §1.13](../../docs/05-progress.md)。按 D2/D6，生词本不会创建学习记录或进入复习队列。
+- **生词本已复验（2026-12-16）**：早先全链路验收时 srs notebook 还是 501（`failed[]`，见 [docs/05 §1.9](https://github.com/Taler97/retain-the-word/blob/cf8224d0c2447faf5354a6f0fc1cde70eb62062a/docs/05-progress.md#19-wordreadtrain-上线与四服务真实链路验收2026-12-16)）。owner 批准设计后，srs 建表并实现 4 条路由、read 改内部 service-token add；真实网关 `POST /read/articles/a_000037/notebook` 已返回 `added:["w_00000545"]`、`failed:[]`、`succeeded:1`，GET `/srs/notebook?source=reading` 可读到，整套断言 69/69 通过，见 [docs/05 §1.13](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)。按 D2/D6，生词本不会创建学习记录或进入复习队列。
 
 ## 已知限制
 
@@ -130,13 +130,13 @@
 
 ## 自有库
 
-`svc_read`：`articles`、`user_article_canvases`、`reading_logs`、`grammar_parse_cache`、`user_article_grammar_items`。详见 [docs/03-db-schema.md](../../docs/03-db-schema.md) 与 [docs/15-v2-跨库改造.md](../../docs/15-v2-跨库改造.md)。
+`svc_read`：`articles`、`user_article_canvases`、`reading_logs`、`grammar_parse_cache`、`user_article_grammar_items`。详见 [docs/03-db-schema.md](../../docs/03-db-schema.md) 与 [docs/15-v2-跨库改造.md](../../docs/historyDesign/15-v2-跨库改造.md)。
 
 **关键设计**：`articles.body_json` 预切好段落→句子→词 token，画布标注的 `range` 引用 `para_idx + char_start/end`，不存像素坐标，跨设备缩放仍能定位原文。`user_article_canvases` 整列 JSON 覆盖写，用 `canvas_version` 乐观锁。
 
 语法拆分（L2）的 anchor 引用正文坐标，`grammar_parse_cache` 是跨用户文本级缓存，`user_article_grammar_items` 存每用户结果。POST 用用户×文章 advisory transaction lock 串行化，并删除所有与新区间相交的旧项后插入；DELETE 不改变 `canvas_version`。
 
-**约束**：加生词本只能调 srs-service 内部接口 `/srs/internal/notebook/add`（service token + `srs:notebook:write`，见 [srs 生词本设计稿](../srs-service/design/srs-notebook-设计稿.md)），绝不能直写 srs 的表。
+**约束**：加生词本只能调 srs-service 内部接口 `/srs/internal/notebook/add`（service token + `srs:notebook:write`，见 [srs 生词本设计稿](../../docs/historyDesign/services/srs-service/design/srs-notebook-设计稿.md)），绝不能直写 srs 的表。
 
 ## 预置数据（2026-12-15）
 
@@ -151,7 +151,7 @@
 - [x] 阅读前报告（生词率 + 生词预览）
 - [x] 画布 GET/PUT（乐观锁、整包覆盖）
 - [x] 划词查询
-- [x] 生词本批量加入（read 侧部分失败语义保持；已改 service-token 内部 add，真实网关复验通过，见 [docs/05 §1.13](../../docs/05-progress.md)；D2/D6 不进入复习队列）
+- [x] 生词本批量加入（read 侧部分失败语义保持；已改 service-token 内部 add，真实网关复验通过，见 [docs/05 §1.13](https://github.com/Taler97/retain-the-word/blob/76b13dad29b812e6b80e1e89a97ea902c955fc25/docs/05-progress.md#113-srs-service-生词本实现上线与真实数据验收2026-12-16)；D2/D6 不进入复习队列）
 - [x] 语法拆分：共享缓存、强制 JSON 输出的 LLM 调用、按选区替换 L2、幂等删除与旧层淘汰
 - [ ] 小屏浏览器降级为单页阅读 + 侧边批注（前端）
 - [x] 单测 + 契约测试 + 可选真库用例
